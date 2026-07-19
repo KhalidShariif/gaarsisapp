@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
-import '../models/service_model.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
@@ -22,7 +21,6 @@ class HomeDashboardScreen extends StatefulWidget {
 
 class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   List<dynamic> _recentOrders = [];
-  bool _isLoading = true;
   String _userName = 'Guest';
   String? _photoUrl;
   String _displayLocation = 'Set delivery location';
@@ -35,6 +33,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   String? _promotionMessage;
   io.Socket? _socket;
   Timer? _promotionRefreshTimer;
+  bool _paymentSuccessToastShown = false;
 
   // Search
   final TextEditingController _searchController = TextEditingController();
@@ -53,6 +52,39 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<CustomerNotificationService>().start();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_paymentSuccessToastShown) return;
+
+    final rawArgs = ModalRoute.of(context)?.settings.arguments;
+    if (rawArgs is! Map) return;
+
+    final message = rawArgs['flash_message']?.toString().trim();
+    if (message == null || message.isEmpty) return;
+
+    _paymentSuccessToastShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_outline, color: Colors.white),
+              const SizedBox(width: 10),
+              Expanded(child: Text(message)),
+            ],
+          ),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
     });
   }
 
@@ -196,10 +228,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   Future<void> _fetchData() async {
     try {
-      setState(() {
-        _isLoading = true;
-        _isLoadingOffers = true;
-      });
+      setState(() => _isLoadingOffers = true);
 
       // Fetch profile data dynamically
       try {
@@ -309,7 +338,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     } finally {
       if (mounted) {
         setState(() {
-          _isLoading = false;
           _isLoadingOffers = false;
         });
       }
@@ -774,12 +802,16 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           route = AppRoutes.selectGasStation;
         } else if (name.contains('spare') || name.contains('part')) {
           route = AppRoutes.spareParts;
+        } else if (name.contains('wash')) {
+          route = AppRoutes.carWashServices;
         }
         results.add({
           'type': 'service',
           'label': cat['name'] ?? 'Service',
           'subtitle': cat['description'] ?? '',
-          'icon': name.contains('gas')
+          'icon': name.contains('wash')
+              ? Icons.local_car_wash
+              : name.contains('gas')
               ? Icons.propane_tank
               : name.contains('spare')
               ? Icons.build
@@ -1650,6 +1682,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             route = AppRoutes.selectGasStation;
           } else if (name.contains('spare')) {
             route = AppRoutes.spareParts;
+          } else if (name.contains('wash')) {
+            route = AppRoutes.carWashServices;
           }
           return GestureDetector(
             onTap: () => Navigator.pushNamed(
@@ -1719,6 +1753,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         categoryName.contains('petrol') ||
         categoryName.contains('diesel')) {
       assetPath = 'assets/images/diesel.png';
+    } else if (categoryName.contains('wash')) {
+      assetPath = 'assets/images/station_logo.png';
     }
 
     if (assetPath != null) {
@@ -1731,9 +1767,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       );
     }
 
-    // Default fallback: try diesel as general fuel service
+    // Default fallback: use a neutral service illustration.
     return Image.asset(
-      'assets/images/diesel.png',
+      'assets/images/station_logo.png',
       width: double.infinity,
       height: double.infinity,
       fit: BoxFit.cover,

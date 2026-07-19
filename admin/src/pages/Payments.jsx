@@ -12,17 +12,16 @@ import {
   Settings,
   ArrowUpRight,
   Filter,
-  Plus,
   Smartphone,
   Banknote,
   AlertCircle,
   HelpCircle,
   ShieldCheck,
-  MoreHorizontal,
   RefreshCw
 } from 'lucide-react';
 import { filterMockData } from '../utils/filterMockData';
 import { useNavigate } from 'react-router-dom';
+import { useToast, useConfirm, PageLoader, EmptyState } from '../components/ui';
 
 const FinanceStatCard = ({ title, value, icon: Icon, trend, colorClass, subtitle }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm flex flex-col justify-between">
@@ -44,10 +43,14 @@ const FinanceStatCard = ({ title, value, icon: Icon, trend, colorClass, subtitle
 
 const PaymentsPage = () => {
   const navigate = useNavigate();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [transactions, setTransactions] = React.useState([]);
   const [commissions, setCommissions] = React.useState([]);
   const [summary, setSummary] = React.useState(null);
+  const [settings, setSettings] = React.useState({});
   const [loading, setLoading] = React.useState(true);
+  const [reconciling, setReconciling] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState('All Transactions');
   const [searchTerm, setSearchTerm] = React.useState('');
 
@@ -66,17 +69,22 @@ const PaymentsPage = () => {
   const fetchAllData = async () => {
     try {
       setLoading(true);
-      const [paymentsRes, commissionsRes, summaryRes] = await Promise.all([
+      const [paymentsRes, commissionsRes, summaryRes, settingsRes] = await Promise.all([
         api.get('/admin/payments'),
         api.get('/admin/commissions'),
-        api.get('/admin/commissions/summary')
+        api.get('/admin/commissions/summary'),
+        api.get('/admin/settings').catch(() => ({ data: [] }))
       ]);
 
       setTransactions(filterMockData(paymentsRes.data));
       setCommissions(filterMockData(commissionsRes.data));
       setSummary(summaryRes.data);
+      const settingsObj = {};
+      (settingsRes.data || []).forEach(s => { settingsObj[s.setting_key] = s.setting_value; });
+      setSettings(settingsObj);
     } catch (err) {
       console.error('Failed to fetch payments data', err);
+      toast.error(err.response?.data?.message || 'Failed to load financial data.');
     } finally {
       setLoading(false);
     }
@@ -88,7 +96,7 @@ const PaymentsPage = () => {
 
   const handleExport = () => {
     const dataToExport = activeTab === 'Payouts' ? commissions : transactions;
-    if (dataToExport.length === 0) return alert('No data to export');
+    if (dataToExport.length === 0) return toast.info('No data to export.');
     const headers = activeTab === 'Payouts' ? ['Order ID', 'Gross', 'Commission', 'Vendor Net', 'Vendor'] : ['ID', 'Customer', 'Amount', 'Method', 'Status', 'Date'];
     const csvRows = dataToExport.map(item => activeTab === 'Payouts' 
       ? [item.order_id, item.gross_amount, item.admin_commission, item.vendor_net_amount, item.vendor_name].join(',')
@@ -103,25 +111,24 @@ const PaymentsPage = () => {
     a.click();
   };
 
-  const handleNewPayout = () => {
-    const vendorId = window.prompt("Enter Vendor ID for manual payout authorization:");
-    if (vendorId) {
-       alert(`Payout authorization for Vendor #${vendorId} has been queued for bank processing.`);
-    }
-  };
-
   const handleReconcile = async () => {
-    setLoading(true);
+    const ok = await confirm({
+      title: 'Run financial reconciliation?',
+      message: 'Delivered orders will be matched against pending payments and commissions will be settled.',
+      confirmLabel: 'Run Reconcile',
+    });
+    if (!ok) return;
+    setReconciling(true);
     try {
       const response = await api.post('/admin/payments/reconcile');
       const { message, payments_updated, commissions_settled } = response.data;
-      alert(message || `Reconciled ${payments_updated || 0} payment(s) and ${commissions_settled || 0} commission(s).`);
+      toast.success(message || `Reconciled ${payments_updated || 0} payment(s) and ${commissions_settled || 0} commission(s).`);
       fetchAllData();
     } catch (err) {
       console.error('Reconciliation error', err);
-      alert(err.response?.data?.message || 'An error occurred during reconciliation.');
+      toast.error(err.response?.data?.message || 'An error occurred during reconciliation.');
     } finally {
-      setLoading(false);
+      setReconciling(false);
     }
   };
 
@@ -147,12 +154,7 @@ const PaymentsPage = () => {
   };
 
   if (loading && !transactions.length) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
-        <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Loading Financial Data...</p>
-      </div>
-    );
+    return <PageLoader label="Loading financial data..." />;
   }
 
   return (
@@ -176,13 +178,6 @@ const PaymentsPage = () => {
           >
             <Download size={18} /> Export
           </button>
-          <button 
-            onClick={handleNewPayout}
-            className="flex items-center gap-2 px-6 py-2 bg-primary-600 text-white font-bold rounded-lg hover:bg-primary-700 transition-all text-sm"
-          >
-            <Plus size={18} />
-            New Payout
-          </button>
         </div>
       </div>
 
@@ -203,7 +198,7 @@ const PaymentsPage = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <FinanceStatCard title="Gross Sales" value={`$${Number(summary?.total_sales || 0).toFixed(2)}`} icon={TrendingUp} trend={null} subtitle="Total platform volume" colorClass="bg-blue-600" />
         <FinanceStatCard title="Total Commissions" value={`$${Number(summary?.total_admin_commission || 0).toFixed(2)}`} icon={DollarSign} trend={null} subtitle="Admin earnings" colorClass="bg-indigo-600" />
-        <FinanceStatCard title="Vendor Payouts" value={`$${Number(summary?.total_vendor_payout || 0).toFixed(2)}`} icon={CreditCard} trend={null} subtitle="Settled & Pending" colorClass="bg-teal-600" />
+        <FinanceStatCard title="Vendor Net" value={`$${Number(summary?.total_vendor_payout || 0).toFixed(2)}`} icon={CreditCard} trend={null} subtitle="Paid to vendors, after commission" colorClass="bg-teal-600" />
       </div>
 
       {activeTab === 'All Transactions' && (
@@ -217,16 +212,22 @@ const PaymentsPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800/40 text-slate-500">
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">ID</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">User</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Amount</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Method</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Status</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px] text-right">Actions</th>
+                <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">ID</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">User</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Amount</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Method</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800/20 text-sm">
+                {filteredTransactions.length === 0 && (
+                  <tr>
+                    <td colSpan="5">
+                      <EmptyState icon={CreditCard} title="No transactions found" subtitle={searchTerm ? 'Try adjusting your search.' : 'Transactions will appear here as orders are paid.'} />
+                    </td>
+                  </tr>
+                )}
                 {filteredTransactions.map((txn) => (
                   <tr key={txn.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="px-6 py-4">
@@ -245,11 +246,6 @@ const PaymentsPage = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4">{getStatusBadge(txn.status)}</td>
-                    <td className="px-6 py-4 text-right">
-                      <button className="p-2 text-slate-400 hover:text-primary-600">
-                        <MoreHorizontal size={16} />
-                      </button>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -261,21 +257,27 @@ const PaymentsPage = () => {
       {activeTab === 'Payouts' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
           <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800">
-            <h4 className="text-lg font-bold text-slate-900 dark:text-white">Vendor Settlements</h4>
+            <h4 className="text-lg font-bold text-slate-900 dark:text-white">Vendor Payment Breakdown</h4>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800/40 text-slate-500">
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Order</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Gross</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Commission</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Vendor Net</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px]">Vendor</th>
-                  <th className="px-10 py-4 text-[10px] font-bold uppercase tracking-[3px] text-right">Action</th>
+                <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Order</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Gross</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Commission</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Vendor Net</th>
+                  <th className="px-6 py-3 text-[10px] font-bold uppercase tracking-wider">Vendor</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800/20 text-sm">
+                {commissions.length === 0 && (
+                  <tr>
+                    <td colSpan="5">
+                      <EmptyState icon={DollarSign} title="No payout records" subtitle="Vendor payouts will appear here once orders are completed." />
+                    </td>
+                  </tr>
+                )}
                 {commissions.map((item) => (
                   <tr key={item.order_id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">#ORD-{item.order_id}</td>
@@ -283,9 +285,6 @@ const PaymentsPage = () => {
                     <td className="px-6 py-4 text-danger font-bold">-${item.admin_commission}</td>
                     <td className="px-6 py-4 text-success font-bold">${item.vendor_net_amount}</td>
                     <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{item.vendor_name}</td>
-                    <td className="px-6 py-4 text-right">
-                       <button onClick={() => alert('Processing payout...')} className="text-xs font-bold text-primary-600 hover:underline">Pay</button>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -297,11 +296,13 @@ const PaymentsPage = () => {
       {activeTab === 'Reconciliation' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 shadow-sm text-center space-y-6">
            <div className="w-16 h-16 bg-primary-100 dark:bg-primary-900/30 rounded-full flex items-center justify-center text-primary-600 mx-auto">
-              <RefreshCw size={32} className="animate-spin" />
+              <RefreshCw size={32} className={reconciling ? 'animate-spin' : ''} />
            </div>
            <h4 className="text-xl font-bold text-slate-900 dark:text-white">Financial Reconciliation</h4>
            <p className="text-sm text-slate-500 max-w-lg mx-auto">Platform will match delivered orders with pending payments automatically.</p>
-           <button onClick={handleReconcile} className="px-8 py-3 bg-primary-600 text-white font-bold rounded-lg hover:bg-primary-700 transition-all uppercase tracking-wider text-xs">Run Reconcile</button>
+           <button onClick={handleReconcile} disabled={reconciling} className="px-8 py-3 bg-primary-600 text-white font-bold rounded-lg hover:bg-primary-700 transition-all uppercase tracking-wider text-xs disabled:opacity-50">
+             {reconciling ? 'Reconciling...' : 'Run Reconcile'}
+           </button>
         </div>
       )}
 
@@ -312,11 +313,15 @@ const PaymentsPage = () => {
               <div className="space-y-4">
                  <div className="flex justify-between items-center py-2 border-b border-slate-100 dark:border-slate-800">
                     <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Base Commission</span>
-                    <span className="text-sm font-bold text-slate-900 dark:text-white">10%</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">{settings.tax_rate ? `${settings.tax_rate}%` : '—'}</span>
                  </div>
                  <div className="flex justify-between items-center py-2 border-b border-slate-100 dark:border-slate-800">
                     <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Payout Frequency</span>
-                    <span className="text-sm font-bold text-slate-900 dark:text-white">Weekly</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white capitalize">{settings.payout_frequency || '—'}</span>
+                 </div>
+                 <div className="flex justify-between items-center py-2 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Minimum Payout</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">{settings.min_payout_amount ? `$${settings.min_payout_amount}` : '—'}</span>
                  </div>
               </div>
               <button onClick={() => navigate('/settings')} className="w-full py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold rounded-lg text-xs uppercase tracking-wider hover:bg-slate-200">Configure Settings</button>

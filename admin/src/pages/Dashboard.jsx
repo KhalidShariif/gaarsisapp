@@ -81,19 +81,19 @@ const Dashboard = () => {
   const fetchStats = React.useCallback(async (period = activePeriod, showLoading = false) => {
     if (showLoading) setLoading(true);
     try {
-      console.log(`DEBUG: Calling API /admin/stats?period=${period}`);
       const response = await api.get(`/admin/stats?period=${period}`);
-      console.log('DEBUG: Response status:', response.status);
-      
-      const data = response.data;
-      if (data.recentOrders) {
-        data.recentOrders = filterMockData(data.recentOrders);
-      }
-      setStats(data);
+      const data = response.data || {};
+      // Merge over safe defaults so a partial API response can never crash the page
+      setStats(prev => ({
+        ...prev,
+        ...data,
+        recentOrders: filterMockData(data.recentOrders || []),
+        revenueTrends: Array.isArray(data.revenueTrends) ? data.revenueTrends : [],
+        fuelDistribution: Array.isArray(data.fuelDistribution) ? data.fuelDistribution : [],
+      }));
       setError(null);
     } catch (err) {
       console.error('Failed to fetch stats', err);
-      console.log('DEBUG: Backend error details:', err.response?.data || err.message);
       setError(err.response?.data?.message || 'Connection to backend failed');
     } finally {
       setLoading(false);
@@ -111,7 +111,7 @@ const Dashboard = () => {
     return () => clearInterval(interval);
   }, [activePeriod, fetchStats]);
 
-  if (loading && !stats.revenueTrends.length) {
+  if (loading && !(stats.revenueTrends || []).length) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
         <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
@@ -120,19 +120,19 @@ const Dashboard = () => {
     );
   }
 
-  if (error && !stats.revenueTrends.length) {
+  if (error && !(stats.revenueTrends || []).length) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-6 text-center">
         <div className="w-16 h-16 bg-danger/10 text-danger rounded-2xl flex items-center justify-center shadow-lg">
            <TrendingDown size={32} />
         </div>
         <div className="space-y-2">
-          <h4 className="text-xl font-bold text-white">Data Sync Failed</h4>
-          <p className="text-slate-400 text-sm max-w-md mx-auto">{error}. Check your backend connection or credentials.</p>
+          <h4 className="text-xl font-bold text-slate-900 dark:text-white">Data Sync Failed</h4>
+          <p className="text-slate-500 dark:text-slate-400 text-sm max-w-md mx-auto">{error}. Check your backend connection or credentials.</p>
         </div>
-        <button 
+        <button
           onClick={() => fetchStats(activePeriod, true)}
-          className="px-8 py-3 bg-slate-800 text-white font-bold rounded-xl hover:bg-slate-700 transition-all border border-slate-700"
+          className="px-8 py-3 bg-primary-600 text-white font-bold rounded-xl hover:bg-primary-700 transition-all shadow-sm"
         >
           Retry Connection
         </button>
@@ -155,8 +155,8 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard title="Total Revenue" value={`$${(stats.revenue || 0).toLocaleString()}`} icon={CreditCard} trend={stats.revenueTrendDir} trendValue={stats.revenueTrend} colorClass="bg-blue-600" />
         <StatCard title="Total Commission" value={`$${(stats.totalCommission || 0).toLocaleString()}`} icon={ArrowUpRight} trend={null} trendValue="-" colorClass="bg-emerald-600" />
-        <StatCard title="Active Orders" value={stats.activeOrders.toString()} icon={ClipboardList} trend={stats.ordersTrendDir} trendValue={stats.ordersTrend} colorClass="bg-indigo-600" />
-        <StatCard title="Active Drivers" value={stats.activeDrivers.toString()} icon={Truck} trend={null} trendValue="-" colorClass="bg-amber-500" />
+        <StatCard title="Active Orders" value={String(stats.activeOrders ?? 0)} icon={ClipboardList} trend={stats.ordersTrendDir} trendValue={stats.ordersTrend} colorClass="bg-indigo-600" />
+        <StatCard title="Active Drivers" value={String(stats.activeDrivers ?? 0)} icon={Truck} trend={null} trendValue="-" colorClass="bg-amber-500" />
       </div>
 
       {/* Charts Row */}
@@ -264,7 +264,7 @@ const Dashboard = () => {
               {stats?.recentOrders?.length > 0 ? (
                 stats.recentOrders.map((order) => (
                   <tr key={order.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">#{order.id.toString().padStart(5, '0')}</td>
+                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">#{String(order.id ?? '').padStart(5, '0')}</td>
                     <td className="px-6 py-4 text-slate-600 dark:text-slate-400">{order.customer_name}</td>
                     <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">${order.total_amount}</td>
                     <td className="px-6 py-4">
@@ -283,8 +283,8 @@ const Dashboard = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="5" className="px-10 py-20 text-center text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">
-                    {loading ? 'Fetching records...' : 'No real orders found in database'}
+                  <td colSpan="5" className="px-10 py-16 text-center text-sm text-slate-500 dark:text-slate-400 font-medium">
+                    {loading ? 'Fetching records...' : 'No orders yet — new orders will appear here in real time.'}
                   </td>
                 </tr>
               )}

@@ -10,10 +10,9 @@ import {
   Clock,
   DollarSign,
   Store,
-  TrendingUp,
-  AlertCircle,
   ChevronDown
 } from 'lucide-react';
+import { useToast, useConfirm, PageLoader, EmptyState } from '../components/ui';
 
 const StatCard = ({ title, value, icon: Icon, colorClass }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
@@ -30,12 +29,13 @@ const StatCard = ({ title, value, icon: Icon, colorClass }) => (
 );
 
 const AdminDeliveryZones = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterVendor, setFilterVendor] = useState('all');
   const [vendors, setVendors] = useState([]);
-  const [message, setMessage] = useState('');
   const [editModal, setEditModal] = useState(null); // zone object or null
   const [editForm, setEditForm] = useState({});
 
@@ -51,7 +51,7 @@ const AdminDeliveryZones = () => {
       setZones(res.data || []);
     } catch (err) {
       console.error('Failed to fetch zones:', err);
-      showMsg('❌ Failed to load zones');
+      toast.error('Failed to load zones.');
     } finally {
       setLoading(false);
     }
@@ -66,11 +66,6 @@ const AdminDeliveryZones = () => {
     }
   };
 
-  const showMsg = (msg) => {
-    setMessage(msg);
-    setTimeout(() => setMessage(''), 4000);
-  };
-
   const handleToggle = async (zone) => {
     try {
       const res = await api.put(`/admin/delivery-zones/${zone.id}`, {
@@ -78,10 +73,11 @@ const AdminDeliveryZones = () => {
       });
       if (res.data.success) {
         fetchZones();
-        showMsg(`Zone "${zone.zone_name}" ${zone.is_active ? 'disabled' : 'enabled'}`);
+        toast.success(`Zone "${zone.zone_name}" ${zone.is_active ? 'disabled' : 'enabled'}.`);
       }
     } catch (err) {
-      showMsg('❌ Failed to toggle zone');
+      console.error('Toggle zone error:', err);
+      toast.error('Failed to toggle zone.');
     }
   };
 
@@ -101,23 +97,31 @@ const AdminDeliveryZones = () => {
       if (res.data.success) {
         setEditModal(null);
         fetchZones();
-        showMsg('✅ Zone updated successfully!');
+        toast.success('Zone updated successfully.');
       }
     } catch (err) {
-      showMsg('❌ Failed to update zone');
+      console.error('Update zone error:', err);
+      toast.error('Failed to update zone.');
     }
   };
 
   const handleDelete = async (id, zoneName) => {
-    if (!window.confirm(`Delete zone "${zoneName}"? This cannot be undone.`)) return;
+    const ok = await confirm({
+      title: `Delete zone "${zoneName}"?`,
+      message: 'This cannot be undone. Deliveries to this zone will no longer be available.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await api.delete(`/admin/delivery-zones/${id}`);
       if (res.data.success) {
         setZones(prev => prev.filter(z => z.id !== id));
-        showMsg('✅ Zone deleted');
+        toast.success('Zone deleted.');
       }
     } catch (err) {
-      showMsg('❌ Failed to delete zone');
+      console.error('Delete zone error:', err);
+      toast.error('Failed to delete zone.');
     }
   };
 
@@ -135,14 +139,16 @@ const AdminDeliveryZones = () => {
     : 0;
   const uniqueVendors = [...new Set(zones.map(z => z.vendor_id))].length;
 
+  if (loading) return <PageLoader label="Loading zones..." />;
+
   return (
-    <div className="p-8 space-y-8 min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="space-y-8">
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
-            <div className="w-9 h-9 bg-indigo-600 rounded-xl flex items-center justify-center">
+            <div className="w-9 h-9 bg-primary-600 rounded-xl flex items-center justify-center">
               <MapPin size={18} className="text-white" />
             </div>
             Delivery Zones
@@ -151,13 +157,6 @@ const AdminDeliveryZones = () => {
             Oversee all vendor delivery zones and fee configurations system-wide.
           </p>
         </div>
-        {message && (
-          <div className={`px-4 py-2 rounded-xl text-sm font-bold ${
-            message.includes('✅') ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-          }`}>
-            {message}
-          </div>
-        )}
       </div>
 
       {/* Stats */}
@@ -199,6 +198,7 @@ const AdminDeliveryZones = () => {
 
       {/* Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
@@ -211,20 +211,14 @@ const AdminDeliveryZones = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-            {loading ? (
+            {filtered.length === 0 ? (
               <tr>
-                <td colSpan="6" className="py-16 text-center text-slate-400 font-semibold">
-                  Loading zones...
-                </td>
-              </tr>
-            ) : filtered.length === 0 ? (
-              <tr>
-                <td colSpan="6" className="py-16 text-center">
-                  <div className="flex flex-col items-center gap-2 text-slate-400">
-                    <AlertCircle size={36} />
-                    <p className="font-semibold">No zones found</p>
-                    <p className="text-xs">Try adjusting your search or filter</p>
-                  </div>
+                <td colSpan="6">
+                  <EmptyState
+                    icon={MapPin}
+                    title="No zones found"
+                    subtitle="Try adjusting your search or filter."
+                  />
                 </td>
               </tr>
             ) : (
@@ -274,7 +268,7 @@ const AdminDeliveryZones = () => {
                     </button>
                   </td>
                   <td className="py-4 px-6 text-right">
-                    <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex justify-end gap-1 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                       <button
                         onClick={() => openEdit(zone)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors"
@@ -294,6 +288,7 @@ const AdminDeliveryZones = () => {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Edit Modal */}

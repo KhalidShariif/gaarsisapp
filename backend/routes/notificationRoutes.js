@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const CustomerController = require('../controllers/customerController');
-const { authenticateToken } = require('../middlewares/authMiddleware');
+const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 
 router.use(authenticateToken);
+router.use(authorizeRole('customer'));
 
 router.get('/', CustomerController.getNotifications);
 router.get('/unread-count', CustomerController.getUnreadNotificationsCount);

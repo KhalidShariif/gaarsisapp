@@ -11,6 +11,9 @@ async function updateDb() {
     await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS closing_time TIME DEFAULT '23:00:00'`);
     await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS is_online BOOLEAN DEFAULT true`);
     await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'active'`);
+    await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS nira_id VARCHAR(100) DEFAULT NULL`);
+    await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS government_patent VARCHAR(255) DEFAULT NULL`);
+    await db.query(`ALTER TABLE vendors ADD COLUMN IF NOT EXISTS passport_number VARCHAR(255) DEFAULT NULL`);
     
     // Add columns to drivers if they don't exist
     await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS plate_number VARCHAR(50) DEFAULT NULL`);

@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const CustomerController = require('../controllers/customerController');
-const { authenticateToken } = require('../middlewares/authMiddleware');
+const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 
 router.post('/register', CustomerController.register);
 router.post('/login', CustomerController.login);
@@ -9,8 +9,10 @@ router.post('/login', CustomerController.login);
 router.post('/payment/waafi/callback', CustomerController.handleWaafiPaymentCallback);
 router.get('/vendors-search', CustomerController.getVendorsByProduct);
 router.get('/spare-parts/vendors-products', CustomerController.getSparePartsVendorsProducts);
+router.get('/car-wash/vendors-products', CustomerController.getVendorsProductsByKeyword);
 
 router.use(authenticateToken);
+router.use(authorizeRole('customer'));
 
 router.get('/profile', CustomerController.getProfile);
 router.get('/profile/stats', CustomerController.getProfileStats);

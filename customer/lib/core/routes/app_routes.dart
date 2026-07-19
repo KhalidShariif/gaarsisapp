@@ -10,6 +10,7 @@ class AppRoutes {
   static const String selectGasStation = '/select_gas_station';
   static const String gasCylinderSelection = '/gas_cylinder_selection';
   static const String selectQuantity = '/select_quantity';
+  static const String carWashServices = '/car_wash_services';
   static const String selectLocation = '/select_location';
   static const String deliveryLocationChoice = '/delivery_location_choice';
   static const String deliveryTime = '/delivery_time';

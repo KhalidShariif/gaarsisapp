@@ -7,9 +7,9 @@ import {
   CheckCircle,
   Clock,
   Search,
-  RefreshCw,
-  AlertCircle
+  RefreshCw
 } from 'lucide-react';
+import { useToast, PageLoader, ErrorState, EmptyState } from '../components/ui';
 
 const StatCard = ({ label, value, icon: Icon, colorClass, sub }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
@@ -27,6 +27,7 @@ const StatCard = ({ label, value, icon: Icon, colorClass, sub }) => (
 );
 
 const CommissionReportsPage = () => {
+  const toast = useToast();
   const [commissions, setCommissions] = React.useState([]);
   const [summary, setSummary] = React.useState(null);
   const [vendors, setVendors] = React.useState([]);
@@ -83,7 +84,7 @@ const CommissionReportsPage = () => {
 
   const handleExport = () => {
     if (filteredCommissions.length === 0) {
-      alert('No data to export.');
+      toast.info('No data to export.');
       return;
     }
     const headers = ['Commission ID', 'Order ID', 'Vendor', 'Order Amount', 'Vendor Net Amount', 'Admin Commission', 'Status', 'Date'];
@@ -109,33 +110,19 @@ const CommissionReportsPage = () => {
 
   const getStatusStyle = (status) => {
     switch (status) {
-      case 'paid': return 'text-green-600 bg-green-50';
-      case 'pending': return 'text-amber-600 bg-amber-50';
-      case 'failed': return 'text-red-600 bg-red-50';
-      default: return 'text-slate-500 bg-slate-50';
+      case 'paid': return 'text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20';
+      case 'pending': return 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20';
+      case 'failed': return 'text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20';
+      default: return 'text-slate-500 bg-slate-50 dark:bg-slate-800';
     }
   };
 
   const fmt = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading commissions..." />;
 
   if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
-        <AlertCircle size={48} className="text-red-500" />
-        <p className="text-red-600 font-bold">{error}</p>
-        <button onClick={fetchData} className="px-6 py-2 bg-primary-600 text-white rounded-lg font-bold hover:bg-primary-700">
-          Retry
-        </button>
-      </div>
-    );
+    return <ErrorState title="Failed to load commissions" message={error} onRetry={fetchData} />;
   }
 
   return (
@@ -315,8 +302,12 @@ const CommissionReportsPage = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="8" className="px-10 py-20 text-center text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">
-                    No commission records found
+                  <td colSpan="8">
+                    <EmptyState
+                      icon={DollarSign}
+                      title="No commission records found"
+                      subtitle="Try adjusting your filters, or check back after orders are completed."
+                    />
                   </td>
                 </tr>
               )}

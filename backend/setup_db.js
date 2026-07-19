@@ -32,9 +32,19 @@ async function setup() {
         email VARCHAR(255) NOT NULL UNIQUE,
         password VARCHAR(255) NOT NULL,
         status ENUM('pending', 'verified', 'suspended') NOT NULL DEFAULT 'pending',
+        verification_status ENUM('pending', 'verified', 'suspended') NOT NULL DEFAULT 'pending',
         address TEXT,
+        city VARCHAR(100) DEFAULT NULL,
+        district VARCHAR(100) DEFAULT NULL,
         phone VARCHAR(20),
+        nira_id VARCHAR(100) DEFAULT NULL,
+        government_patent VARCHAR(255) DEFAULT NULL,
+        passport_number VARCHAR(255) DEFAULT NULL,
         image_url VARCHAR(255),
+        is_open BOOLEAN DEFAULT true,
+        opening_time TIME DEFAULT '06:00:00',
+        closing_time TIME DEFAULT '23:00:00',
+        is_online BOOLEAN DEFAULT true,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   `);

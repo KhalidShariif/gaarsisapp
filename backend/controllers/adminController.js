@@ -4,7 +4,186 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
 const crypto = require('crypto');
-const { assertEmailConfigured, verifyEmailTransport, sendInitialPassword, sendPasswordReset } = require('../utils/emailService');
+const { assertEmailConfigured, sendInitialPassword, sendPasswordReset } = require('../utils/emailService');
+const jwtSecret = require('../config/jwt');
+const { isEmail, isPhone, isNonEmpty, isName, lenBetween, collect } = require('../utils/validators');
+const { ensureVendorSchema } = require('../utils/vendorSchema');
+const { decryptCredential, encryptCredential, isEncryptedCredential } = require('../utils/credentialVault');
+const { getWaafiApiUrl, getWaafiTimeoutMs } = require('../config/waafi');
+const { refreshCommissionRate, sanitizePercent: sanitizeCommissionPercent, getCommissionPercent } = require('../config/commission');
+const { normalizeStatus, isKnownStatus, canTransition, allowedNext } = require('../config/orderStatus');
+
+// Returns true if the email is already taken by an active user or an existing vendor.
+async function emailInUse(email) {
+  const value = String(email).trim();
+  const [users] = await db.query(
+    "SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND (status IS NULL OR status <> 'deleted') LIMIT 1",
+    [value]
+  );
+  if (users.length > 0) return true;
+  const [vendors] = await db.query(
+    'SELECT id FROM vendors WHERE LOWER(email) = LOWER(?) LIMIT 1',
+    [value]
+  );
+  return vendors.length > 0;
+}
+
+// Excludes the user being edited and a vendor profile linked to that user.
+// Deleted users remain part of this check because the database email key is unique.
+async function emailInUseByAnotherAccount(email, userId) {
+  const value = String(email).trim();
+  const [users] = await db.query(
+    'SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ? LIMIT 1',
+    [value, userId]
+  );
+  if (users.length > 0) return true;
+
+  const [vendors] = await db.query(
+    `SELECT id FROM vendors
+     WHERE LOWER(email) = LOWER(?)
+       AND (user_id IS NULL OR user_id <> ?)
+     LIMIT 1`,
+    [value, userId]
+  );
+  return vendors.length > 0;
+}
+
+function httpError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+async function resetVendorPasswordInDatabase(vendorId, passwordHash) {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [vendors] = await connection.query(
+      `SELECT id, user_id, email, business_name, name, verification_status
+       FROM vendors
+       WHERE id = ?
+       FOR UPDATE`,
+      [vendorId]
+    );
+    if (vendors.length === 0) {
+      throw httpError(404, 'Vendor not found.');
+    }
+
+    const vendor = vendors[0];
+    let vendorUser = null;
+
+    if (vendor.user_id) {
+      const [linkedUsers] = await connection.query(
+        `SELECT u.id, u.email
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE u.id = ? AND r.name = 'vendor'
+         FOR UPDATE`,
+        [vendor.user_id]
+      );
+      vendorUser = linkedUsers[0] || null;
+    }
+
+    if (!vendorUser && vendor.email) {
+      const [matchingUsers] = await connection.query(
+        `SELECT u.id, u.email
+         FROM users u
+         JOIN roles r ON r.id = u.role_id
+         WHERE LOWER(u.email) = LOWER(?)
+           AND r.name = 'vendor'
+           AND NOT EXISTS (
+             SELECT 1 FROM vendors other
+             WHERE other.user_id = u.id AND other.id <> ?
+           )
+         ORDER BY u.id
+         LIMIT 1
+         FOR UPDATE`,
+        [vendor.email, vendorId]
+      );
+      vendorUser = matchingUsers[0] || null;
+    }
+
+    const effectiveEmail = String(vendor.email || vendorUser?.email || '').trim();
+    if (!effectiveEmail) {
+      throw httpError(400, 'Vendor does not have an email address.');
+    }
+
+    await connection.query('UPDATE vendors SET password = ? WHERE id = ?', [passwordHash, vendorId]);
+
+    if (vendorUser) {
+      const [userUpdate] = await connection.query(
+        `UPDATE users u
+         JOIN roles r ON r.id = u.role_id
+         SET u.password_hash = ?, u.must_change_password = 1, u.password_changed_at = NULL
+         WHERE u.id = ? AND r.name = 'vendor'`,
+        [passwordHash, vendorUser.id]
+      );
+      if (userUpdate.affectedRows !== 1) {
+        throw new Error('Vendor user password synchronization failed.');
+      }
+      if (Number(vendor.user_id) !== Number(vendorUser.id)) {
+        await connection.query('UPDATE vendors SET user_id = ? WHERE id = ?', [vendorUser.id, vendorId]);
+      }
+    }
+
+    await connection.commit();
+    const verificationStatus = String(vendor.verification_status || 'pending').trim().toLowerCase();
+    return {
+      email: effectiveEmail,
+      name: vendor.business_name || vendor.name || 'Vendor',
+      verificationStatus,
+      loginAllowed: verificationStatus === 'verified',
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+// Allowed status values — backend is the final source of truth for valid transitions.
+const VENDOR_STATUSES = ['pending', 'verified', 'rejected', 'suspended'];
+const USER_STATUSES = ['active', 'inactive', 'suspended'];
+const WAAFI_API_KEY_MASK = '********';
+
+function waafiSettingsResponse(vendor) {
+  const storedApiKey = String(vendor.waafi_api_key || '').trim();
+  const apiKeySet = Boolean(storedApiKey);
+  const apiKeyEncrypted = apiKeySet && isEncryptedCredential(storedApiKey);
+  let apiKeyUsable = false;
+  if (apiKeySet) {
+    try {
+      apiKeyUsable = Boolean(decryptCredential(storedApiKey));
+    } catch (_) {
+      apiKeyUsable = false;
+    }
+  }
+  const merchantUid = String(vendor.waafi_merchant_uid || '').trim();
+  const apiUserId = String(vendor.waafi_api_user_id || '').trim();
+
+  return {
+    vendor_id: Number(vendor.id),
+    vendor_name: vendor.business_name || vendor.name || `Vendor ${vendor.id}`,
+    waafi_merchant_uid: merchantUid,
+    waafi_api_user_id: apiUserId,
+    // Never return the stored plaintext or ciphertext to the browser.
+    waafi_api_key: apiKeySet ? WAAFI_API_KEY_MASK : '',
+    waafi_api_key_set: apiKeySet,
+    waafi_api_key_encrypted: apiKeyEncrypted,
+    waafi_api_key_usable: apiKeyUsable,
+    waafi_enabled: Boolean(vendor.waafi_enabled),
+    configured: Boolean(merchantUid && apiUserId && apiKeyUsable),
+    api_url: getWaafiApiUrl(),
+    timeout_ms: getWaafiTimeoutMs(),
+  };
+}
+
+function parseApiBoolean(value) {
+  if (value === true || value === 1 || value === '1' || value === 'true') return true;
+  if (value === false || value === 0 || value === '0' || value === 'false') return false;
+  return null;
+}
 
 class AdminController {
   static async login(req, res) {
@@ -27,13 +206,12 @@ class AdminController {
 
       const token = jwt.sign(
         { id: user.id, role: user.role, email: user.email },
-        process.env.JWT_SECRET,
+        jwtSecret,
         { expiresIn: '1d' }
       );
 
       // Set user online
       await AdminModel.updateUserOnlineStatus(user.id, true);
-      console.log(`DEBUG LOGIN: admin login user id = ${user.id}, is_online updated result = 1, last_seen value = NOW()`);
 
       res.json({
         message: 'Login successful',
@@ -84,10 +262,99 @@ class AdminController {
     }
   }
 
+  static async updateUser(req, res) {
+    try {
+      const userId = Number(req.params.id);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        return res.status(400).json({ message: 'Invalid user id.' });
+      }
+
+      const currentUser = await AdminModel.getUserById(userId);
+      if (!currentUser) {
+        return res.status(404).json({ message: 'User not found.' });
+      }
+
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {};
+      const acceptedFields = new Set(['username', 'email', 'phone', 'role']);
+      const unsupportedFields = Object.keys(body).filter((field) => !acceptedFields.has(field));
+      if (unsupportedFields.length > 0) {
+        const fieldErrors = Object.fromEntries(
+          unsupportedFields.map((field) => [field, 'This field cannot be edited here.'])
+        );
+        return res.status(400).json({
+          message: 'Only username, email, and phone can be updated.',
+          errors: fieldErrors,
+        });
+      }
+
+      const has = (field) => Object.prototype.hasOwnProperty.call(body, field);
+      if (!has('username') && !has('email') && !has('phone') && !has('role')) {
+        return res.status(400).json({ message: 'No editable user fields were provided.' });
+      }
+
+      if (has('role')) {
+        const requestedRole = String(body.role || '').trim().toLowerCase();
+        const currentRole = String(currentUser.role || '').trim().toLowerCase();
+        if (requestedRole !== currentRole) {
+          return res.status(400).json({
+            message: 'User roles cannot be changed from this endpoint.',
+            errors: { role: 'Role is immutable after account creation.' },
+          });
+        }
+      }
+
+      const username = has('username') ? String(body.username ?? '').trim() : undefined;
+      const email = has('email') ? String(body.email ?? '').trim().toLowerCase() : undefined;
+      const phoneText = has('phone') ? String(body.phone ?? '').trim() : undefined;
+      const errors = collect({
+        username: has('username') && !isName(username) ? 'Username must be 2-80 valid characters.' : null,
+        email: has('email') && !isEmail(email) ? 'Enter a valid email address.' : null,
+        phone: has('phone') && phoneText !== '' && !isPhone(phoneText) ? 'Enter a valid phone number.' : null,
+      });
+      if (errors) {
+        return res.status(400).json({ message: 'Validation failed.', errors });
+      }
+
+      if (has('email') && await emailInUseByAnotherAccount(email, userId)) {
+        return res.status(409).json({
+          message: 'This email is already registered.',
+          errors: { email: 'Email already in use.' },
+        });
+      }
+
+      const updates = {};
+      if (has('username')) updates.username = username;
+      if (has('email')) updates.email = email;
+      if (has('phone')) updates.phone = phoneText || null;
+
+      const updatedUser = await AdminModel.updateUser(userId, updates);
+      if (!updatedUser) {
+        return res.status(404).json({ message: 'User not found.' });
+      }
+
+      return res.json({ message: 'User updated successfully.', user: updatedUser });
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') {
+        const duplicateField = /email/i.test(error.sqlMessage || '')
+          ? 'email'
+          : (/phone/i.test(error.sqlMessage || '') ? 'phone' : 'username');
+        return res.status(409).json({
+          message: `This ${duplicateField} is already registered.`,
+          errors: {
+            [duplicateField]: `${duplicateField[0].toUpperCase()}${duplicateField.slice(1)} already in use.`,
+          },
+        });
+      }
+      console.error('Update User Error:', error);
+      return res.status(500).json({ message: 'Failed to update user.' });
+    }
+  }
+
   static async getVendors(req, res) {
     try {
       const vendors = await AdminModel.getAllVendors();
-      console.log('DEBUG: Vendor list API response size:', vendors.length);
       res.json(vendors);
     } catch (error) {
       console.error('Get Vendors Error:', error);
@@ -96,12 +363,21 @@ class AdminController {
   }
 
   static async createVendor(req, res) {
-    console.log('DEBUG: Admin Creating Vendor', req.body);
     try {
-      await verifyEmailTransport();
+      const { business_name, email, phone } = req.body;
+      const errors = collect({
+        business_name: !isName(business_name) ? 'Business name is required (2–80 characters).' : null,
+        email: !isEmail(email) ? 'A valid email address is required.' : null,
+        phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+      if (await emailInUse(email)) {
+        return res.status(409).json({ message: 'This email is already registered.', errors: { email: 'Email already in use.' } });
+      }
+
+      // Email delivery is best-effort — account creation must not fail if SMTP is unconfigured.
       const initialPassword = crypto.randomBytes(18).toString('base64url');
       const vendorId = await AdminModel.createVendor({ ...req.body, password: initialPassword });
-      console.log('DEBUG: Vendor Created Successfully', { vendorId });
       // Try to send email; fall back gracefully if SMTP not configured
       let emailSent = false;
       try {
@@ -137,8 +413,211 @@ class AdminController {
     }
   }
 
+  static async getVendorWaafiSettings(req, res) {
+    try {
+      const vendorId = Number(req.params.id);
+      if (!Number.isInteger(vendorId) || vendorId <= 0) {
+        return res.status(400).json({ message: 'Invalid vendor id.' });
+      }
+
+      await ensureVendorSchema();
+      const [vendors] = await db.query(
+        `SELECT id, name, business_name, waafi_merchant_uid, waafi_api_user_id,
+                waafi_api_key, waafi_enabled
+         FROM vendors
+         WHERE id = ?
+         LIMIT 1`,
+        [vendorId]
+      );
+      if (vendors.length === 0) {
+        return res.status(404).json({ message: 'Vendor not found.' });
+      }
+
+      return res.json({ settings: waafiSettingsResponse(vendors[0]) });
+    } catch (error) {
+      console.error('[ADMIN WAAFI] Fetch settings failed:', error.message);
+      return res.status(500).json({ message: 'Failed to fetch vendor WAAFI settings.' });
+    }
+  }
+
+  static async updateVendorWaafiSettings(req, res) {
+    let connection;
+    try {
+      const vendorId = Number(req.params.id);
+      if (!Number.isInteger(vendorId) || vendorId <= 0) {
+        return res.status(400).json({ message: 'Invalid vendor id.' });
+      }
+
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : {};
+      const acceptedFields = new Set([
+        'waafi_merchant_uid',
+        'waafi_api_user_id',
+        'waafi_api_key',
+        'waafi_enabled',
+        'clear_api_key',
+      ]);
+      const unsupportedFields = Object.keys(body).filter((field) => !acceptedFields.has(field));
+      if (unsupportedFields.length > 0) {
+        const errors = Object.fromEntries(unsupportedFields.map((field) => [
+          field,
+          field === 'api_url' || field === 'timeout_ms'
+            ? 'This value is read-only and must be configured on the server.'
+            : 'Unsupported field.',
+        ]));
+        return res.status(400).json({
+          message: 'Only vendor WAAFI credential fields can be updated.',
+          errors,
+        });
+      }
+      if (Object.keys(body).length === 0) {
+        return res.status(400).json({ message: 'No WAAFI settings were provided.' });
+      }
+
+      const has = (field) => Object.prototype.hasOwnProperty.call(body, field);
+      const merchantUid = has('waafi_merchant_uid')
+        ? String(body.waafi_merchant_uid ?? '').trim()
+        : undefined;
+      const apiUserId = has('waafi_api_user_id')
+        ? String(body.waafi_api_user_id ?? '').trim()
+        : undefined;
+      const apiKey = has('waafi_api_key')
+        ? String(body.waafi_api_key ?? '').trim()
+        : undefined;
+      const enabled = has('waafi_enabled') ? parseApiBoolean(body.waafi_enabled) : undefined;
+      const clearApiKey = has('clear_api_key') ? parseApiBoolean(body.clear_api_key) : false;
+
+      const errors = collect({
+        waafi_merchant_uid: merchantUid !== undefined && merchantUid.length > 120
+          ? 'Merchant UID must be 120 characters or fewer.'
+          : (merchantUid !== undefined && /[\r\n]/.test(merchantUid) ? 'Merchant UID contains invalid characters.' : null),
+        waafi_api_user_id: apiUserId !== undefined && apiUserId.length > 120
+          ? 'API User ID must be 120 characters or fewer.'
+          : (apiUserId !== undefined && /[\r\n]/.test(apiUserId) ? 'API User ID contains invalid characters.' : null),
+        waafi_api_key: apiKey !== undefined && apiKey.length > 1024
+          ? 'API key must be 1024 characters or fewer.'
+          : (apiKey !== undefined && /[\r\n]/.test(apiKey) ? 'API key contains invalid characters.' : null),
+        waafi_enabled: has('waafi_enabled') && enabled === null ? 'Use true or false.' : null,
+        clear_api_key: has('clear_api_key') && clearApiKey === null ? 'Use true or false.' : null,
+      });
+      if (errors) {
+        return res.status(400).json({ message: 'Validation failed.', errors });
+      }
+      if (clearApiKey && apiKey) {
+        return res.status(400).json({
+          message: 'Choose either a new API key or clear the existing key.',
+          errors: { waafi_api_key: 'Cannot set and clear the API key at the same time.' },
+        });
+      }
+
+      await ensureVendorSchema();
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+      const [vendors] = await connection.query(
+        `SELECT id, name, business_name, waafi_merchant_uid, waafi_api_user_id,
+                waafi_api_key, waafi_enabled
+         FROM vendors
+         WHERE id = ?
+         FOR UPDATE`,
+        [vendorId]
+      );
+      if (vendors.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ message: 'Vendor not found.' });
+      }
+
+      const current = vendors[0];
+      const nextMerchantUid = merchantUid === undefined
+        ? String(current.waafi_merchant_uid || '').trim()
+        : merchantUid;
+      const nextApiUserId = apiUserId === undefined
+        ? String(current.waafi_api_user_id || '').trim()
+        : apiUserId;
+      let nextApiKey = current.waafi_api_key || null;
+
+      // Transparently upgrade legacy plaintext credentials while preserving the
+      // logical key value when the admin leaves the masked field blank.
+      if (nextApiKey && !isEncryptedCredential(String(nextApiKey))) {
+        nextApiKey = encryptCredential(nextApiKey);
+      }
+
+      // A blank key intentionally preserves the current secret. Clearing is an
+      // explicit action so a masked/empty form can never erase it accidentally.
+      if (clearApiKey) {
+        nextApiKey = null;
+      } else if (apiKey && apiKey !== WAAFI_API_KEY_MASK) {
+        nextApiKey = encryptCredential(apiKey);
+      }
+
+      const nextEnabled = enabled === undefined
+        ? (clearApiKey ? false : Boolean(current.waafi_enabled))
+        : enabled;
+      let nextApiKeyUsable = false;
+      if (nextApiKey) {
+        try {
+          nextApiKeyUsable = Boolean(decryptCredential(nextApiKey));
+        } catch (_) {
+          nextApiKeyUsable = false;
+        }
+      }
+      if (nextEnabled && (!nextMerchantUid || !nextApiUserId || !nextApiKeyUsable)) {
+        const completenessErrors = collect({
+          waafi_merchant_uid: !nextMerchantUid ? 'Merchant UID is required before enabling WAAFI.' : null,
+          waafi_api_user_id: !nextApiUserId ? 'API User ID is required before enabling WAAFI.' : null,
+          waafi_api_key: !nextApiKeyUsable ? 'Enter a valid API key before enabling WAAFI.' : null,
+        });
+        await connection.rollback();
+        return res.status(400).json({
+          message: 'Complete all WAAFI credentials before enabling payments.',
+          errors: completenessErrors,
+        });
+      }
+
+      await connection.query(
+        `UPDATE vendors
+         SET waafi_merchant_uid = ?, waafi_api_user_id = ?, waafi_api_key = ?, waafi_enabled = ?
+         WHERE id = ?`,
+        [nextMerchantUid || null, nextApiUserId || null, nextApiKey, nextEnabled ? 1 : 0, vendorId]
+      );
+      await connection.commit();
+
+      return res.json({
+        message: 'Vendor WAAFI settings updated successfully.',
+        settings: waafiSettingsResponse({
+          ...current,
+          waafi_merchant_uid: nextMerchantUid,
+          waafi_api_user_id: nextApiUserId,
+          waafi_api_key: nextApiKey,
+          waafi_enabled: nextEnabled,
+        }),
+      });
+    } catch (error) {
+      if (connection) {
+        try { await connection.rollback(); } catch (_) { /* transaction may already be closed */ }
+      }
+      const configurationError = error.code === 'CREDENTIAL_VAULT_KEY_MISSING';
+      console.error('[ADMIN WAAFI] Update settings failed:', error.message);
+      return res.status(configurationError ? 503 : 500).json({
+        message: configurationError
+          ? 'Credential encryption is not configured on the server.'
+          : 'Failed to update vendor WAAFI settings.',
+      });
+    } finally {
+      if (connection) connection.release();
+    }
+  }
+
   static async updateVendor(req, res) {
     try {
+      const { business_name, email, phone } = req.body;
+      const errors = collect({
+        business_name: business_name !== undefined && !isName(business_name) ? 'Business name must be 2–80 characters.' : null,
+        email: email !== undefined && email !== '' && !isEmail(email) ? 'Enter a valid email address.' : null,
+        phone: phone !== undefined && phone !== '' && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+
       const success = await AdminModel.updateVendor(req.params.id, req.body);
       if (success) {
         res.json({ message: 'Vendor updated successfully.' });
@@ -157,54 +636,28 @@ class AdminController {
       if (!deleted) return res.status(404).json({ message: 'Vendor not found.' });
       res.json({ message: 'Vendor safely deactivated.' });
     } catch (error) {
-      res.status(error.statusCode || 500).json({ message: error.message || 'Failed to delete vendor.' });
+      console.error('Delete Vendor Error:', error);
+      res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to delete vendor.' });
     }
   }
 
   static async resetVendorPassword(req, res) {
     try {
-      const vendorId = Number.parseInt(req.params.id, 10);
+      const vendorId = Number(req.params.id);
       if (!Number.isInteger(vendorId) || vendorId <= 0) {
         return res.status(400).json({ message: 'Invalid vendor id.' });
       }
 
-      const [vendors] = await db.query(
-        `SELECT id, user_id, email, business_name, name
-         FROM vendors
-         WHERE id = ?
-         LIMIT 1`,
-        [vendorId]
-      );
-      if (vendors.length === 0) {
-        return res.status(404).json({ message: 'Vendor not found.' });
-      }
-
-      const vendor = vendors[0];
-      if (!vendor.email) {
-        return res.status(400).json({ message: 'Vendor does not have an email address.' });
-      }
-
+      await ensureVendorSchema();
       const temporaryPassword = crypto.randomBytes(9).toString('base64url');
       const passwordHash = await bcrypt.hash(temporaryPassword, 12);
-
-      await db.query('UPDATE vendors SET password = ? WHERE id = ?', [passwordHash, vendorId]);
-      if (vendor.user_id) {
-        await db.query(
-          'UPDATE users SET password_hash = ?, must_change_password = 1, password_changed_at = NULL WHERE id = ?',
-          [passwordHash, vendor.user_id]
-        ).catch(() => {});
-      } else {
-        await db.query(
-          'UPDATE users SET password_hash = ?, must_change_password = 1, password_changed_at = NULL WHERE LOWER(email) = ?',
-          [passwordHash, String(vendor.email).toLowerCase()]
-        ).catch(() => {});
-      }
+      const resetResult = await resetVendorPasswordInDatabase(vendorId, passwordHash);
 
       let emailSent = false;
       try {
         await sendPasswordReset({
-          email: vendor.email,
-          name: vendor.business_name || vendor.name || 'Vendor',
+          email: resetResult.email,
+          name: resetResult.name,
           password: temporaryPassword,
         });
         emailSent = true;
@@ -214,14 +667,18 @@ class AdminController {
 
       res.json({
         message: emailSent
-          ? 'Vendor password reset and emailed successfully.'
+          ? 'Vendor password reset successfully. Temporary password is shown for admin handover.'
           : 'Vendor password reset. Email is not configured, share the temporary password manually.',
         emailSent,
-        temporaryPassword: emailSent ? undefined : temporaryPassword,
+        temporaryPassword,
+        verificationStatus: resetResult.verificationStatus,
+        loginAllowed: resetResult.loginAllowed,
       });
     } catch (error) {
       console.error('Reset Vendor Password Error:', error);
-      res.status(500).json({ message: 'Failed to reset vendor password.' });
+      res.status(error.statusCode || 500).json({
+        message: error.statusCode ? error.message : 'Failed to reset vendor password.',
+      });
     }
   }
 
@@ -249,15 +706,19 @@ class AdminController {
   }
 
   static async createDriver(req, res) {
-    console.log('DEBUG: Admin Creating Driver', req.body);
     try {
-      await verifyEmailTransport();
+      const { full_name, email, phone } = req.body;
+      const errors = collect({
+        full_name: !isName(full_name) ? 'Full name is required (2–80 characters).' : null,
+        email: !isEmail(email) ? 'A valid email address is required.' : null,
+        phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+
       const initialPassword = crypto.randomBytes(18).toString('base64url');
       const driverId = await AdminModel.createDriver({ ...req.body, password: initialPassword });
-      console.log('DEBUG: Driver Created Successfully', { driverId });
       let emailSent = false;
       try {
-        assertEmailConfigured();
         await sendInitialPassword({ email: req.body.email, name: req.body.full_name, password: initialPassword });
         emailSent = true;
       } catch (emailErr) {
@@ -265,19 +726,34 @@ class AdminController {
         console.warn(`[DRIVER EMAIL] Initial-password delivery failed for driver ${driverId}.`);
       }
       res.status(201).json({
-        message: 'Driver created successfully',
+        message: emailSent
+          ? 'Driver created successfully. Credentials sent via email.'
+          : 'Driver created successfully. Email is not configured, share the temporary password manually.',
         driverId,
-        initialPassword: undefined,
+        initialPassword: emailSent ? undefined : initialPassword,
         emailSent
       });
     } catch (error) {
       console.error('Create Driver Error:', error);
-      res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to create driver.' });
+      const duplicateEmail = error.code === 'ER_DUP_ENTRY' && String(error.message || '').includes('email');
+      res.status(error.statusCode || (duplicateEmail ? 409 : 500)).json({
+        message: duplicateEmail
+          ? 'This email is already registered. Use a different email for this driver.'
+          : (error.message || 'Failed to create driver.')
+      });
     }
   }
 
   static async updateDriver(req, res) {
     try {
+      const { full_name, email, phone } = req.body;
+      const errors = collect({
+        full_name: full_name !== undefined && !isName(full_name) ? 'Full name must be 2–80 characters.' : null,
+        email: email !== undefined && email !== '' && !isEmail(email) ? 'Enter a valid email address.' : null,
+        phone: phone !== undefined && phone !== '' && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+
       const success = await AdminModel.updateDriver(req.params.id, req.body);
       if (success) {
         res.json({ message: 'Driver updated successfully.' });
@@ -296,7 +772,7 @@ class AdminController {
       res.json({ message: 'Driver safely deactivated.' });
     } catch (error) {
       console.error('Delete Driver Error:', error);
-      res.status(error.statusCode || 500).json({ message: error.message || 'Failed to delete driver.' });
+      res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to delete driver.' });
     }
   }
   static async getOrders(req, res) {
@@ -320,21 +796,10 @@ class AdminController {
   }
 
   static async updateProduct(req, res) {
-    const { id } = req.params;
-    try {
-      const success = await AdminModel.updateProduct(id, req.body);
-      if (success) {
-        res.json({ success: true, message: 'Product updated successfully.' });
-      } else {
-        res.status(404).json({ success: false, message: 'Product not found.' });
-      }
-    } catch (error) {
-      console.error('Admin Update Product Error:', error);
-      if (error.message && error.message.includes('greater than zero')) {
-        return res.status(400).json({ success: false, message: error.message });
-      }
-      res.status(500).json({ success: false, message: 'Failed to update product.' });
-    }
+    return res.status(403).json({
+      success: false,
+      message: 'Admin product editing is disabled. Vendors must update their own products.'
+    });
   }
 
   static async getInventory(req, res) {
@@ -361,7 +826,11 @@ class AdminController {
     const { id } = req.params;
     const { status } = req.body;
     try {
-      const success = await AdminModel.updateUserStatus(id, status);
+      const normalized = String(status || '').trim().toLowerCase();
+      if (!USER_STATUSES.includes(normalized)) {
+        return res.status(400).json({ message: `Invalid user status. Allowed: ${USER_STATUSES.join(', ')}.` });
+      }
+      const success = await AdminModel.updateUserStatus(id, normalized);
       if (success) {
         res.json({ message: 'User status updated successfully.' });
       } else {
@@ -377,7 +846,6 @@ class AdminController {
     const { id } = req.params;
     const adminId = req.user.id; // From auth middleware
 
-    console.log(`DEBUG: Admin ${adminId} attempting to delete User ${id}`);
 
     try {
       if (parseInt(id) === parseInt(adminId)) {
@@ -386,7 +854,6 @@ class AdminController {
 
       const result = await AdminModel.deleteUser(id);
       
-      console.log(`DEBUG: Delete Result for User ${id}:`, result);
 
       if (result.success) {
         res.json({ 
@@ -398,11 +865,7 @@ class AdminController {
       }
     } catch (error) {
       console.error('DELETE USER ERROR:', error);
-      res.status(500).json({ 
-        message: 'Internal server error during delete.',
-        error: error.message,
-        sqlState: error.sqlState
-      });
+      res.status(500).json({ message: 'Internal server error during delete.' });
     }
   }
 
@@ -410,7 +873,11 @@ class AdminController {
     const { id } = req.params;
     const { status } = req.body;
     try {
-      const success = await AdminModel.verifyVendor(id, status);
+      const normalized = String(status || '').trim().toLowerCase();
+      if (!VENDOR_STATUSES.includes(normalized)) {
+        return res.status(400).json({ message: `Invalid vendor status. Allowed: ${VENDOR_STATUSES.join(', ')}.` });
+      }
+      const success = await AdminModel.verifyVendor(id, normalized);
       if (success) {
         res.json({ message: 'Vendor verification updated.' });
       } else {
@@ -426,9 +893,28 @@ class AdminController {
     const { id } = req.params;
     const { status } = req.body;
     try {
-      const success = await AdminModel.updateOrderStatus(id, status);
+      const target = normalizeStatus(status);
+      if (!isKnownStatus(target)) {
+        return res.status(400).json({ message: 'Invalid order status.' });
+      }
+
+      // Fetch current status to enforce the legal transition graph.
+      const [rows] = await db.query('SELECT status FROM orders WHERE id = ?', [id]);
+      if (rows.length === 0) {
+        return res.status(404).json({ message: 'Order not found.' });
+      }
+      const current = normalizeStatus(rows[0].status);
+      if (!canTransition(current, target)) {
+        return res.status(409).json({
+          message: `Illegal status change: "${current}" cannot move to "${target}".`,
+          currentStatus: current,
+          allowedNext: allowedNext(current),
+        });
+      }
+
+      const success = await AdminModel.updateOrderStatus(id, target);
       if (success) {
-        res.json({ message: 'Order status updated.' });
+        res.json({ message: 'Order status updated.', status: target });
       } else {
         res.status(404).json({ message: 'Order not found.' });
       }
@@ -456,9 +942,20 @@ class AdminController {
 
   static async createUser(req, res) {
     const { username, email, role, phone } = req.body;
-    console.log('DEBUG: Admin Creating User', { username, email, role });
     try {
-      await verifyEmailTransport();
+      const allowedRoles = ['customer', 'driver', 'vendor', 'admin'];
+      const errors = collect({
+        username: !isName(username) ? 'Username is required (2–80 characters).' : null,
+        email: !isEmail(email) ? 'A valid email address is required.' : null,
+        phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+        role: role && !allowedRoles.includes(String(role).toLowerCase()) ? `Role must be one of: ${allowedRoles.join(', ')}.` : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+      if (await emailInUse(email)) {
+        return res.status(409).json({ message: 'This email is already registered.', errors: { email: 'Email already in use.' } });
+      }
+
+      // Email delivery is best-effort — account creation must not fail if SMTP is unconfigured.
       const initialPassword = crypto.randomBytes(18).toString('base64url');
       const password_hash = await bcrypt.hash(initialPassword, 12);
       const userId = await AdminModel.createUser({
@@ -468,7 +965,6 @@ class AdminController {
         role: role || 'customer',
         phone
       });
-      console.log('DEBUG: User Created Successfully', { userId });
       let emailSent = false;
       try {
         assertEmailConfigured();
@@ -503,9 +999,31 @@ class AdminController {
   static async updateSettings(req, res) {
     const { settings } = req.body; // Expecting an object { key1: value1, key2: value2 }
     try {
+      if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+        return res.status(400).json({ message: 'Settings payload must be an object of key/value pairs.' });
+      }
+
+      // Validate known typed settings before persisting anything.
+      const errors = {};
+      if (settings.commission_rate !== undefined && sanitizeCommissionPercent(settings.commission_rate) === null) {
+        errors.commission_rate = 'Commission must be a number between 0 and 100 (percent).';
+      }
+      if (settings.app_name !== undefined && !lenBetween(settings.app_name, 1, 100)) {
+        errors.app_name = 'App name must be 1–100 characters.';
+      }
+      if (Object.keys(errors).length) {
+        return res.status(400).json({ message: 'Validation failed.', errors });
+      }
+
       for (const [key, value] of Object.entries(settings)) {
         await AdminModel.updateSetting(key, value);
       }
+
+      // Keep the centralized commission cache in sync if it changed.
+      if (settings.commission_rate !== undefined) {
+        await refreshCommissionRate(db);
+      }
+
       res.json({ message: 'Settings updated successfully.' });
     } catch (error) {
       console.error('Update Settings Error:', error);
@@ -638,6 +1156,74 @@ class AdminController {
     }
   }
 
+  // ─── CATEGORY MANAGEMENT ───────────────────────────────────────────────────
+
+  static async getCategories(req, res) {
+    try {
+      const categories = await AdminModel.getCategories();
+      res.json(categories);
+    } catch (error) {
+      console.error('Get Categories Error:', error);
+      res.status(500).json({ message: 'Failed to fetch categories.' });
+    }
+  }
+
+  static async createCategory(req, res) {
+    try {
+      const { name, image_url, is_active } = req.body;
+      const errors = collect({
+        name: !lenBetween(name, 2, 80) ? 'Category name is required (2–80 characters).' : null,
+      });
+      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+      if (await AdminModel.categoryNameExists(name)) {
+        return res.status(409).json({ message: 'A category with this name already exists.', errors: { name: 'Duplicate category name.' } });
+      }
+      const id = await AdminModel.createCategory({ name, image_url, is_active: is_active === undefined ? 1 : is_active });
+      res.status(201).json({ message: 'Category created successfully.', id });
+    } catch (error) {
+      console.error('Create Category Error:', error);
+      res.status(500).json({ message: 'Failed to create category.' });
+    }
+  }
+
+  static async updateCategory(req, res) {
+    try {
+      const { id } = req.params;
+      const { name, image_url, is_active } = req.body;
+      if (name !== undefined) {
+        const errors = collect({ name: !lenBetween(name, 2, 80) ? 'Category name must be 2–80 characters.' : null });
+        if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
+        if (await AdminModel.categoryNameExists(name, id)) {
+          return res.status(409).json({ message: 'Another category already uses this name.', errors: { name: 'Duplicate category name.' } });
+        }
+      }
+      const success = await AdminModel.updateCategory(id, { name, image_url, is_active });
+      if (!success) return res.status(404).json({ message: 'Category not found or nothing to update.' });
+      res.json({ message: 'Category updated successfully.' });
+    } catch (error) {
+      console.error('Update Category Error:', error);
+      res.status(500).json({ message: 'Failed to update category.' });
+    }
+  }
+
+  static async deleteCategory(req, res) {
+    try {
+      const { id } = req.params;
+      const productCount = await AdminModel.categoryProductCount(id);
+      if (productCount > 0) {
+        return res.status(409).json({
+          message: `Cannot delete: ${productCount} product(s) are linked to this category. Deactivate it instead or reassign the products first.`,
+        });
+      }
+      const deleted = await AdminModel.deleteCategory(id);
+      if (!deleted) return res.status(404).json({ message: 'Category not found.' });
+      res.json({ message: 'Category deleted successfully.' });
+    } catch (error) {
+      console.error('Delete Category Error:', error);
+      res.status(500).json({ message: 'Failed to delete category.' });
+    }
+  }
+
   // ─── DELIVERY ZONES OVERSIGHT ──────────────────────────────────────────────
 
   static async getAllDeliveryZones(req, res) {
@@ -664,14 +1250,17 @@ class AdminController {
       return res.status(400).json({ message: 'Delivery fee must be a valid number greater than or equal to 0.' });
     }
 
-    const estTime = estimated_time || '25 mins';
+    const estTime = String(estimated_time || '25 mins').trim().slice(0, 50);
     const active = is_active !== undefined ? (is_active ? 1 : 0) : 1;
 
     try {
-      await db.query(
+      const [result] = await db.query(
         'UPDATE vendor_delivery_zones SET delivery_fee = ?, estimated_time = ?, is_active = ? WHERE id = ?',
         [fee, estTime, active, zoneId]
       );
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ message: 'Delivery zone not found.' });
+      }
       res.json({ message: 'Delivery zone updated successfully.' });
     } catch (error) {
       console.error('[ADMIN] Update Delivery Zone Error:', error);
@@ -682,7 +1271,10 @@ class AdminController {
   static async deleteDeliveryZone(req, res) {
     const zoneId = req.params.id;
     try {
-      await db.query('DELETE FROM vendor_delivery_zones WHERE id = ?', [zoneId]);
+      const [result] = await db.query('DELETE FROM vendor_delivery_zones WHERE id = ?', [zoneId]);
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ message: 'Delivery zone not found.' });
+      }
       res.json({ message: 'Delivery zone deleted successfully.' });
     } catch (error) {
       console.error('[ADMIN] Delete Delivery Zone Error:', error);

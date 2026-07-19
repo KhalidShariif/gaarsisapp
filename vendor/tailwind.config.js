@@ -8,10 +8,29 @@ export default {
   theme: {
       extend: {
           colors: {
+              // ── Admin blue scale (used as primary-50..950 by admin pages) ──
+              // `primary` DEFAULT is vendor teal (bare bg-primary/text-primary), while the
+              // numbered scale stays admin blue so admin's primary-600 etc. render correctly.
+              primary: {
+                  DEFAULT: "#216489",
+                  50: "#EFF6FF",
+                  100: "#DBEAFE",
+                  200: "#BFDBFE",
+                  300: "#93C5FD",
+                  400: "#60A5FA",
+                  500: "#3B82F6",
+                  600: "#2563EB",
+                  700: "#1D4ED8",
+                  800: "#1E40AF",
+                  900: "#1E3A8A",
+                  950: "#172554",
+              },
+              success: "#10B981",
+              warning: "#F59E0B",
+              danger: "#EF4444",
               "on-surface": "#2b3437",
               "on-secondary-fixed": "#3d3f42",
               "tertiary-container": "#d3e0fd",
-              "primary": "#216489",
               "primary-dim": "#0c587c",
               "surface-container": "#eaeff1",
               "on-tertiary-container": "#445068",
@@ -61,11 +80,17 @@ export default {
               "outline": "#737c7f"
           },
           fontFamily: {
-              "headline": ["Manrope"],
-              "body": ["Inter"],
-              "label": ["Inter"]
+              "headline": ["Manrope", "sans-serif"],
+              "body": ["Inter", "sans-serif"],
+              "label": ["Inter", "sans-serif"],
+              // Admin pages reference these families directly.
+              "manrope": ["Manrope", "sans-serif"],
+              "inter": ["Inter", "sans-serif"],
           },
           borderRadius: {"DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px"},
+          boxShadow: {
+              "neon": "0 0 10px rgba(59, 130, 246, 0.2)",
+          },
       },
   },
   plugins: [

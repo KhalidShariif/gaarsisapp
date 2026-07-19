@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_spacing.dart';
 import '../../../../../core/routes/app_routes.dart';
+import '../../../../../core/utils/cart_service.dart';
 import 'widgets/quantity_card.dart';
 import 'widgets/quantity_slider.dart';
 import 'widgets/quick_select_buttons.dart';
 import 'widgets/price_summary_bar.dart';
 import '../../../../../core/theme/theme_provider.dart';
+import '../../models/cart_item_model.dart';
 
 class SelectQuantityScreen extends StatefulWidget {
   const SelectQuantityScreen({super.key});
@@ -64,6 +68,10 @@ class _SelectQuantityScreenState extends State<SelectQuantityScreen> {
       final rawOffer = args['offer'];
       _offer = (rawOffer is Map) ? Map<String, dynamic>.from(rawOffer) : null;
       _offerId = _asInt(args['offer_id'] ?? _offer?['id']);
+      final restoredQuantity = _asDouble(
+        args['quantity'] ?? _product['quantity'],
+        fallback: -1,
+      );
 
       debugPrint('DEBUG: [SelectQuantityScreen] vendor: $_vendor');
       debugPrint('DEBUG: [SelectQuantityScreen] product: $_product');
@@ -74,7 +82,9 @@ class _SelectQuantityScreenState extends State<SelectQuantityScreen> {
         _unit = rawUnit == 'KG' ? 'KG' : 'L';
 
         // Default starting quantity
-        _quantity = _isKg ? 5.0 : 55.0;
+        _quantity = restoredQuantity > 0
+            ? restoredQuantity
+            : (_isKg ? 5.0 : 55.0);
 
         final originalRate = _asDouble(
           _product['original_price'] ??
@@ -129,6 +139,109 @@ class _SelectQuantityScreenState extends State<SelectQuantityScreen> {
       return (rate - value).clamp(0.0, rate).toDouble();
     }
     return rate;
+  }
+
+  CartItemModel? _buildCartItemFromSelection() {
+    final product = _product is Map
+        ? Map<String, dynamic>.from(_product as Map)
+        : <String, dynamic>{};
+    final vendor = _vendor is Map
+        ? Map<String, dynamic>.from(_vendor as Map)
+        : <String, dynamic>{};
+
+    final productId = _asInt(product['id'] ?? product['product_id']);
+    if (productId == null) return null;
+
+    final vendorId = _asInt(
+      vendor['id'] ?? vendor['vendor_id'] ?? product['vendor_id'],
+    );
+    final productName = (product['product_name'] ?? product['name'] ?? 'Fuel')
+        .toString();
+    final vendorName =
+        (vendor['vendor_name'] ??
+                vendor['business_name'] ??
+                vendor['name'] ??
+                '')
+            .toString();
+    final imageUrl = (product['image_url'] ?? product['image'] ?? '')
+        .toString();
+    final stock =
+        _asInt(product['stock'] ?? product['stock_quantity']) ??
+        _quantity.round();
+
+    return CartItemModel(
+      id: productId.toString(),
+      title: productName.trim().isEmpty ? 'Fuel' : productName.trim(),
+      subtitle: vendorName.trim().isEmpty ? null : vendorName.trim(),
+      imageUrl: imageUrl,
+      price: _ratePerUnit,
+      priceUnit: _unit.isEmpty ? '' : '/$_unit',
+      quantity: _quantity.round(),
+      vendorId: vendorId,
+      vendorName: vendorName.trim().isEmpty ? null : vendorName.trim(),
+      unit: _unit,
+      stock: stock,
+      isActive: product['is_active'] != false,
+    );
+  }
+
+  Map<String, dynamic> _buildDeliveryArgs() {
+    return {
+      'vendor': _vendor,
+      'product': {
+        ...Map<String, dynamic>.from(_product as Map),
+        'price': _originalRate,
+        'selling_price': _originalRate,
+        'original_price': _originalRate,
+        'discounted_price': _ratePerUnit,
+        'unit': _unit,
+      },
+      'quantity': _quantity,
+      'unit': _unit,
+      'total': _originalTotalAmount,
+      'effective_total': _totalAmount,
+      'discount_amount': _offerDiscountAmount,
+      if (_offer != null) 'offer': _offer,
+      if (_offerId != null) 'offer_id': _offerId,
+      if (_offer != null) 'from_offer': true,
+      if (_offer != null)
+        'offer_description': (_offer?['name'] ?? _offer?['title'] ?? 'Offer')
+            .toString(),
+    };
+  }
+
+  void _continueToDelivery() {
+    unawaited(_addSelectionToCartAndContinue());
+  }
+
+  Future<void> _addSelectionToCartAndContinue() async {
+    final cartItem = _buildCartItemFromSelection();
+    if (cartItem != null) {
+      final error = await CartService.addItem(cartItem);
+      if (!mounted) return;
+      if (error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error), backgroundColor: AppColors.error),
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
+
+    Navigator.pushNamed(
+      context,
+      AppRoutes.deliveryTime,
+      arguments: _buildDeliveryArgs(),
+    );
+  }
+
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
   }
 
   @override
@@ -231,6 +344,13 @@ class _SelectQuantityScreenState extends State<SelectQuantityScreen> {
             fontSize: 18,
           ),
         ),
+        actions: [
+          IconButton(
+            onPressed: _goHome,
+            icon: Icon(Icons.home_outlined, color: colors.onSurface),
+            tooltip: 'Home',
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -347,32 +467,7 @@ class _SelectQuantityScreenState extends State<SelectQuantityScreen> {
             PriceSummaryBar(
               total: _totalAmount,
               taxes: _taxes,
-              onContinue: () => Navigator.pushNamed(
-                context,
-                AppRoutes.deliveryTime,
-                arguments: {
-                  'vendor': _vendor,
-                  'product': {
-                    ...Map<String, dynamic>.from(_product as Map),
-                    'price': _originalRate,
-                    'selling_price': _originalRate,
-                    'original_price': _originalRate,
-                    'discounted_price': _ratePerUnit,
-                    'unit': _unit,
-                  },
-                  'quantity': _quantity,
-                  'unit': _unit,
-                  'total': _originalTotalAmount,
-                  'effective_total': _totalAmount,
-                  'discount_amount': _offerDiscountAmount,
-                  if (_offer != null) 'offer': _offer,
-                  if (_offerId != null) 'offer_id': _offerId,
-                  if (_offer != null)
-                    'offer_description':
-                        (_offer?['name'] ?? _offer?['title'] ?? 'Offer')
-                            .toString(),
-                },
-              ),
+              onContinue: _continueToDelivery,
             ),
           ],
         ),

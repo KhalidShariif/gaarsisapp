@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const DriverModel = require('./driverModel');
+const { ensureVendorSchema } = require('../utils/vendorSchema');
 
 class AdminModel {
   static async findByEmail(email) {
@@ -78,7 +79,30 @@ class AdminModel {
     }));
     
     const [totalCommission] = await db.query('SELECT SUM(admin_commission) as total FROM orders WHERE LOWER(status) = "delivered"');
-    
+
+    // ── All-time platform metrics (real data) ──
+    const norm = "REPLACE(LOWER(status), ' ', '_')";
+    const scalar = async (sql, field = 'c') => {
+      const [rows] = await db.query(sql);
+      return Number(rows[0]?.[field] || 0);
+    };
+    const totalUsers = await scalar("SELECT COUNT(*) AS c FROM users WHERE status IS NULL OR status <> 'deleted'");
+    const totalVendorsAll = await scalar('SELECT COUNT(*) AS c FROM vendors');
+    const [vendorByStatus] = await db.query(
+      "SELECT verification_status AS s, COUNT(*) AS c FROM vendors GROUP BY verification_status"
+    );
+    const vs = vendorByStatus.reduce((acc, r) => { acc[r.s] = r.c; return acc; }, {});
+    const totalOrdersAll = await scalar('SELECT COUNT(*) AS c FROM orders');
+    const pendingOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('pending','processing','pending_driver_assignment')`);
+    const activeDeliveries = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('accepted','preparing','driver_assigned','assigned','on_the_way','arrived')`);
+    const completedOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('delivered','completed')`);
+    const cancelledOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('cancelled','failed')`);
+    const totalSales = await scalar(`SELECT COALESCE(SUM(total_amount),0) AS t FROM orders WHERE ${norm} IN ('delivered','completed')`, 't');
+    let totalPayments = 0;
+    try {
+      totalPayments = await scalar("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE LOWER(status) = 'paid'", 't');
+    } catch { totalPayments = 0; }
+
     // Trend calculation helper
     const calculateTrend = (curr, prev) => {
       if (!prev || prev === 0) return curr > 0 ? '+100%' : '0%';
@@ -104,7 +128,21 @@ class AdminModel {
       pendingVendors: pendingVendors[0].count,
       recentOrders: recentOrders,
       revenueTrends: revenueTrends,
-      fuelDistribution: formattedFuel
+      fuelDistribution: formattedFuel,
+
+      // All-time platform metrics
+      totalUsers,
+      totalVendorsAll,
+      approvedVendors: vs.verified || 0,
+      rejectedVendors: vs.rejected || 0,
+      suspendedVendors: vs.suspended || 0,
+      totalOrders: totalOrdersAll,
+      pendingOrders,
+      activeDeliveries,
+      completedOrders,
+      cancelledOrders,
+      totalSales: Number(totalSales || 0),
+      totalPayments,
     };
   }
 
@@ -305,6 +343,7 @@ class AdminModel {
 
   static async getAllVendors() {
     try {
+      await ensureVendorSchema();
       console.log('DEBUG getAllVendors: Fetching all vendors from database');
       const [rows] = await db.query(`
         SELECT 
@@ -314,12 +353,16 @@ class AdminModel {
           COALESCE(NULLIF(v.business_name, ''), 'Unknown Vendor') as business_name,
           COALESCE(NULLIF(v.business_name, ''), 'Unknown Vendor') as display_name,
           COALESCE(NULLIF(v.contact_name, ''), u.username, 'Unknown') as owner_name,
+          v.contact_name,
           u.username,
-          COALESCE(NULLIF(u.email, ''), 'N/A') as email,
-          COALESCE(NULLIF(u.phone, ''), 'N/A') as phone,
+          COALESCE(NULLIF(v.email, ''), NULLIF(u.email, ''), 'N/A') as email,
+          COALESCE(NULLIF(v.phone, ''), NULLIF(u.phone, ''), 'N/A') as phone,
           v.address,
           v.city,
           v.district,
+          v.nira_id,
+          v.government_patent,
+          v.passport_number,
           v.latitude,
           v.longitude,
           COALESCE(v.verification_status, 'pending') as status,
@@ -348,8 +391,31 @@ class AdminModel {
   }
 
   static async getVendorById(id) {
+    await ensureVendorSchema();
     const [rows] = await db.query(`
-      SELECT v.*, u.email, u.username, u.phone, u.status as user_status,
+      SELECT 
+        v.id,
+        v.user_id,
+        v.name,
+        v.business_name,
+        v.contact_name,
+        v.email,
+        v.phone,
+        v.address,
+        v.city,
+        v.district,
+        v.latitude,
+        v.longitude,
+        v.logo,
+        v.logo_url,
+        v.business_type,
+        v.status,
+        v.verification_status,
+        v.nira_id,
+        v.government_patent,
+        v.passport_number,
+        u.username,
+        u.status as user_status,
       (SELECT GROUP_CONCAT(bt.name) FROM vendor_business_types vbt JOIN business_types bt ON vbt.business_type_id = bt.id WHERE vbt.vendor_id = v.id) as business_types
       FROM vendors v
       LEFT JOIN users u ON v.user_id = u.id
@@ -365,8 +431,10 @@ class AdminModel {
     const { 
       business_name, contact_name, email, phone, username, password, 
       address, city, district, latitude, longitude, business_types, 
-      verification_status, logo_url 
+      verification_status, logo_url, nira_id, government_patent, passport_number 
     } = vendorData;
+    await ensureVendorSchema();
+    const normalizedEmail = String(email || '').trim().toLowerCase();
     
     // Find vendor role
     const [roleRows] = await db.query('SELECT id FROM roles WHERE name = "vendor"');
@@ -377,7 +445,7 @@ class AdminModel {
     
     const [userResult] = await db.query(
       'INSERT INTO users (username, email, password_hash, role_id, phone, status, must_change_password) VALUES (?, ?, ?, ?, ?, "active", 1)',
-      [username || business_name, email, password_hash, roleId, phone || '']
+      [username || business_name, normalizedEmail, password_hash, roleId, phone || null]
     );
     const userId = userResult.insertId;
 
@@ -392,12 +460,14 @@ class AdminModel {
 
     const [vendorResult] = await db.query(
       `INSERT INTO vendors 
-      (user_id, business_name, name, contact_name, business_type, address, city, district, latitude, longitude, verification_status, logo_url) 
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (user_id, business_name, name, contact_name, email, password, phone, business_type,
+       address, city, district, latitude, longitude, verification_status, logo_url, nira_id, government_patent, passport_number)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        userId, business_name, business_name, contact_name || business_name, primary_type, 
+        userId, business_name, business_name, contact_name || business_name,
+        normalizedEmail, password_hash, phone || null, primary_type,
         address, city, district, latitude || null, longitude || null, 
-        verification_status || 'pending', logo_url || null
+        verification_status || 'pending', logo_url || null, nira_id || null, government_patent || null, passport_number || null
       ]
     );
     const vendorId = vendorResult.insertId;
@@ -417,8 +487,9 @@ class AdminModel {
   static async updateVendor(id, vendorData) {
     const { 
       business_name, contact_name, email, phone, address, city, district, 
-      latitude, longitude, business_types, verification_status, logo_url 
+      latitude, longitude, business_types, verification_status, logo_url, nira_id, government_patent, passport_number 
     } = vendorData;
+    await ensureVendorSchema();
 
     let primary_type = undefined;
     if (business_types && business_types.length > 0) {
@@ -431,6 +502,8 @@ class AdminModel {
         business_name = COALESCE(?, business_name), 
         name = COALESCE(?, name, business_name),
         contact_name = COALESCE(?, contact_name), 
+        email = COALESCE(NULLIF(?, ''), email),
+        phone = COALESCE(NULLIF(?, ''), phone),
         business_type = COALESCE(?, business_type), 
         address = COALESCE(?, address), 
         city = COALESCE(?, city), 
@@ -438,9 +511,12 @@ class AdminModel {
         latitude = COALESCE(?, latitude), 
         longitude = COALESCE(?, longitude), 
         verification_status = COALESCE(?, verification_status), 
-        logo_url = COALESCE(?, logo_url)
+        logo_url = COALESCE(?, logo_url),
+        nira_id = COALESCE(?, nira_id),
+        government_patent = COALESCE(?, government_patent),
+        passport_number = COALESCE(?, passport_number)
        WHERE id = ?`,
-      [business_name, business_name, contact_name, primary_type, address, city, district, latitude, longitude, verification_status, logo_url, id]
+      [business_name, business_name, contact_name, email, phone, primary_type, address, city, district, latitude, longitude, verification_status, logo_url, nira_id, government_patent, passport_number, id]
     );
 
     if (business_types && Array.isArray(business_types)) {
@@ -458,7 +534,8 @@ class AdminModel {
       const [vendor] = await db.query('SELECT user_id FROM vendors WHERE id = ?', [id]);
       if (vendor.length > 0) {
         await db.query(
-          'UPDATE users SET email = COALESCE(?, email), phone = COALESCE(?, phone) WHERE id = ?',
+          `UPDATE users u JOIN roles r ON u.role_id = r.id
+              SET u.email = COALESCE(?, u.email), u.phone = COALESCE(?, u.phone) WHERE u.id = ? AND r.name = 'vendor'`,
           [email, phone, vendor[0].user_id]
         );
       }
@@ -562,26 +639,58 @@ class AdminModel {
     if (!password) throw new Error('A generated initial password is required.');
     const password_hash = await require('bcryptjs').hash(password, 12);
     
-    const [userResult] = await db.query(
-      'INSERT INTO users (username, email, password_hash, role_id, phone, status, must_change_password) VALUES (?, ?, ?, ?, ?, "active", 1)',
-      [username || full_name, email, password_hash, roleId, phone || '']
-    );
-    const userId = userResult.insertId;
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
 
-    const [driverResult] = await db.query(
-      `INSERT INTO drivers
-      (user_id, first_name, last_name, vehicle_type, plate_number, license_number, address, dob, status, vendor_id, profile_picture,
-       emergency_contact_name, emergency_contact_phone, guardian_name, guardian_phone, sponsor_name, sponsor_phone, sponsor_address)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        userId, first_name, last_name, vehicle_type, plate_number, license_number, 
-        address, dob || null, status || 'offline', vendor_id || null, profile_picture || null,
-        emergency_contact_name || null, emergency_contact_phone || null,
-        guardian_name || null, guardian_phone || null,
-        sponsor_name || null, sponsor_phone || null, sponsor_address || null
-      ]
-    );
-    return driverResult.insertId;
+      const [existingUsers] = await connection.query(
+        `SELECT u.id, r.name AS role_name, d.id AS driver_id
+         FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         LEFT JOIN drivers d ON d.user_id = u.id
+         WHERE LOWER(u.email) = LOWER(?)
+         LIMIT 1`,
+        [email]
+      );
+
+      if (existingUsers.length > 0) {
+        const existingUser = existingUsers[0];
+        const err = new Error(
+          existingUser.role_name === 'driver'
+            ? 'This driver email is already onboarded.'
+            : `Email ${email} is already registered as ${existingUser.role_name || 'another user type'}. Use a different email for this driver.`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const [userResult] = await connection.query(
+        'INSERT INTO users (username, email, password_hash, role_id, phone, status, must_change_password) VALUES (?, ?, ?, ?, ?, "active", 1)',
+        [username || full_name, email, password_hash, roleId, phone || '']
+      );
+      const userId = userResult.insertId;
+
+      const [driverResult] = await connection.query(
+        `INSERT INTO drivers
+        (user_id, first_name, last_name, vehicle_type, plate_number, license_number, address, dob, status, vendor_id, profile_picture,
+         emergency_contact_name, emergency_contact_phone, guardian_name, guardian_phone, guarantor_name, guarantor_phone, guarantor_address)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId, first_name, last_name, vehicle_type, plate_number, license_number,
+          address, dob || null, status || 'offline', vendor_id || null, profile_picture || null,
+          emergency_contact_name || null, emergency_contact_phone || null,
+          guardian_name || null, guardian_phone || null,
+          sponsor_name || null, sponsor_phone || null, sponsor_address || null
+        ]
+      );
+      await connection.commit();
+      return driverResult.insertId;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   static async updateDriver(id, driverData) {
@@ -615,9 +724,9 @@ class AdminModel {
         , emergency_contact_phone = COALESCE(?, emergency_contact_phone)
         , guardian_name = COALESCE(?, guardian_name)
         , guardian_phone = COALESCE(?, guardian_phone)
-        , sponsor_name = COALESCE(?, sponsor_name)
-        , sponsor_phone = COALESCE(?, sponsor_phone)
-        , sponsor_address = COALESCE(?, sponsor_address)
+        , guarantor_name = COALESCE(?, guarantor_name)
+        , guarantor_phone = COALESCE(?, guarantor_phone)
+        , guarantor_address = COALESCE(?, guarantor_address)
        WHERE id = ?`,
       [first_name, last_name, vehicle_type, plate_number, license_number, address, dob, status, vendor_id, profile_picture,
        emergency_contact_name, emergency_contact_phone, guardian_name, guardian_phone,
@@ -703,7 +812,7 @@ class AdminModel {
       SELECT 
         p.*, 
         o.total_amount, 
-        COALESCE(a.address_line, 'N/A') as location,
+        COALESCE(a.address_line, o.delivery_address, 'N/A') as location,
         COALESCE(
           NULLIF(u.username, ''), 
           NULLIF(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, '')), ' '),
@@ -725,7 +834,49 @@ class AdminModel {
     return result.affectedRows > 0;
   }
 
+  static async getUserById(userId) {
+    const [rows] = await db.query(
+      `SELECT u.id, u.username, u.email, u.phone, u.status, r.name AS role
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE u.id = ?
+         AND (u.status IS NULL OR u.status <> 'deleted')
+       LIMIT 1`,
+      [userId]
+    );
+    return rows[0] || null;
+  }
+
+  static async updateUser(userId, userData = {}) {
+    const columns = {
+      username: 'username',
+      email: 'email',
+      phone: 'phone',
+    };
+    const sets = [];
+    const params = [];
+
+    for (const [field, column] of Object.entries(columns)) {
+      if (Object.prototype.hasOwnProperty.call(userData, field)) {
+        sets.push(`${column} = ?`);
+        params.push(userData[field]);
+      }
+    }
+
+    if (sets.length > 0) {
+      params.push(userId);
+      await db.query(
+        `UPDATE users SET ${sets.join(', ')}
+         WHERE id = ? AND (status IS NULL OR status <> 'deleted')`,
+        params
+      );
+    }
+
+    return AdminModel.getUserById(userId);
+  }
+
   static async verifyVendor(vendorId, status) {
+    await ensureVendorSchema();
     const [result] = await db.query('UPDATE vendors SET verification_status = ? WHERE id = ?', [status, vendorId]);
     return result.affectedRows > 0;
   }
@@ -760,7 +911,12 @@ class AdminModel {
   }
 
   static async updateSetting(key, value) {
-    const [result] = await db.query('UPDATE settings SET setting_value = ? WHERE setting_key = ?', [value, key]);
+    // Upsert so brand-new setting keys (e.g. commission_rate) can be created.
+    const [result] = await db.query(
+      `INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      [key, value]
+    );
     return result.affectedRows > 0;
   }
 
@@ -969,6 +1125,57 @@ class AdminModel {
       `UPDATE products SET ${fields.join(', ')} WHERE id = ?`,
       values
     );
+    return result.affectedRows > 0;
+  }
+
+  // ─── CATEGORY MANAGEMENT ──────────────────────────────────────────────────
+  static async getCategories() {
+    const [rows] = await db.query(`
+      SELECT c.id, c.name, c.image_url, c.is_active, c.created_at,
+             COUNT(p.id) AS product_count
+      FROM categories c
+      LEFT JOIN products p ON p.category_id = c.id
+      GROUP BY c.id
+      ORDER BY c.name ASC
+    `);
+    return rows;
+  }
+
+  static async categoryNameExists(name, excludeId = null) {
+    const params = [String(name).trim()];
+    let sql = 'SELECT id FROM categories WHERE LOWER(name) = LOWER(?)';
+    if (excludeId) { sql += ' AND id <> ?'; params.push(excludeId); }
+    const [rows] = await db.query(sql + ' LIMIT 1', params);
+    return rows.length > 0;
+  }
+
+  static async createCategory({ name, image_url = null, is_active = 1 }) {
+    const [result] = await db.query(
+      'INSERT INTO categories (name, image_url, is_active) VALUES (?, ?, ?)',
+      [String(name).trim(), image_url || null, is_active ? 1 : 0]
+    );
+    return result.insertId;
+  }
+
+  static async updateCategory(id, { name, image_url, is_active }) {
+    const fields = [];
+    const values = [];
+    if (name !== undefined) { fields.push('name = ?'); values.push(String(name).trim()); }
+    if (image_url !== undefined) { fields.push('image_url = ?'); values.push(image_url || null); }
+    if (is_active !== undefined) { fields.push('is_active = ?'); values.push(is_active ? 1 : 0); }
+    if (fields.length === 0) return false;
+    values.push(id);
+    const [result] = await db.query(`UPDATE categories SET ${fields.join(', ')} WHERE id = ?`, values);
+    return result.affectedRows > 0;
+  }
+
+  static async categoryProductCount(id) {
+    const [rows] = await db.query('SELECT COUNT(*) AS count FROM products WHERE category_id = ?', [id]);
+    return rows[0].count;
+  }
+
+  static async deleteCategory(id) {
+    const [result] = await db.query('DELETE FROM categories WHERE id = ?', [id]);
     return result.affectedRows > 0;
   }
 }

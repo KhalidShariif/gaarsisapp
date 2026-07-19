@@ -13,10 +13,11 @@ import {
   ShieldCheck,
   Dot
 } from 'lucide-react';
-import { 
-  BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip, Cell,
-  LineChart, Line, CartesianGrid
+import {
+  BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip,
+  LineChart, Line
 } from 'recharts';
+import { useToast, PageLoader } from '../components/ui';
 
 
 
@@ -38,6 +39,7 @@ const MiniStat = ({ label, value, trend, icon: Icon, colorClass }) => (
 );
 
 const ReportsPage = () => {
+  const toast = useToast();
   const [stats, setStats] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [activeFilter, setActiveFilter] = React.useState('all');
@@ -60,13 +62,7 @@ const ReportsPage = () => {
     fetchStats();
   }, [activePeriod, fetchStats]);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading reports..." />;
 
   const defaults = {
     revenue: 0,
@@ -89,7 +85,7 @@ const ReportsPage = () => {
         </div>
         <button 
           onClick={() => {
-            if (!stats) return alert('No stats to export');
+            if (!stats) return toast.info('No stats to export.');
             const headers = ['Metric', 'Value'];
             const rows = [
               ['Total Revenue', reportsData.revenue],
@@ -124,13 +120,13 @@ const ReportsPage = () => {
                onClick={() => setActiveFilter('financial')}
                className={`flex items-center gap-2 px-5 py-2.5 font-bold rounded-xl border transition-all text-[10px] uppercase tracking-widest group ${activeFilter === 'financial' ? 'bg-primary-600 text-white border-primary-600 shadow-md' : 'bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-800 dark:text-slate-200'}`}
              >
-                Financial <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
+                Financial
              </button>
              <button 
                onClick={() => setActiveFilter('operations')}
                className={`flex items-center gap-2 px-5 py-2.5 font-bold rounded-xl border transition-all text-[10px] uppercase tracking-widest group ${activeFilter === 'operations' ? 'bg-primary-600 text-white border-primary-600 shadow-md' : 'bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-800 dark:text-slate-200'}`}
              >
-                Operations <ChevronDown size={14} className="group-hover:translate-y-0.5 transition-transform" />
+                Operations
              </button>
           </div>
          <div className="flex items-center gap-3 relative">

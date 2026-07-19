@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
 const WaafiService = require('../services/waafiService');
+const { maskSensitiveValue, redactSensitiveData } = require('../utils/sensitiveLog');
 
 class PaymentController {
 
@@ -24,7 +25,7 @@ class PaymentController {
       checkout_request_id
     } = req.body;
 
-    console.log(`[PAYMENT CREATE] Request: customer_user_id=${req.user.id}, phone=${payment_phone}, amount_input_fee=${delivery_fee}`);
+    console.log(`[PAYMENT CREATE] Request: customer_user_id=${req.user.id}, phone=${maskSensitiveValue(payment_phone)}, amount_input_fee=${delivery_fee}`);
 
     // --- INPUT GUARDS ---
     if (!Array.isArray(items) || items.length === 0) {
@@ -121,7 +122,10 @@ class PaymentController {
         : null;
 
       // --- RE-FETCH EVERY PRODUCT FROM DB; NEVER TRUST FRONTEND PRICES ---
+      // Validate the item shapes first, then load every product in a single batched query
+      // (avoids one round-trip per item).
       const validatedItems = [];
+      const normalizedItems = [];
       for (const item of items) {
         const productId = item.product_id;
         const requestedQty = parseInt(item.quantity, 10);
@@ -129,23 +133,24 @@ class PaymentController {
         if (!productId || isNaN(requestedQty) || requestedQty <= 0) {
           return res.status(400).json({ success: false, message: 'Invalid order item.' });
         }
+        normalizedItems.push({ productId, requestedQty });
+      }
 
-        const [productRows] = await db.query(
-          `SELECT p.id, p.name, p.selling_price, p.is_active,
-                  COALESCE(i.stock, p.stock_quantity) AS available_stock
-           FROM products p
-           LEFT JOIN inventory i ON p.id = i.product_id
-           WHERE p.id = ?`,
-          [productId]
-        );
+      const productIds = [...new Set(normalizedItems.map((item) => item.productId))];
+      const [productRows] = await db.query(
+        `SELECT p.id, p.name, p.selling_price, p.is_active,
+                COALESCE(i.stock, p.stock_quantity) AS available_stock
+         FROM products p
+         LEFT JOIN inventory i ON p.id = i.product_id
+         WHERE p.id IN (${productIds.map(() => '?').join(',')})`,
+        productIds
+      );
+      const productById = new Map(productRows.map((row) => [Number(row.id), row]));
 
-        if (productRows.length === 0) {
-          return res.status(400).json({ success: false, message: 'Invalid product pricing.' });
-        }
+      for (const { productId, requestedQty } of normalizedItems) {
+        const product = productById.get(Number(productId));
 
-        const product = productRows[0];
-
-        if (!product.is_active) {
+        if (!product || !product.is_active) {
           return res.status(400).json({ success: false, message: 'Invalid product pricing.' });
         }
 
@@ -270,47 +275,82 @@ class PaymentController {
         offer_description: offerDescription
       };
 
-      console.log(`[HURMOOD REQUEST] Initiating payment request for customer ${customer.id}, phone: ${payment_phone}, amount: ${grandTotal}, reference: ${generatedTxnId}`);
+      console.log(`[HURMOOD REQUEST] Initiating payment request for customer ${customer.id}, phone: ${maskSensitiveValue(payment_phone)}, amount: ${grandTotal}, reference: ${generatedTxnId}`);
+
+      let providerPayment = null;
+      let paymentReferenceId = generatedTxnId;
+      let paymentMessage = 'Please approve the Hurmood/EVC prompt on your phone.';
+      let recoveredPendingAttempt = false;
 
       // Initiate payment request using WaafiService.purchase (Hurmood API)
-      const providerPayment = await WaafiService.purchase({
-        customerId: customer.id,
-        vendorId: resolvedVendorId,
-        payerAccount: payment_phone,
-        amount: grandTotal,
-        description: `LPG Delivery order payment. Ref: ${generatedTxnId}`,
-        idempotencyKey: checkout_request_id || generatedTxnId
-      });
+      try {
+        providerPayment = await WaafiService.purchase({
+          customerId: customer.id,
+          vendorId: resolvedVendorId,
+          payerAccount: payment_phone,
+          amount: grandTotal,
+          description: `LPG Delivery order payment. Ref: ${generatedTxnId}`,
+          idempotencyKey: checkout_request_id || generatedTxnId
+        });
+        paymentReferenceId = providerPayment.referenceId || providerPayment.transactionId || generatedTxnId;
+      } catch (error) {
+        if (error.statusCode === 409 && error.pendingAttempt?.referenceId) {
+          recoveredPendingAttempt = true;
+          providerPayment = {
+            status: 'pending',
+            referenceId: error.pendingAttempt.referenceId,
+            transactionId: error.pendingAttempt.transactionId || null,
+            responseCode: error.pendingAttempt.responseCode || error.responseCode || null,
+          };
+          paymentReferenceId = error.pendingAttempt.referenceId || generatedTxnId;
+          paymentMessage = 'A previous payment is still being processed. Please wait for confirmation.';
+        } else {
+          throw error;
+        }
+      }
 
-      console.log(`[HURMOOD RESPONSE] Result: status=${providerPayment.status}, responseCode=${providerPayment.responseCode}`);
-
-      // Insert record INTO hurmood_payments table
-      await db.query(
-        `INSERT INTO hurmood_payments (transaction_id, customer_id, vendor_id, amount, status, order_data)
-         VALUES (?, ?, ?, ?, 'PENDING', ?)`,
-        [generatedTxnId, customer.id, resolvedVendorId, grandTotal, JSON.stringify(orderData)]
+      console.log(
+        `[HURMOOD RESPONSE] Result: status=${providerPayment?.status ?? 'pending'}, ` +
+        `responseCode=${providerPayment?.responseCode ?? 'n/a'}, referenceId=${paymentReferenceId}`
       );
 
-      // Send pending notification to customer
-      try {
-        await NotificationModel.createAndSendUserNotification(
-          req.user.id,
-          'Payment pending',
-          `Please approve the Hurmood/EVC prompt on your phone for amount $${grandTotal}.`,
-          'payment_pending',
-          null,
-          io,
-          { vendorId: resolvedVendorId }
-        );
-      } catch (err) {
-        console.error('Failed to send pending payment notification:', err.message);
+      // Store/refresh the payment row using the provider reference ID so callback and polling stay aligned.
+      await db.query(
+        `INSERT INTO hurmood_payments (transaction_id, customer_id, vendor_id, amount, status, order_data)
+         VALUES (?, ?, ?, ?, 'PENDING', ?)
+         ON DUPLICATE KEY UPDATE
+           customer_id = VALUES(customer_id),
+           vendor_id = VALUES(vendor_id),
+           amount = VALUES(amount),
+           order_data = VALUES(order_data),
+           status = IF(status = 'SUCCESS', status, VALUES(status)),
+           updated_at = CURRENT_TIMESTAMP`,
+        [paymentReferenceId, customer.id, resolvedVendorId, grandTotal, JSON.stringify(orderData)]
+      );
+
+      // Send a customer notification for the fresh payment request, but avoid duplicating it for a resumed pending attempt.
+      if (!recoveredPendingAttempt) {
+        try {
+          await NotificationModel.createAndSendUserNotification(
+            req.user.id,
+            'Payment pending',
+            `Please approve the Hurmood/EVC prompt on your phone for amount $${grandTotal}.`,
+            'payment_pending',
+            null,
+            io,
+            { vendorId: resolvedVendorId }
+          );
+        } catch (err) {
+          console.error('Failed to send pending payment notification:', err.message);
+        }
       }
 
       res.status(200).json({
         success: true,
         status: 'PENDING',
-        transactionId: generatedTxnId,
-        message: 'Please approve the Hurmood/EVC prompt on your phone.'
+        transactionId: paymentReferenceId,
+        providerStatus: providerPayment?.status ?? 'pending',
+        message: paymentMessage
       });
 
     } catch (error) {
@@ -323,7 +363,23 @@ class PaymentController {
   }
 
   static async handlePaymentCallback(req, res) {
-    console.log('[HURMOOD CALLBACK DATA] Received payload:', JSON.stringify(req.body));
+    console.log('[HURMOOD CALLBACK DATA] Received payload:', JSON.stringify(redactSensitiveData(req.body)));
+
+    // Optional defense-in-depth: only enforced when HURMOOD_CALLBACK_IPS is configured,
+    // so this never breaks local/dev testing where the var is unset.
+    const allowlist = String(process.env.HURMOOD_CALLBACK_IPS || '')
+      .split(',')
+      .map((ip) => ip.trim())
+      .filter(Boolean);
+    if (allowlist.length > 0) {
+      const callerIp = String(req.ip || req.socket?.remoteAddress || '').replace('::ffff:', '');
+      if (!allowlist.includes(callerIp)) {
+        console.warn(`[HURMOOD CALLBACK] Rejected callback from non-allowlisted IP: ${callerIp}`);
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+    }
+
+    let connection;
     try {
       const { responseCode, transactionId, referenceId, responseMsg } = req.body;
 
@@ -332,18 +388,36 @@ class PaymentController {
         return res.status(400).json({ success: false, message: 'Missing referenceId' });
       }
 
-      // Find the payment record matching referenceId
-      const [payments] = await db.query(
-        'SELECT * FROM hurmood_payments WHERE transaction_id = ?',
-        [referenceId]
+      // Find the payment record by provider reference first, then fall back to transactionId if needed.
+      const lookupIds = [referenceId, transactionId].filter((value, index, array) =>
+        value && array.indexOf(value) === index
       );
 
-      if (payments.length === 0) {
+      // Lock the row for the duration of the check-then-act + order creation so that two
+      // concurrent callbacks for the same referenceId can't both pass the "already processed"
+      // check and double-create an order. The second callback's SELECT ... FOR UPDATE blocks
+      // until this transaction commits, then sees the final status/order_id and skips cleanly.
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+
+      let payment = null;
+      for (const lookupId of lookupIds) {
+        const [payments] = await connection.query(
+          'SELECT * FROM hurmood_payments WHERE transaction_id = ? FOR UPDATE',
+          [lookupId]
+        );
+        if (payments.length > 0) {
+          payment = payments[0];
+          break;
+        }
+      }
+
+      if (!payment) {
+        await connection.rollback();
         console.warn(`[HURMOOD CALLBACK] No payment record found for transaction_id=${referenceId}`);
         return res.status(404).json({ success: false, message: 'Payment record not found' });
       }
 
-      const payment = payments[0];
       const SUCCESS_CODE = '2001';
       const isSuccessful = responseCode === SUCCESS_CODE;
       const newStatus = isSuccessful ? 'SUCCESS' : (responseCode === '5310' ? 'CANCELLED' : 'FAILED');
@@ -352,22 +426,25 @@ class PaymentController {
 
       // If already processed as SUCCESS, skip order creation
       if (payment.status === 'SUCCESS' && payment.order_id) {
+        await connection.rollback();
         console.log(`[HURMOOD CALLBACK] Transaction ${referenceId} already successfully processed. Order ID: ${payment.order_id}`);
         return res.status(200).json({ success: true, message: 'Already processed' });
       }
 
       // Update payment record in database
-      await db.query(
+      await connection.query(
         `UPDATE hurmood_payments SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
         [newStatus, payment.id]
       );
 
+      let orderId = null;
+      let orderData = null;
+
       if (isSuccessful) {
-        const orderData = JSON.parse(payment.order_data);
-        const io = req.app.get('io');
+        orderData = JSON.parse(payment.order_data);
 
         // Create the actual order in the orders table
-        const orderId = await CustomerModel.createOrder({
+        orderId = await CustomerModel.createOrder({
           customer_id: orderData.customer_id,
           vendor_id: orderData.vendor_id,
           total_amount: orderData.total_amount,
@@ -389,12 +466,21 @@ class PaymentController {
 
         console.log(`[HURMOOD CALLBACK] Created Order #${orderId} on payment success`);
 
-        // Update order_id on payment record
-        await db.query(
+        // Update order_id on payment record — still inside the locked transaction, so a
+        // concurrent callback blocked on FOR UPDATE only unblocks once order_id is set too.
+        await connection.query(
           'UPDATE hurmood_payments SET order_id = ? WHERE id = ?',
           [orderId, payment.id]
         );
+      } else {
+        orderData = JSON.parse(payment.order_data);
+      }
 
+      await connection.commit();
+
+      const io = req.app.get('io');
+
+      if (isSuccessful) {
         // Notify vendor of the new order
         await db.query(
           `INSERT INTO vendor_notifications (vendor_id, order_id, title, message, type)
@@ -450,8 +536,6 @@ class PaymentController {
 
       } else {
         // Handle payment failure/cancellation
-        const orderData = JSON.parse(payment.order_data);
-        const io = req.app.get('io');
         const isCancelled = responseCode === '5310';
         const notificationTitle = isCancelled ? 'Payment cancelled' : 'Payment failed';
         const notificationMsg = isCancelled
@@ -476,8 +560,15 @@ class PaymentController {
       res.status(200).json({ success: true, message: 'Payment callback processed' });
 
     } catch (error) {
+      if (connection) {
+        try { await connection.rollback(); } catch (rollbackError) {
+          console.error('[HURMOOD CALLBACK] Rollback failed:', rollbackError.message);
+        }
+      }
       console.error('[HURMOOD CALLBACK ERROR]', error);
       res.status(500).json({ success: false, message: 'Failed to process payment callback.' });
+    } finally {
+      if (connection) connection.release();
     }
   }
 

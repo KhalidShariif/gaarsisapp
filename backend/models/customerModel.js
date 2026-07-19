@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const bcrypt = require('bcryptjs');
+const { computeCommission } = require('../config/commission');
 
 function attachVendorStatus(vendor) {
   const now = new Date();
@@ -57,6 +58,80 @@ class CustomerModel {
     });
 
     this._profileSchemaReady = true;
+  }
+
+  static async ensureOrderSchema() {
+    if (this._orderSchemaReady) return;
+
+    const columns = await this.getTableColumns('orders').catch(() => new Set());
+    if (!columns.has('delivery_address')) {
+      await db.query('ALTER TABLE orders ADD COLUMN delivery_address TEXT NULL').catch((error) => {
+        if (!String(error?.message || '').toLowerCase().includes('duplicate column')) {
+          throw error;
+        }
+      });
+    }
+
+    const [addressColumnRows] = await db.query(`
+      SELECT IS_NULLABLE
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'orders'
+        AND COLUMN_NAME = 'address_id'
+      LIMIT 1
+    `).catch(() => [[]]);
+    const addressColumn = addressColumnRows?.[0];
+    if (addressColumn && String(addressColumn.IS_NULLABLE).toUpperCase() === 'NO') {
+      await db.query('ALTER TABLE orders MODIFY COLUMN address_id INT NULL').catch((error) => {
+        if (!String(error?.message || '').toLowerCase().includes('duplicate')) {
+          throw error;
+        }
+      });
+    }
+
+    const [fkRows] = await db.query(`
+      SELECT rc.CONSTRAINT_NAME, rc.DELETE_RULE
+      FROM information_schema.REFERENTIAL_CONSTRAINTS rc
+      JOIN information_schema.KEY_COLUMN_USAGE kcu
+        ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+       AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+       AND rc.TABLE_NAME = kcu.TABLE_NAME
+      WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
+        AND rc.TABLE_NAME = 'orders'
+        AND kcu.COLUMN_NAME = 'address_id'
+        AND kcu.REFERENCED_TABLE_NAME = 'addresses'
+      LIMIT 1
+    `).catch(() => [[]]);
+    const foreignKey = fkRows?.[0];
+    const fkDeleteRule = String(foreignKey?.DELETE_RULE || '').toUpperCase();
+    if (!foreignKey || fkDeleteRule !== 'SET NULL') {
+      if (foreignKey?.CONSTRAINT_NAME) {
+        await db.query(
+          `ALTER TABLE orders DROP FOREIGN KEY \`${foreignKey.CONSTRAINT_NAME}\``,
+        ).catch((error) => {
+          if (!String(error?.message || '').toLowerCase().includes('foreign key')) {
+            throw error;
+          }
+        });
+      }
+
+      await db.query(`
+        ALTER TABLE orders
+        ADD CONSTRAINT fk_orders_address_id
+        FOREIGN KEY (address_id) REFERENCES addresses(id) ON DELETE SET NULL
+      `).catch((error) => {
+        const message = String(error?.message || '').toLowerCase();
+        if (
+          !message.includes('duplicate key') &&
+          !message.includes('duplicate foreign key') &&
+          !message.includes('already exists')
+        ) {
+          throw error;
+        }
+      });
+    }
+
+    this._orderSchemaReady = true;
   }
 
   static async findByEmailOrPhone(identifier) {
@@ -271,15 +346,66 @@ class CustomerModel {
   }
 
   static async deleteAddress(addressId, userId) {
+    await this.ensureOrderSchema();
     const customer = await this.getCustomerIdByUserId(userId);
-    const [used] = await db.query('SELECT id FROM orders WHERE address_id = ? AND customer_id = ? LIMIT 1', [addressId, customer.id]);
-    if (used.length > 0) {
-      const error = new Error('This address is attached to an order and cannot be deleted.');
-      error.statusCode = 409;
+    const connection = await db.getConnection();
+
+    try {
+      await connection.beginTransaction();
+
+      const [rows] = await connection.query(
+        'SELECT id, is_default, address_line, area, city FROM addresses WHERE id = ? AND customer_id = ? LIMIT 1',
+        [addressId, customer.id]
+      );
+      if (rows.length === 0) {
+        await connection.rollback();
+        return false;
+      }
+
+      const address = rows[0];
+      const archivedAddress = [address.address_line, address.area, address.city]
+        .map((value) => String(value || '').trim())
+        .filter(Boolean)
+        .join(', ');
+
+      await connection.query(
+        `UPDATE orders
+         SET delivery_address = COALESCE(NULLIF(TRIM(delivery_address), ''), ?),
+             address_id = NULL
+         WHERE address_id = ? AND customer_id = ?`,
+        [archivedAddress || address.address_line || '', addressId, customer.id]
+      );
+      await connection.query(
+        'UPDATE order_destinations SET address_id = NULL WHERE address_id = ?',
+        [addressId]
+      );
+
+      const [result] = await connection.query(
+        'DELETE FROM addresses WHERE id = ? AND customer_id = ?',
+        [addressId, customer.id]
+      );
+
+      if (address.is_default) {
+        const [replacementRows] = await connection.query(
+          'SELECT id FROM addresses WHERE customer_id = ? ORDER BY is_default DESC, id DESC LIMIT 1',
+          [customer.id]
+        );
+        if (replacementRows.length > 0) {
+          await connection.query(
+            'UPDATE addresses SET is_default = CASE WHEN id = ? THEN 1 ELSE 0 END WHERE customer_id = ?',
+            [replacementRows[0].id, customer.id]
+          );
+        }
+      }
+
+      await connection.commit();
+      return result.affectedRows > 0;
+    } catch (error) {
+      await connection.rollback();
       throw error;
+    } finally {
+      connection.release();
     }
-    const [result] = await db.query('DELETE FROM addresses WHERE id = ? AND customer_id = ?', [addressId, customer.id]);
-    return result.affectedRows > 0;
   }
 
   // ─── Customer Location (user_locations / customer_locations) ──────────────
@@ -1324,6 +1450,7 @@ class CustomerModel {
   }
 
   static async createOrder(orderData) {
+    await this.ensureOrderSchema();
     await this.ensureOfferSupportSchema();
 
     const {
@@ -1361,13 +1488,22 @@ class CustomerModel {
         ? 'pending_payment'
         : 'pending';
       const [orderResult] = await connection.query(
-        'INSERT INTO orders (customer_id, vendor_id, address_id, total_amount, status, delivery_otp, payment_method, payment_status, distance_km, delivery_fee, payment_recipient, vendor_assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?, "pending", ?, ?, "vendor", NOW())',
-        [customer_id, vendor_id, addressId, total_amount, initialStatus, otp, payment_method, Number(distance_km || 0).toFixed(2), delivery_fee || 0]
+        'INSERT INTO orders (customer_id, vendor_id, address_id, delivery_address, total_amount, status, delivery_otp, payment_method, payment_status, distance_km, delivery_fee, payment_recipient, vendor_assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "pending", ?, ?, "vendor", NOW())',
+        [
+          customer_id,
+          vendor_id,
+          addressId,
+          primaryDestination.address_line || delivery_address || null,
+          total_amount,
+          initialStatus,
+          otp,
+          payment_method,
+          Number(distance_km || 0).toFixed(2),
+          delivery_fee || 0,
+        ]
       );
       const orderId = orderResult.insertId;
-      const commissionRate = Number(process.env.ADMIN_COMMISSION_RATE || 2);
-      const commissionAmount = Number((Number(total_amount) * commissionRate / 100).toFixed(2));
-      const vendorAmount = Number((Number(total_amount) - commissionAmount).toFixed(2));
+      const { commission: commissionAmount, netAmount: vendorAmount, percent: commissionRate } = computeCommission(total_amount);
       const isCashPayment = ['cod', 'cash_on_delivery', 'cash on delivery'].includes(normalizedMethod);
       await connection.query(
         `INSERT INTO payments
@@ -1438,15 +1574,15 @@ class CustomerModel {
           ]
         );
 
-        // Deduct stock from products table
+        // Deduct stock — floored at 0 so inventory can never go negative
+        // (defense-in-depth against races/overselling; earlier validation checks availability).
         await connection.query(
-          'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?',
+          'UPDATE products SET stock_quantity = GREATEST(IFNULL(stock_quantity, 0) - ?, 0) WHERE id = ?',
           [item.quantity, item.product_id]
         );
 
-        // Deduct stock from inventory table
         await connection.query(
-          'UPDATE inventory SET stock = stock - ? WHERE product_id = ?',
+          'UPDATE inventory SET stock = GREATEST(stock - ?, 0) WHERE product_id = ?',
           [item.quantity, item.product_id]
         );
       }
@@ -1474,6 +1610,7 @@ class CustomerModel {
   }
 
   static async getOrderTracking(orderId, userId = null) {
+    await this.ensureOrderSchema();
     await this.ensureReviewSchema();
     const params = [orderId];
     let ownershipClause = '';
@@ -1494,9 +1631,9 @@ class CustomerModel {
              COALESCE(dl.heading, dr.heading) as driver_heading,
              COALESCE(dl.speed, dr.speed) as driver_speed,
              COALESCE(dl.updated_at, dr.last_location_update) as last_location_update,
-             COALESCE(d.customer_latitude, a.latitude, cl.latitude) as dest_lat,
-             COALESCE(d.customer_longitude, a.longitude, cl.longitude) as dest_lng,
-             COALESCE(a.address_line, cl.address) as address_line,
+             COALESCE(d.customer_latitude, a.latitude, od.latitude, cl.latitude) as dest_lat,
+             COALESCE(d.customer_longitude, a.longitude, od.longitude, cl.longitude) as dest_lng,
+             COALESCE(a.address_line, od.address_line, o.delivery_address, cl.address) as address_line,
              v.business_name as vendor_name, v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
              d.live_tracking_enabled,
              r.id as review_id,
@@ -1507,6 +1644,7 @@ class CustomerModel {
       LEFT JOIN users du ON dr.user_id = du.id
       LEFT JOIN driver_locations dl ON dl.driver_id = dr.id
       LEFT JOIN addresses a ON o.address_id = a.id
+      LEFT JOIN order_destinations od ON od.order_id = o.id AND od.sequence_no = 1
       JOIN vendors v ON o.vendor_id = v.id
       JOIN customers c ON o.customer_id = c.id
       LEFT JOIN customer_locations cl ON cl.customer_id = c.id AND cl.is_default = 1
@@ -1517,6 +1655,7 @@ class CustomerModel {
   }
 
   static async getDeliveryTracking(deliveryId, userId = null) {
+    await this.ensureOrderSchema();
     await this.ensureReviewSchema();
     const params = [deliveryId];
     let ownershipClause = '';
@@ -1537,9 +1676,9 @@ class CustomerModel {
              COALESCE(dl.heading, dr.heading) as driver_heading,
              COALESCE(dl.speed, dr.speed) as driver_speed,
              COALESCE(dl.updated_at, dr.last_location_update) as last_location_update,
-             COALESCE(d.customer_latitude, a.latitude, cl.latitude) as dest_lat,
-             COALESCE(d.customer_longitude, a.longitude, cl.longitude) as dest_lng,
-             COALESCE(a.address_line, cl.address) as address_line,
+             COALESCE(d.customer_latitude, a.latitude, od.latitude, cl.latitude) as dest_lat,
+             COALESCE(d.customer_longitude, a.longitude, od.longitude, cl.longitude) as dest_lng,
+             COALESCE(a.address_line, od.address_line, o.delivery_address, cl.address) as address_line,
              v.business_name as vendor_name, v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
              d.live_tracking_enabled,
              r.id as review_id,
@@ -1550,6 +1689,7 @@ class CustomerModel {
       LEFT JOIN users du ON dr.user_id = du.id
       LEFT JOIN driver_locations dl ON dl.driver_id = dr.id
       LEFT JOIN addresses a ON o.address_id = a.id
+      LEFT JOIN order_destinations od ON od.order_id = o.id AND od.sequence_no = 1
       JOIN vendors v ON o.vendor_id = v.id
       JOIN customers c ON o.customer_id = c.id
       LEFT JOIN customer_locations cl ON cl.customer_id = c.id AND cl.is_default = 1
@@ -1626,6 +1766,99 @@ class CustomerModel {
         stock: row.stock || 0,
         unit: row.unit || 'Piece',
         image_url: row.image_url || '/uploads/products/default.png',
+        has_offer: row.has_offer,
+        offer_id: row.offer_id,
+        offer_title: row.offer_title,
+        offer_description: row.offer_description,
+        discount_percentage: row.discount_percentage,
+        original_price: row.original_price,
+        discounted_price: row.discounted_price,
+        offer_badge: row.offer_badge,
+        savings_amount: row.savings_amount,
+        offer_expiry: row.offer_expiry
+      });
+    }
+
+    return Array.from(vendorMap.values());
+  }
+
+  static async getVendorsProductsByKeyword(keyword) {
+    const search = String(keyword || '').trim();
+    if (!search) return [];
+
+    const like = `%${search}%`;
+    const [rows] = await db.query(
+      `
+      SELECT 
+        v.id AS vendor_id,
+        v.business_name AS vendor_name,
+        v.address AS location,
+        v.is_online,
+        v.is_open,
+        v.opening_time,
+        v.closing_time,
+        v.status,
+        v.logo,
+        p.id AS product_id,
+        p.name AS product_name,
+        c.name AS category,
+        CAST(p.selling_price AS FLOAT) AS selling_price,
+        CAST(IFNULL(i.stock, p.stock_quantity) AS FLOAT) AS stock,
+        p.unit,
+        p.image_url,
+        p.description
+      FROM vendors v
+      JOIN products p ON v.id = p.vendor_id
+      JOIN categories c ON p.category_id = c.id
+      LEFT JOIN inventory i ON p.id = i.product_id
+      WHERE p.is_active = 1
+        AND (
+          LOWER(c.name) = LOWER(?)
+          OR LOWER(p.name) LIKE LOWER(?)
+          OR LOWER(COALESCE(p.description, '')) LIKE LOWER(?)
+        )
+      ORDER BY v.business_name ASC, p.name ASC
+      `,
+      [search, like, like]
+    );
+
+    const enrichedRows = await this.enrichProductsWithOffers(rows);
+    const vendorMap = new Map();
+
+    for (const row of enrichedRows) {
+      if (!vendorMap.has(row.vendor_id)) {
+        const vStatus = attachVendorStatus({
+          id: row.vendor_id,
+          business_name: row.vendor_name,
+          is_online: row.is_online,
+          is_open: row.is_open,
+          opening_time: row.opening_time,
+          closing_time: row.closing_time,
+          status: row.status
+        });
+
+        vendorMap.set(row.vendor_id, {
+          vendor_id: row.vendor_id,
+          vendor_name: row.vendor_name || 'Unknown Vendor',
+          location: row.location || 'Mogadishu',
+          is_online: vStatus.is_online,
+          is_open: vStatus.is_open,
+          status_label: vStatus.status_label,
+          logo: row.logo,
+          products: []
+        });
+      }
+
+      vendorMap.get(row.vendor_id).products.push({
+        product_id: row.product_id,
+        product_name: row.product_name,
+        category: row.category,
+        selling_price: row.selling_price || 0,
+        price: row.price || row.selling_price || 0,
+        stock: row.stock || 0,
+        unit: row.unit || 'Piece',
+        image_url: row.image_url || '/uploads/products/default.png',
+        description: row.description || '',
         has_offer: row.has_offer,
         offer_id: row.offer_id,
         offer_title: row.offer_title,

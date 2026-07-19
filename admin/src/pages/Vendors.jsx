@@ -1,25 +1,33 @@
 import React from 'react';
 import api from '../utils/api';
-import { 
-  Store, 
-  MapPin, 
-  Star, 
-  MoreVertical, 
+import {
+  Store,
+  MapPin,
+  Star,
   ChevronRight,
   TrendingUp,
   ShieldCheck,
   Package,
   Plus,
   Download,
-  Filter,
-  ArrowUpDown,
   Search,
   Trash2,
   Edit2,
   CheckCircle,
-  KeyRound
+  KeyRound,
+  X,
+  Lock
 } from 'lucide-react';
 import { filterMockData } from '../utils/filterMockData';
+import { useToast, useConfirm, PageLoader, EmptyState, usePagination, Pagination } from '../components/ui';
+
+const getDocumentLink = (value) => {
+  if (!value) return null;
+  const baseUrl = api.defaults.baseURL?.replace(/\/api\/?$/, '') || '';
+  const href = /^https?:\/\//i.test(value) ? value : `${baseUrl}${value}`;
+  const fileName = value.split('/').pop() || 'Document';
+  return { href, fileName };
+};
 
 const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
@@ -41,7 +49,10 @@ const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) =>
 );
 
 const VendorsPage = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
   const [vendors, setVendors] = React.useState([]);
+  const [drivers, setDrivers] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [searchTerm, setSearchTerm] = React.useState('');
   const [activeTab, setActiveTab] = React.useState('All Vendors');
@@ -74,6 +85,13 @@ const VendorsPage = () => {
     return filtered;
   }, [vendors, searchTerm, activeTab]);
 
+  const selectedVendorDrivers = React.useMemo(() => {
+    if (!selectedVendor) return [];
+    return (drivers || []).filter((driver) => String(driver.vendor_id) === String(selectedVendor.id));
+  }, [drivers, selectedVendor]);
+
+  const { pageItems, page, setPage, totalPages } = usePagination(filteredVendors, 10);
+
   const [formData, setFormData] = React.useState({
     business_name: '',
     contact_name: '',
@@ -90,11 +108,11 @@ const VendorsPage = () => {
   });
 
   const handleExport = () => {
-    console.log('DEBUG: Export Vendors Clicked');
     if (vendors.length === 0) {
-      alert('No data to export');
+      toast.info('No data to export.');
       return;
     }
+    const esc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const headers = ['ID', 'Business Name', 'Email', 'Address', 'Status', 'Rating'];
     const csvRows = vendors.map(v => [
       v.id,
@@ -103,52 +121,44 @@ const VendorsPage = () => {
       v.address,
       v.status,
       v.rating
-    ].join(','));
+    ].map(esc).join(','));
     const csvContent = [headers.join(','), ...csvRows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vendors_export_${new Date().getTime()}.csv`;
-    document.body.appendChild(a);
+    a.download = `vendors_export_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    document.body.removeChild(a);
-    console.log('DEBUG: Export Complete');
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${vendors.length} vendors.`);
   };
 
   const handleOnboard = async (e) => {
     e.preventDefault();
     if (formData.business_types.length === 0) {
-      alert("Please select at least one business type.");
+      toast.error('Please select at least one business type.');
       return;
     }
-    console.log('DEBUG: Creating vendor with payload:', formData);
     try {
       await api.post('/admin/vendors', formData);
       setShowModal(false);
-      setFormData({ 
-        business_name: '', contact_name: '', email: '', phone: '', username: '', 
-        address: '', city: '', district: '', latitude: '', longitude: '', business_types: [], verification_status: 'pending' 
+      setFormData({
+        business_name: '', contact_name: '', email: '', phone: '', username: '',
+        address: '', city: '', district: '', latitude: '', longitude: '', business_types: [], verification_status: 'pending'
       });
       fetchVendors();
-      alert('Vendor onboarded successfully! Credentials sent via email.');
+      toast.success('Vendor onboarded. Credentials sent via email.');
     } catch (err) {
       console.error('Failed to onboard vendor', err);
-      alert(err.response?.data?.message || 'Failed to onboard vendor');
+      toast.error(err.response?.data?.message || 'Failed to onboard vendor.');
     }
   };
 
   const fetchVendors = async () => {
     try {
       setLoading(true);
-      const apiUrl = '/admin/vendors';
-      console.log('DEBUG Vendors: API URL =>', apiUrl);
-      const response = await api.get(apiUrl);
-      const data = filterMockData(response.data);
-      console.log('DEBUG Vendors: response body =>', response.data);
-      console.log('DEBUG Vendors: vendor count =>', data.length);
-      if (data.length > 0) console.log('DEBUG Vendors: first vendor =>', data[0]);
-      setVendors(data);
+      const response = await api.get('/admin/vendors');
+      setVendors(filterMockData(response.data));
     } catch (err) {
       console.error('Failed to fetch vendors', err);
     } finally {
@@ -156,26 +166,49 @@ const VendorsPage = () => {
     }
   };
 
+  const fetchDrivers = async () => {
+    try {
+      const response = await api.get('/admin/drivers');
+      setDrivers(filterMockData(response.data || []));
+    } catch (err) {
+      console.error('Failed to fetch drivers', err);
+      setDrivers([]);
+    }
+  };
+
   React.useEffect(() => {
     fetchVendors();
+    fetchDrivers();
   }, []);
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
-
   const handleVerifyVendor = async (vendorId, newStatus) => {
+    const ok = await confirm({
+      title: newStatus === 'verified' ? 'Approve this vendor?' : 'Reject this vendor?',
+      message: newStatus === 'verified'
+        ? 'The vendor will be able to log in and start selling.'
+        : 'The vendor will be blocked from logging in.',
+      confirmLabel: newStatus === 'verified' ? 'Approve' : 'Reject',
+      danger: newStatus !== 'verified',
+    });
+    if (!ok) return;
     try {
       const response = await api.patch(`/admin/vendors/${vendorId}/verify`, { status: newStatus });
-      alert(response.data.message || 'Vendor verified successfully!');
+      toast.success(response.data.message || 'Vendor status updated.');
+      setSelectedVendor(null);
       fetchVendors();
     } catch (err) {
       console.error('Failed to update vendor status', err);
-      alert('Error updating status: ' + (err.response?.data?.message || err.message));
+      toast.error(err.response?.data?.message || 'Error updating status.');
+    }
+  };
+
+  const handleViewVendor = async (vendorId) => {
+    try {
+      const response = await api.get(`/admin/vendors/${vendorId}`);
+      setSelectedVendor(response.data);
+    } catch (err) {
+      console.error('Failed to fetch vendor details', err);
+      toast.error(err.response?.data?.message || 'Failed to fetch vendor details.');
     }
   };
 
@@ -203,36 +236,51 @@ const VendorsPage = () => {
     e.preventDefault();
     try {
       await api.put(`/admin/vendors/${editingVendor.id}`, formData);
-      alert('Vendor profile updated.');
+      toast.success('Vendor profile updated.');
       setShowEditModal(false);
       fetchVendors();
     } catch (err) {
       console.error('Update vendor error', err);
+      toast.error(err.response?.data?.message || 'Failed to update vendor.');
     }
   };
 
-  const handleDeleteVendor = async (vendorId) => {
-    if (!window.confirm("Are you sure?")) return;
+  const handleDeleteVendor = async (vendor) => {
+    const ok = await confirm({
+      title: 'Delete this vendor?',
+      message: `${vendor.display_name || vendor.business_name || vendor.name || 'This vendor'} will be permanently removed. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await api.delete(`/admin/vendors/${vendorId}`);
-      alert('Vendor deleted.');
+      await api.delete(`/admin/vendors/${vendor.id}`);
+      toast.success('Vendor deleted.');
       fetchVendors();
     } catch (err) {
       console.error('Delete vendor error', err);
+      toast.error(err.response?.data?.message || 'Failed to delete vendor.');
     }
   };
 
   const handleResetPassword = async (vendor) => {
-    if (!window.confirm(`Reset password for ${vendor.display_name || vendor.business_name || vendor.name || 'this vendor'}?`)) return;
+    const ok = await confirm({
+      title: 'Reset vendor password?',
+      message: `A temporary password will be generated for ${vendor.display_name || vendor.business_name || vendor.name || 'this vendor'}.`,
+      confirmLabel: 'Reset Password',
+    });
+    if (!ok) return;
     try {
       const response = await api.post(`/admin/vendors/${vendor.id}/reset-password`);
       const tempPassword = response.data?.temporaryPassword;
-      alert(tempPassword
-        ? `${response.data.message}\n\nTemporary password: ${tempPassword}`
-        : (response.data.message || 'Password reset email sent.'));
+      if (tempPassword) {
+        toast.success(`${response.data.message}\nTemporary password: ${tempPassword}`, 15000);
+      } else {
+        toast.success(response.data.message || 'Password reset email sent.');
+      }
     } catch (err) {
       console.error('Reset vendor password error', err);
-      alert(err.response?.data?.message || 'Failed to reset vendor password.');
+      toast.error(err.response?.data?.message || 'Failed to reset vendor password.');
     }
   };
 
@@ -246,13 +294,15 @@ const VendorsPage = () => {
     }
   };
 
+  if (loading) return <PageLoader label="Loading vendors..." />;
+
   return (
     <div className="space-y-10">
       {/* Onboard Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-[40px] p-10 shadow-2xl">
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Onboard New Vendor</h3>
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Onboard New Vendor</h3>
               <form onSubmit={handleOnboard} className="space-y-5">
                  <div className="grid grid-cols-2 gap-4">
                    <div className="space-y-2">
@@ -286,7 +336,7 @@ const VendorsPage = () => {
                       />
                    </div>
                    <div className="space-y-2 flex items-end">
-                     <p className="text-xs text-slate-500 pb-1">🔒 A secure password will be auto-generated and emailed.</p>
+                     <p className="flex items-center gap-1.5 text-xs text-slate-500 pb-1"><Lock size={12} /> A secure password will be auto-generated and emailed.</p>
                    </div>
                    <div className="space-y-2">
                       <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Email</label>
@@ -412,21 +462,131 @@ const VendorsPage = () => {
 
       {/* Vendor Details Modal */}
       {selectedVendor && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-[40px] p-10 shadow-2xl relative">
-              <button onClick={() => setSelectedVendor(null)} className="absolute top-6 right-6 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-white">✕</button>
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Vendor Details</h3>
-              <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300">
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Business Name:</strong> <span className="text-slate-900 dark:text-white text-base">{selectedVendor.name || selectedVendor.business_name}</span></p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Owner Name:</strong> {selectedVendor.contact_name || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Username:</strong> {selectedVendor.username || 'N/A'}</p>
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-start justify-center p-4 overflow-y-auto">
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 lg:p-8 shadow-2xl relative">
+              <button onClick={() => setSelectedVendor(null)} aria-label="Close" className="absolute top-6 right-6 p-2 -m-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={18} /></button>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Vendor Details</h3>
+              <div className="grid gap-4 md:grid-cols-2 text-sm text-slate-700 dark:text-slate-300">
+                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Business Name:</strong> <span className="text-slate-900 dark:text-white text-base">{selectedVendor.name || selectedVendor.business_name}</span></p>
+                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Owner Name:</strong> {selectedVendor.contact_name || selectedVendor.owner_name || 'N/A'}</p>
+                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Vendor ID:</strong> {selectedVendor.id || 'N/A'}</p>
                 <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Email:</strong> {selectedVendor.email || 'N/A'}</p>
                 <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Phone:</strong> {selectedVendor.phone || 'N/A'}</p>
                 <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Address:</strong> {selectedVendor.address || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">City:</strong> {selectedVendor.city || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">District:</strong> {selectedVendor.district || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Coordinates:</strong> {selectedVendor.latitude || 'N/A'}, {selectedVendor.longitude || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Type:</strong> {selectedVendor.business_types && selectedVendor.business_types.length > 0 ? selectedVendor.business_types.join(', ') : (selectedVendor.business_type || 'N/A')}</p>
+                {selectedVendor.city ? (
+                  <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">City:</strong> {selectedVendor.city}</p>
+                ) : null}
+                {selectedVendor.district ? (
+                  <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">District:</strong> {selectedVendor.district}</p>
+                ) : null}
+                {selectedVendor.latitude != null && selectedVendor.longitude != null && String(selectedVendor.latitude).trim() !== '' && String(selectedVendor.longitude).trim() !== '' ? (
+                  <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Coordinates:</strong> {selectedVendor.latitude}, {selectedVendor.longitude}</p>
+                ) : null}
+                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Type:</strong> {selectedVendor.business_types && selectedVendor.business_types.length > 0 ? selectedVendor.business_types.join(', ') : (selectedVendor.business_type || 'N/A')}</p>
+                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Verification Status:</strong> <span className={`inline-flex px-2 py-1 rounded-full text-[10px] font-bold uppercase ${getStatusStyle(selectedVendor.verification_status || selectedVendor.status || 'pending')}`}>{selectedVendor.verification_status || selectedVendor.status || 'pending'}</span></p>
+                <div className="md:col-span-2">
+                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">NIRA ID Document:</strong>
+                  {getDocumentLink(selectedVendor.nira_id) ? (
+                    <a href={getDocumentLink(selectedVendor.nira_id).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
+                      View {getDocumentLink(selectedVendor.nira_id).fileName}
+                    </a>
+                  ) : (
+                    <span>N/A</span>
+                  )}
+                </div>
+                <div className="md:col-span-2">
+                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Government Patent Document:</strong>
+                  {getDocumentLink(selectedVendor.government_patent) ? (
+                    <a href={getDocumentLink(selectedVendor.government_patent).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
+                      View {getDocumentLink(selectedVendor.government_patent).fileName}
+                    </a>
+                  ) : (
+                    <span>N/A</span>
+                  )}
+                </div>
+                <div className="md:col-span-2">
+                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Passport Document:</strong>
+                  {getDocumentLink(selectedVendor.passport_number) ? (
+                    <a href={getDocumentLink(selectedVendor.passport_number).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
+                      View {getDocumentLink(selectedVendor.passport_number).fileName}
+                    </a>
+                  ) : (
+                    <span>N/A</span>
+                  )}
+                </div>
+                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyVendor(selectedVendor.id, 'verified')}
+                      className="w-full flex items-center justify-center gap-2 rounded-2xl bg-green-500/10 border border-green-500/30 px-4 py-3 text-sm font-bold text-green-700 dark:text-green-300 hover:bg-green-500/20 transition-colors"
+                    >
+                      <CheckCircle size={16} />
+                      Approve Vendor
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleVerifyVendor(selectedVendor.id, 'rejected')}
+                      className="w-full flex items-center justify-center gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors"
+                    >
+                      Reject Vendor
+                    </button>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    The vendor can only log in after admin verification is set to verified.
+                  </p>
+                </div>
+                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => handleResetPassword(selectedVendor)}
+                    className="w-full flex items-center justify-center gap-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-sm font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors"
+                  >
+                    <KeyRound size={16} />
+                    Reset Vendor Password
+                  </button>
+                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    Admin will receive a temporary password to share with this vendor.
+                  </p>
+                </div>
+                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between mb-3">
+                    <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest">Assigned Drivers</strong>
+                    <span className="px-2 py-1 rounded-full bg-primary-600/10 text-primary-600 dark:text-primary-400 text-[10px] font-bold">
+                      {selectedVendorDrivers.length}
+                    </span>
+                  </div>
+                  {selectedVendorDrivers.length === 0 ? (
+                    <p className="text-slate-500 dark:text-slate-400 text-sm">No drivers assigned to this vendor.</p>
+                  ) : (
+                    <div className="space-y-3 max-h-56 overflow-y-auto pr-1">
+                      {selectedVendorDrivers.map((driver) => (
+                        <div key={driver.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-bold text-slate-900 dark:text-white">
+                                {driver.full_name || `${driver.first_name || ''} ${driver.last_name || ''}`.trim() || driver.username || 'Unnamed Driver'}
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                {driver.phone || 'No phone'}{driver.email ? ` • ${driver.email}` : ''}
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                {driver.vehicle_type || 'No vehicle'}{driver.plate_number ? ` • ${driver.plate_number}` : ''}
+                              </p>
+                            </div>
+                            <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase ${
+                              driver.is_online === 1
+                                ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                                : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                            }`}>
+                              {driver.is_online === 1 ? 'Online' : (driver.status || 'Offline')}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
            </div>
         </div>
@@ -496,8 +656,8 @@ const VendorsPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-              {filteredVendors.length > 0 ? (
-                filteredVendors.map((v) => (
+              {pageItems.length > 0 ? (
+                pageItems.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
@@ -531,7 +691,7 @@ const VendorsPage = () => {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => setSelectedVendor(v)} className="p-2 text-slate-400 hover:text-primary-600" title="View Details">
+                        <button onClick={() => handleViewVendor(v.id)} className="p-2 text-slate-400 hover:text-primary-600" title="View Details">
                           <ChevronRight size={14} />
                         </button>
                         {v.verification_status !== 'verified' && (
@@ -545,7 +705,7 @@ const VendorsPage = () => {
                         <button onClick={() => handleResetPassword(v)} className="p-2 text-slate-400 hover:text-amber-600" title="Reset Password">
                           <KeyRound size={14} />
                         </button>
-                        <button onClick={() => handleDeleteVendor(v.id)} className="p-2 text-slate-400 hover:text-red-600">
+                        <button onClick={() => handleDeleteVendor(v)} className="p-2 text-slate-400 hover:text-red-600" title="Delete Vendor">
                            <Trash2 size={14} />
                         </button>
                       </div>
@@ -554,8 +714,12 @@ const VendorsPage = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="6" className="px-10 py-20 text-center text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">
-                    No Data Available
+                  <td colSpan="5">
+                    <EmptyState
+                      icon={Store}
+                      title="No vendors found"
+                      subtitle={searchTerm ? 'Try adjusting your search or filter.' : 'Onboard your first vendor to get started.'}
+                    />
                   </td>
                 </tr>
               )}
@@ -563,18 +727,13 @@ const VendorsPage = () => {
           </table>
         </div>
 
-        <div className="px-10 py-6 flex items-center justify-between bg-slate-50 dark:bg-slate-900/20 border-t border-slate-200 dark:border-slate-800/40">
-           <p className="text-xs font-bold text-slate-600 uppercase tracking-widest">
-             Showing <span className="text-slate-600 dark:text-slate-400">{filteredVendors.length}</span> of <span className="text-slate-600 dark:text-slate-400">{vendors.length}</span> vendors
-           </p>
-           <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">All records loaded</p>
-        </div>
+        <Pagination page={page} totalPages={totalPages} total={filteredVendors.length} shown={pageItems.length} onChange={setPage} />
       </div>
       {/* Edit Vendor Modal */}
       {showEditModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-[40px] p-10 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Update Vendor Profile</h3>
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Update Vendor Profile</h3>
               <form onSubmit={handleUpdateVendor} className="space-y-5">
                  <div className="grid grid-cols-2 gap-4">
                    <div className="space-y-2">
@@ -598,25 +757,57 @@ const VendorsPage = () => {
                    </div>
                    <div className="space-y-2">
                       <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Phone</label>
-                      <input 
+                      <input
                         required
                         className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
                         value={formData.phone}
                         onChange={e => setFormData({...formData, phone: e.target.value})}
                       />
                    </div>
+                   <div className="space-y-2">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Contact Name</label>
+                      <input
+                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
+                        value={formData.contact_name}
+                        onChange={e => setFormData({...formData, contact_name: e.target.value})}
+                      />
+                   </div>
+                   <div className="space-y-2 col-span-2">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Address</label>
+                      <input
+                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
+                        value={formData.address}
+                        onChange={e => setFormData({...formData, address: e.target.value})}
+                      />
+                   </div>
+                   <div className="space-y-2">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">City</label>
+                      <input
+                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
+                        value={formData.city}
+                        onChange={e => setFormData({...formData, city: e.target.value})}
+                      />
+                   </div>
+                   <div className="space-y-2">
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">District</label>
+                      <input
+                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
+                        value={formData.district}
+                        onChange={e => setFormData({...formData, district: e.target.value})}
+                      />
+                   </div>
                  </div>
                  <div className="flex justify-end gap-4 mt-8">
-                    <button 
+                    <button
                       type="button"
                       onClick={() => setShowEditModal(false)}
-                      className="px-8 py-3 text-slate-600 dark:text-slate-400 font-bold text-sm hover:text-slate-900 dark:text-white transition-colors"
+                      className="px-6 py-2.5 text-slate-600 dark:text-slate-400 font-bold text-sm hover:text-slate-900 dark:hover:text-white transition-colors"
                     >
                        Cancel
                     </button>
-                    <button 
+                    <button
                       type="submit"
-                      className="px-10 py-3 bg-primary-600 text-white font-bold rounded-2xl shadow-lg shadow-primary-600/20 hover:bg-primary-500 transition-all"
+                      className="px-8 py-2.5 bg-primary-600 text-white font-bold rounded-xl shadow-sm hover:bg-primary-700 transition-all"
                     >
                        Update Vendor
                     </button>

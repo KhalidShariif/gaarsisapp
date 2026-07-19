@@ -22,6 +22,7 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
   dynamic _vendor;
   Map<String, dynamic>? _offer;
   int? _offerId;
+  String? _selectedProductId;
   bool _didFetchProducts = false;
 
   String? _category;
@@ -36,6 +37,14 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
     if (value == null) return fallback;
     if (value is num) return value.toInt();
     return int.tryParse(value.toString()) ?? fallback;
+  }
+
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
   }
 
   String _productSearchText(dynamic product) {
@@ -72,9 +81,36 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
       }
       if (args.containsKey('vendor')) {
         _vendor = args['vendor'];
-        _category = args['product'];
+        final rawProduct = args['product'];
+        if (rawProduct is Map) {
+          final product = Map<String, dynamic>.from(rawProduct);
+          final category = (product['category'] ?? product['product_category'])
+              ?.toString();
+          _category = category != null && category.trim().isNotEmpty
+              ? category.trim()
+              : null;
+
+          final selectedProductId = _asInt(
+            product['id'] ?? product['product_id'],
+            fallback: 0,
+          );
+          _selectedProductId = selectedProductId > 0
+              ? selectedProductId.toString()
+              : _selectedProductId;
+        } else {
+          final category = rawProduct?.toString().trim();
+          _category = category != null && category.isNotEmpty ? category : null;
+        }
       } else {
         _vendor = args;
+      }
+
+      final selectedProductId = args['selected_product_id'];
+      if (selectedProductId != null) {
+        final selectedId = selectedProductId.toString().trim();
+        if (selectedId.isNotEmpty) {
+          _selectedProductId = selectedId;
+        }
       }
     }
 
@@ -143,6 +179,12 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
     return offerProducts;
   }
 
+  bool _matchesSelectedProductId(dynamic product, String selectedProductId) {
+    if (product is! Map) return false;
+    final productId = (product['id'] ?? product['product_id'])?.toString();
+    return productId == selectedProductId;
+  }
+
   Future<void> _fetchProducts() async {
     print('DEBUG: [SelectFuelTypeScreen] _fetchProducts called');
     print('DEBUG: Selected vendor_id: ${_vendor?['id']}');
@@ -171,7 +213,15 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
         setState(() {
           final fuelProducts = products.where(_isPetrolDieselProduct).toList();
           _products = _productsForSelectedOffer(fuelProducts);
-          _selectedOptionIndex = 0;
+          if (_selectedProductId != null) {
+            final selectedIndex = _products.indexWhere(
+              (product) =>
+                  _matchesSelectedProductId(product, _selectedProductId!),
+            );
+            _selectedOptionIndex = selectedIndex >= 0 ? selectedIndex : 0;
+          } else {
+            _selectedOptionIndex = 0;
+          }
         });
       }
     } catch (e, stackTrace) {
@@ -267,7 +317,11 @@ class _SelectFuelTypeScreenState extends State<SelectFuelTypeScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 48),
+          IconButton(
+            onPressed: _goHome,
+            icon: Icon(Icons.home_outlined, color: cs.onSurface),
+            tooltip: 'Home',
+          ),
         ],
       ),
     );

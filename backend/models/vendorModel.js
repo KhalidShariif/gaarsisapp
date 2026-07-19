@@ -1,6 +1,18 @@
 const db = require('../config/db');
 const CalculationHelper = require('../utils/calculations');
 const bcrypt = require('bcryptjs');
+const { ensureVendorSchema } = require('../utils/vendorSchema');
+const { encryptCredential } = require('../utils/credentialVault');
+const { computeCommission } = require('../config/commission');
+
+async function passwordMatches(password, hash) {
+  if (!hash) return false;
+  try {
+    return await bcrypt.compare(password || '', hash);
+  } catch {
+    return false;
+  }
+}
 
 class VendorModel {
   static async getProducts(vendorId) {
@@ -29,21 +41,34 @@ class VendorModel {
   static async updateProduct(id, vendorId, productData) {
     const { name, description, cost_price, selling_price, unit, category_id, image_url, is_active } = productData;
     const stockValue = productData.stock_quantity ?? productData.stock;
-    const resolvedUnit = category_id.toString() === '2' ? 'kg' : unit;
-    const pricePerKg = category_id.toString() === '2' ? selling_price : null;
-    
-    let query = 'UPDATE products SET name = ?, description = ?, cost_price = ?, selling_price = ?, unit = ?, category_id = ?, price_per_kg = ?';
-    const params = [name, description, cost_price || 0, selling_price || 0, resolvedUnit, category_id, pricePerKg];
+    const isGasCategory = category_id !== undefined && category_id !== null && String(category_id) === '2';
 
-    if (category_id.toString() === '2') {
+    // Only update the fields that were actually provided — supports partial updates
+    // (e.g. an is_active toggle) without nulling out untouched columns, and never
+    // dereferences an undefined category_id.
+    const sets = [];
+    const params = [];
+    const setField = (col, value) => { sets.push(`${col} = ?`); params.push(value); };
+
+    if (name !== undefined) setField('name', name);
+    if (description !== undefined) setField('description', description);
+    if (cost_price !== undefined) setField('cost_price', cost_price || 0);
+    if (selling_price !== undefined) setField('selling_price', selling_price || 0);
+    if (category_id !== undefined) {
+      setField('category_id', category_id);
+      setField('unit', isGasCategory ? 'kg' : (unit ?? null));
+      setField('price_per_kg', isGasCategory ? (selling_price ?? null) : null);
+    } else if (unit !== undefined) {
+      setField('unit', unit);
+    }
+
+    if (isGasCategory && selling_price !== undefined) {
       try {
         const [rows] = await db.query('SELECT discount_percentage FROM products WHERE id = ?', [id]);
         if (rows.length > 0) {
           const discount = parseFloat(rows[0].discount_percentage || 0);
           if (discount > 0) {
-            const offerPrice = selling_price - (selling_price * discount / 100);
-            query += ', offer_price_per_kg = ?';
-            params.push(offerPrice);
+            setField('offer_price_per_kg', selling_price - (selling_price * discount / 100));
           }
         }
       } catch (err) {
@@ -51,29 +76,24 @@ class VendorModel {
       }
     }
 
-    if (image_url) {
-      query += ', image_url = ?';
-      params.push(image_url);
-    }
-
-    if (is_active !== undefined) {
-      query += ', is_active = ?';
-      params.push(is_active ? 1 : 0);
-    }
+    if (image_url) setField('image_url', image_url);
+    if (is_active !== undefined) setField('is_active', is_active ? 1 : 0);
 
     if (stockValue !== undefined) {
       const normalizedStock = Number(stockValue);
       if (!Number.isFinite(normalizedStock) || normalizedStock < 0) {
         throw new Error('Stock must be zero or greater.');
       }
-      query += ', stock_quantity = ?';
-      params.push(normalizedStock);
+      setField('stock_quantity', normalizedStock);
     }
 
-    query += ' WHERE id = ? AND vendor_id = ?';
-    params.push(id, vendorId);
+    if (sets.length === 0) return false; // nothing to update
 
-    const [result] = await db.query(query, params);
+    params.push(id, vendorId);
+    const [result] = await db.query(
+      `UPDATE products SET ${sets.join(', ')} WHERE id = ? AND vendor_id = ?`,
+      params
+    );
     if (result.affectedRows > 0 && stockValue !== undefined) {
       await db.query(
         `INSERT INTO inventory (product_id, stock)
@@ -308,15 +328,49 @@ class VendorModel {
   }
 
   static async findByEmail(email) {
-    const [rows] = await db.query('SELECT * FROM vendors WHERE email = ?', [email]);
-    return rows[0];
+    await ensureVendorSchema();
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const [rows] = await db.query(
+      `SELECT v.*, u.email AS linked_user_email,
+              u.password_hash AS linked_user_password, r.name AS linked_user_role
+         FROM vendors v
+         LEFT JOIN users u ON v.user_id = u.id
+         LEFT JOIN roles r ON u.role_id = r.id
+        WHERE LOWER(v.email) = ?
+           OR (r.name = 'vendor' AND LOWER(u.email) = ?)
+        ORDER BY CASE WHEN LOWER(v.email) = ? THEN 0 ELSE 1 END
+        LIMIT 1`,
+      [normalizedEmail, normalizedEmail, normalizedEmail]
+    );
+
+    const vendor = rows[0];
+    if (!vendor) return undefined;
+
+    if (!vendor.email && vendor.linked_user_role === 'vendor') {
+      vendor.email = vendor.linked_user_email;
+    }
+    if (!vendor.password && vendor.linked_user_role === 'vendor') {
+      vendor.password = vendor.linked_user_password;
+    }
+    delete vendor.linked_user_email;
+    delete vendor.linked_user_password;
+    delete vendor.linked_user_role;
+    return vendor;
   }
 
   static async getProfile(vendorId) {
+    await ensureVendorSchema();
     const [rows] = await db.query(
       `SELECT id, name, business_name, email, phone, contact_name, address,
               city, district, latitude, longitude, logo, logo_url, is_open,
               opening_time, closing_time, business_type, status, verification_status
+              , nira_id, government_patent, passport_number,
+              waafi_merchant_uid, waafi_api_user_id, waafi_enabled,
+              CASE WHEN waafi_api_key IS NOT NULL AND waafi_api_key <> '' THEN 1 ELSE 0 END AS waafi_api_key_set,
+              (SELECT GROUP_CONCAT(bt.name)
+               FROM vendor_business_types vbt
+               JOIN business_types bt ON vbt.business_type_id = bt.id
+               WHERE vbt.vendor_id = vendors.id) AS business_types_raw
        FROM vendors
        WHERE id = ?`,
       [vendorId]
@@ -346,6 +400,14 @@ class VendorModel {
       business_type: vendor.business_type || '',
       status: vendor.status || 'active',
       verification_status: vendor.verification_status || 'pending',
+      nira_id: vendor.nira_id || '',
+      government_patent: vendor.government_patent || '',
+      passport_number: vendor.passport_number || '',
+      waafi_merchant_uid: vendor.waafi_merchant_uid || '',
+      waafi_api_user_id: vendor.waafi_api_user_id || '',
+      waafi_api_key_set: Boolean(vendor.waafi_api_key_set),
+      waafi_enabled: Boolean(vendor.waafi_enabled),
+      business_types: vendor.business_types_raw ? vendor.business_types_raw.split(',') : (vendor.business_type ? [vendor.business_type] : []),
     };
   }
 
@@ -430,35 +492,141 @@ class VendorModel {
   }
 
   static async updatePassword(vendorId, currentPassword, newPassword) {
-    const [rows] = await db.query('SELECT id, user_id, email, password FROM vendors WHERE id = ?', [vendorId]);
-    const vendor = rows[0];
-    if (!vendor) throw new Error('Vendor not found.');
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const connection = await db.getConnection();
 
-    const matches = await bcrypt.compare(currentPassword || '', vendor.password || '');
-    if (!matches) throw new Error('Current password is incorrect.');
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.query(
+        'SELECT id, user_id, email, password FROM vendors WHERE id = ? FOR UPDATE',
+        [vendorId]
+      );
+      const vendor = rows[0];
+      if (!vendor) throw new Error('Vendor not found.');
 
-    const passwordHash = await bcrypt.hash(newPassword, 10);
-    await db.query('UPDATE vendors SET password = ? WHERE id = ?', [passwordHash, vendorId]);
+      let vendorUser = null;
+      if (vendor.user_id) {
+        const [linkedUsers] = await connection.query(
+          `SELECT u.id, u.email, u.password_hash
+           FROM users u
+           JOIN roles r ON r.id = u.role_id
+           WHERE u.id = ? AND r.name = 'vendor'
+           FOR UPDATE`,
+          [vendor.user_id]
+        );
+        vendorUser = linkedUsers[0] || null;
+      }
 
-    if (vendor.user_id) {
-      await db.query('UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = NOW() WHERE id = ?', [passwordHash, vendor.user_id]).catch(() => {});
-    } else if (vendor.email) {
-      await db.query('UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = NOW() WHERE email = ?', [passwordHash, vendor.email]).catch(() => {});
+      if (!vendorUser && vendor.email) {
+        const [matchingUsers] = await connection.query(
+          `SELECT u.id, u.email, u.password_hash
+           FROM users u
+           JOIN roles r ON r.id = u.role_id
+           WHERE LOWER(u.email) = LOWER(?)
+             AND r.name = 'vendor'
+             AND NOT EXISTS (
+               SELECT 1 FROM vendors other
+               WHERE other.user_id = u.id AND other.id <> ?
+             )
+           ORDER BY u.id
+           LIMIT 1
+           FOR UPDATE`,
+          [vendor.email, vendorId]
+        );
+        vendorUser = matchingUsers[0] || null;
+      }
+
+      const matchesVendorPassword = await passwordMatches(currentPassword, vendor.password);
+      const matchesVendorUser = matchesVendorPassword
+        ? false
+        : await passwordMatches(currentPassword, vendorUser?.password_hash);
+      if (!matchesVendorPassword && !matchesVendorUser) {
+        throw new Error('Current password is incorrect.');
+      }
+
+      await connection.query(
+        'UPDATE vendors SET password = ? WHERE id = ?',
+        [passwordHash, vendorId]
+      );
+
+      if (vendorUser) {
+        const [userUpdate] = await connection.query(
+          `UPDATE users u
+           JOIN roles r ON r.id = u.role_id
+           SET u.password_hash = ?, u.must_change_password = 0, u.password_changed_at = NOW()
+           WHERE u.id = ? AND r.name = 'vendor'`,
+          [passwordHash, vendorUser.id]
+        );
+        if (userUpdate.affectedRows !== 1) {
+          throw new Error('Vendor user password synchronization failed.');
+        }
+        if (Number(vendor.user_id) !== Number(vendorUser.id)) {
+          await connection.query(
+            'UPDATE vendors SET user_id = ? WHERE id = ?',
+            [vendorUser.id, vendorId]
+          );
+        }
+      }
+
+      await connection.commit();
+      return true;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-
-    return true;
   }
 
   static async registerVendor(vendorData) {
-    const { name, email, password, phone, contact_name, address, business_types } = vendorData;
+    await ensureVendorSchema();
+    const {
+      name,
+      email,
+      password,
+      phone,
+      contact_name,
+      address,
+      business_types,
+      nira_id,
+      government_patent,
+      passport_number,
+      waafi_merchant_uid,
+      waafi_api_user_id,
+      waafi_api_key,
+      waafi_enabled,
+      verification_status,
+    } = vendorData;
     let primary_type = null;
     if (business_types && business_types.length > 0) {
       primary_type = business_types[0];
     }
     
     const [result] = await db.query(
-      'INSERT INTO vendors (name, business_name, email, password, phone, contact_name, address, business_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [name, name, email, password, phone, contact_name, address, primary_type]
+      `INSERT INTO vendors
+        (name, business_name, email, password, phone, contact_name, address, business_type,
+         nira_id, government_patent, passport_number,
+         waafi_merchant_uid, waafi_api_user_id, waafi_api_key, waafi_enabled,
+         verification_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        name,
+        name,
+        email,
+        password,
+        phone,
+        contact_name,
+        address,
+        primary_type,
+        nira_id || null,
+        government_patent || null,
+        passport_number || null,
+        String(waafi_merchant_uid || '').trim() || null,
+        String(waafi_api_user_id || '').trim() || null,
+        encryptCredential(waafi_api_key),
+        waafi_enabled ? 1 : 0,
+        verification_status || 'pending',
+      ]
     );
     const vendorId = result.insertId;
 
@@ -489,7 +657,11 @@ class VendorModel {
       logo,
       is_open,
       opening_time,
-      closing_time
+      closing_time,
+      waafi_merchant_uid,
+      waafi_api_user_id,
+      waafi_api_key,
+      waafi_enabled,
     } = profileData;
     
     let query = 'UPDATE vendors SET contact_name = ?, address = ?, latitude = ?, longitude = ?';
@@ -537,6 +709,23 @@ class VendorModel {
       query += ', closing_time = ?';
       params.push(closing_time);
     }
+    if (waafi_merchant_uid !== undefined && String(waafi_merchant_uid).trim() !== '') {
+      query += ', waafi_merchant_uid = ?';
+      params.push(String(waafi_merchant_uid).trim());
+    }
+    if (waafi_api_user_id !== undefined && String(waafi_api_user_id).trim() !== '') {
+      query += ', waafi_api_user_id = ?';
+      params.push(String(waafi_api_user_id).trim());
+    }
+    if (waafi_api_key !== undefined && String(waafi_api_key).trim() !== '') {
+      query += ', waafi_api_key = ?';
+      params.push(encryptCredential(waafi_api_key));
+    }
+    if (waafi_enabled !== undefined) {
+      const enabled = waafi_enabled === true || waafi_enabled === 1 || waafi_enabled === '1' || waafi_enabled === 'true';
+      query += ', waafi_enabled = ?';
+      params.push(enabled ? 1 : 0);
+    }
 
     query += ' WHERE id = ?';
     params.push(vendorId);
@@ -546,6 +735,7 @@ class VendorModel {
   }
 
   static async getCategories() {
+    await VendorModel.ensureCategoryExists('Car Wash');
     const [rows] = await db.query('SELECT * FROM categories');
     return rows;
   }
@@ -555,9 +745,8 @@ class VendorModel {
       const [orderData] = await db.query('SELECT total_amount FROM orders WHERE id = ? AND vendor_id = ?', [orderId, vendorId]);
       if (orderData[0]) {
         const totalAmount = parseFloat(orderData[0].total_amount);
-        const commission = totalAmount * 0.02;
-        const netAmount = totalAmount - commission;
-        
+        const { commission, netAmount } = computeCommission(totalAmount);
+
         const [result] = await db.query(
           'UPDATE orders SET status = ?, admin_commission = ?, vendor_net_amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND vendor_id = ?',
           [status, commission, netAmount, orderId, vendorId]
@@ -574,9 +763,44 @@ class VendorModel {
     return result.affectedRows > 0;
   }
 
+  static async ensureSupplierEmailSchema() {
+    if (VendorModel._supplierEmailSchemaReady) return;
+
+    try {
+      const [columns] = await db.query("SHOW COLUMNS FROM suppliers LIKE 'email'");
+      if (columns.length === 0) {
+        await db.query('ALTER TABLE suppliers ADD COLUMN email VARCHAR(255) DEFAULT NULL AFTER business_name');
+      }
+    } catch (error) {
+      console.warn('[SUPPLIERS] Could not ensure email column:', error.message);
+    }
+
+    VendorModel._supplierEmailSchemaReady = true;
+  }
+
+  static async ensureCategoryExists(categoryName) {
+    const name = String(categoryName || '').trim();
+    if (!name) return;
+
+    const [existing] = await db.query(
+      'SELECT id FROM categories WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [name]
+    );
+    if (existing.length > 0) return;
+
+    try {
+      await db.query('INSERT INTO categories (name) VALUES (?)', [name]);
+    } catch (error) {
+      if (!String(error?.message || '').toLowerCase().includes('duplicate')) {
+        throw error;
+      }
+    }
+  }
+
   static async getSuppliers(vendorId) {
+    await VendorModel.ensureSupplierEmailSchema();
     const [rows] = await db.query(
-      `SELECT id, vendor_id, business_name, contact_person, location, phone, created_at
+      `SELECT id, vendor_id, business_name, email, contact_person, location, phone, created_at
        FROM suppliers
        WHERE vendor_id = ?
        ORDER BY created_at DESC`,
@@ -586,17 +810,28 @@ class VendorModel {
   }
 
   static async createSupplier(vendorId, supplierData) {
-    const { business_name, contact_person, location, phone } = supplierData;
-    if (![business_name, contact_person, location, phone].every((value) => String(value || '').trim())) {
-      const error = new Error('Name, contact person, location, and phone number are required.');
+    await VendorModel.ensureSupplierEmailSchema();
+
+    const {
+      business_name,
+      email,
+      contact_person,
+      location,
+      phone
+    } = supplierData;
+
+    const supplierEmail = String(email || contact_person || '').trim();
+
+    if (![business_name, supplierEmail, location, phone].every((value) => String(value || '').trim())) {
+      const error = new Error('Business name, supplier email, location, and phone number are required.');
       error.statusCode = 400;
       throw error;
     }
 
     const [result] = await db.query(
-      `INSERT INTO suppliers (vendor_id, business_name, contact_person, location, phone)
-       VALUES (?, ?, ?, ?, ?)`,
-      [vendorId, business_name.trim(), contact_person.trim(), location.trim(), phone.trim()]
+      `INSERT INTO suppliers (vendor_id, business_name, email, contact_person, location, phone)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [vendorId, business_name.trim(), supplierEmail, supplierEmail, location.trim(), phone.trim()]
     );
     return result.insertId;
   }
@@ -616,13 +851,18 @@ class VendorModel {
   }
 
   static async getPurchases(vendorId) {
+    await VendorModel.ensureSupplierEmailSchema();
     await db.query('ALTER TABLE purchases ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100) NULL AFTER purchase_date');
     const [rows] = await db.query(`
       SELECT
         p.*,
         prod.name as product_name,
-        COALESCE(NULLIF(s.business_name, ''), NULLIF(s.contact_person, ''), s.phone, CONCAT('Supplier #', s.id)) as supplier_name,
-        s.phone as supplier_phone
+        COALESCE(NULLIF(s.business_name, ''), NULLIF(s.email, ''), NULLIF(s.contact_person, ''), s.phone, CONCAT('Supplier #', s.id)) as supplier_name,
+        COALESCE(NULLIF(s.email, ''), NULLIF(s.contact_person, ''), '') as supplier_email,
+        s.phone as supplier_phone,
+        pi.quantity as quantity,
+        pi.unit_price as item_unit_price,
+        pi.subtotal as item_subtotal
       FROM purchases p
       JOIN purchase_items pi ON p.id = pi.purchase_id
       JOIN products prod ON pi.product_id = prod.id
@@ -634,6 +874,7 @@ class VendorModel {
   }
 
   static async getStats(vendorId) {
+    await VendorModel.ensureCategoryExists('Car Wash');
     // 1. Total Sales (Sum of total_amount for delivered orders)
     // We use LOWER(status) to be case-insensitive just in case
     const [salesRow] = await db.query(
@@ -661,9 +902,35 @@ class VendorModel {
       WHERE vendor_id = ?
     `, [vendorId]);
 
+    const [carWashRows] = await db.query(`
+      SELECT
+        COUNT(DISTINCT CASE WHEN DATE(o.created_at) = CURDATE() THEN o.id END) AS car_wash_today_bookings,
+        COUNT(DISTINCT CASE WHEN LOWER(o.status) IN ('pending', 'accepted', 'pending_driver_assignment', 'confirmed', 'assigned', 'on_the_way', 'on the way', 'processing', 'in transit', 'driver assigned') THEN o.id END) AS car_wash_active_bookings,
+        COUNT(DISTINCT CASE WHEN LOWER(o.status) = 'delivered' THEN o.id END) AS car_wash_completed_bookings,
+        COALESCE(SUM(CASE WHEN LOWER(o.status) = 'delivered' THEN o.total_amount ELSE 0 END), 0) AS car_wash_revenue
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.id
+      JOIN products p ON p.id = oi.product_id
+      JOIN categories c ON c.id = p.category_id
+      WHERE o.vendor_id = ? AND LOWER(c.name) = 'car wash'
+    `, [vendorId]);
+
+    const [carWashServicesRow] = await db.query(`
+      SELECT COUNT(*) AS car_wash_services
+      FROM products p
+      JOIN categories c ON c.id = p.category_id
+      WHERE p.vendor_id = ? AND p.is_active = 1 AND LOWER(c.name) = 'car wash'
+    `, [vendorId]);
+
     const fuel_stock = stockRows.find(r => Number(r.category_id) === 1)?.total_stock || 0;
     const gas_stock = stockRows.find(r => Number(r.category_id) === 2)?.total_stock || 0;
+    const spare_parts_stock = stockRows.find(r => Number(r.category_id) === 3)?.total_stock || 0;
     const total_inventory = stockRows.reduce((sum, r) => sum + Number(r.total_stock || 0), 0);
+    const car_wash_today_bookings = Number(carWashRows[0]?.car_wash_today_bookings || 0);
+    const car_wash_active_bookings = Number(carWashRows[0]?.car_wash_active_bookings || 0);
+    const car_wash_completed_bookings = Number(carWashRows[0]?.car_wash_completed_bookings || 0);
+    const car_wash_revenue = parseFloat(carWashRows[0]?.car_wash_revenue || 0);
+    const car_wash_services = Number(carWashServicesRow[0]?.car_wash_services || 0);
 
     const stats = {
       total_sales: parseFloat(salesRow[0].total_sales || 0),
@@ -671,9 +938,15 @@ class VendorModel {
       net_sales: parseFloat(salesRow[0].total_net || 0),
       fuel_stock: Math.round(fuel_stock),
       gas_stock: Math.round(gas_stock),
+      spare_parts_stock: Math.round(spare_parts_stock),
       total_inventory: Math.round(total_inventory),
       pending_orders: orderCounts[0].pending_orders,
-      active_deliveries: orderCounts[0].active_deliveries
+      active_deliveries: orderCounts[0].active_deliveries,
+      car_wash_services: Math.round(car_wash_services),
+      car_wash_today_bookings,
+      car_wash_active_bookings,
+      car_wash_completed_bookings,
+      car_wash_revenue: Number(car_wash_revenue.toFixed(2))
     };
 
     return stats;

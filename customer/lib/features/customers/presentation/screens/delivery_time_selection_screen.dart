@@ -44,6 +44,14 @@ class _DeliveryTimeSelectionScreenState
   bool _isCartMode = false; // true when coming from cart/price_summary
   String _itemsSummary = ''; // e.g. "50L • Petrol" or "2x items"
 
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -241,7 +249,23 @@ class _DeliveryTimeSelectionScreenState
               ),
             ),
           ),
-          const SizedBox(width: 44),
+          GestureDetector(
+            onTap: _goHome,
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withOpacity(0.1)),
+              ),
+              child: const Icon(
+                Icons.home_outlined,
+                color: Colors.white,
+                size: 20,
+              ),
+            ),
+          ),
         ],
       ),
     );

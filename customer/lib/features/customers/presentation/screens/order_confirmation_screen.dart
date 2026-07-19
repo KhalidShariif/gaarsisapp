@@ -24,9 +24,53 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   String _processingStep = 'Preparing order...';
   bool _isOrderCreated = false;
   dynamic _createdOrderId;
+  Timer? _successRedirectTimer;
+  bool _successRedirectScheduled = false;
+  String _successBannerMessage = 'Payment successful';
 
   String _newCheckoutRequestId() =>
       'checkout-${DateTime.now().microsecondsSinceEpoch}';
+
+  @override
+  void dispose() {
+    _successRedirectTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelSuccessRedirect() {
+    _successRedirectTimer?.cancel();
+    _successRedirectTimer = null;
+    _successRedirectScheduled = false;
+  }
+
+  void _goHomeWithFlashMessage([String? message]) {
+    _cancelSuccessRedirect();
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+      arguments: {'flash_message': (message ?? _successBannerMessage).trim()},
+    );
+  }
+
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
+  }
+
+  void _scheduleHomeRedirect({String? message}) {
+    if (_successRedirectScheduled) return;
+    _successRedirectScheduled = true;
+    _successBannerMessage = (message ?? 'Payment successful').trim();
+    _successRedirectTimer?.cancel();
+    _successRedirectTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      _goHomeWithFlashMessage(_successBannerMessage);
+    });
+  }
 
   void _showErrorSnackBar(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -64,7 +108,12 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         : cleaned;
   }
 
-  Future<void> _showPaymentErrorDialog(String message) async {
+  Future<void> _showStatusDialog(
+    String title,
+    String message, {
+    required IconData icon,
+    required Color iconColor,
+  }) async {
     if (!mounted) return;
 
     await showDialog<void>(
@@ -88,15 +137,15 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: Colors.redAccent.withAlpha(30),
+                  color: iconColor.withAlpha(30),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.error_outline, color: Colors.redAccent),
+                child: Icon(icon, color: iconColor),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Payment Failed',
+                  title,
                   style: TextStyle(
                     color: cs.onSurface,
                     fontWeight: FontWeight.w800,
@@ -131,11 +180,297 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     );
   }
 
+  Future<void> _showPaymentErrorDialog(String message) async {
+    await _showStatusDialog(
+      'Payment Failed',
+      message,
+      icon: Icons.error_outline,
+      iconColor: Colors.redAccent,
+    );
+  }
+
+  Future<void> _showPaymentInfoDialog(String title, String message) async {
+    await _showStatusDialog(
+      title,
+      message,
+      icon: Icons.info_outline,
+      iconColor: AppColors.primary,
+    );
+  }
+
   int? _parseInt(dynamic value) {
     if (value == null) return null;
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse(value.toString());
+  }
+
+  double? _parseDouble(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString());
+  }
+
+  Map<String, dynamic>? _asMap(dynamic value) {
+    if (value is Map) {
+      return Map<String, dynamic>.from(value);
+    }
+    return null;
+  }
+
+  List<CartItemModel> _extractCartItems(Map<String, dynamic> args) {
+    final cartItemsRaw = args['cart_items'];
+    if (cartItemsRaw is! List) return const <CartItemModel>[];
+
+    final cartItems = <CartItemModel>[];
+    for (final item in cartItemsRaw) {
+      if (item is CartItemModel) {
+        cartItems.add(item);
+      } else if (item is Map) {
+        try {
+          cartItems.add(
+            CartItemModel.fromJson(Map<String, dynamic>.from(item)),
+          );
+        } catch (_) {
+          // Ignore malformed legacy cart items.
+        }
+      }
+    }
+    return cartItems;
+  }
+
+  CartItemModel? _firstCartItem(Map<String, dynamic> args) {
+    final cartItems = _extractCartItems(args);
+    if (cartItems.isNotEmpty) return cartItems.first;
+    return null;
+  }
+
+  Map<String, dynamic>? _buildVendorContext(Map<String, dynamic> args) {
+    final rawVendor = _asMap(args['vendor']);
+    if (rawVendor != null) {
+      final vendorId = _parseInt(rawVendor['id'] ?? rawVendor['vendor_id']);
+      final vendorName =
+          (rawVendor['vendor_name'] ??
+                  rawVendor['business_name'] ??
+                  rawVendor['name'] ??
+                  '')
+              .toString()
+              .trim();
+
+      final vendor = Map<String, dynamic>.from(rawVendor);
+      if (vendorId != null) {
+        vendor['id'] = vendorId;
+        vendor['vendor_id'] = vendorId;
+      }
+      if (vendorName.isNotEmpty) {
+        vendor['name'] = vendorName;
+        vendor['business_name'] = vendorName;
+        vendor['vendor_name'] = vendorName;
+      }
+      return vendor;
+    }
+
+    final item = _firstCartItem(args);
+    final vendorId = item?.vendorId ?? _parseInt(args['vendor_id']);
+    if (vendorId == null) return null;
+
+    final vendorName = (item?.vendorName ?? args['vendor_name'] ?? '')
+        .toString()
+        .trim();
+    return {
+      'id': vendorId,
+      'vendor_id': vendorId,
+      if (vendorName.isNotEmpty) 'name': vendorName,
+      if (vendorName.isNotEmpty) 'business_name': vendorName,
+      if (vendorName.isNotEmpty) 'vendor_name': vendorName,
+    };
+  }
+
+  Map<String, dynamic>? _buildProductContext(Map<String, dynamic> args) {
+    final rawProduct = _asMap(args['product']);
+    if (rawProduct != null) {
+      final productId = _parseInt(rawProduct['id'] ?? rawProduct['product_id']);
+      final productName =
+          (rawProduct['product_name'] ??
+                  rawProduct['name'] ??
+                  rawProduct['title'] ??
+                  '')
+              .toString()
+              .trim();
+      final imageUrl = (rawProduct['image_url'] ?? rawProduct['image'] ?? '')
+          .toString()
+          .trim();
+      final category =
+          (rawProduct['category'] ?? rawProduct['product_category'] ?? '')
+              .toString()
+              .trim();
+
+      final product = Map<String, dynamic>.from(rawProduct);
+      if (productId != null) {
+        product['id'] = productId;
+        product['product_id'] = productId;
+      }
+      if (productName.isNotEmpty) {
+        product['product_name'] = productName;
+        product['name'] = productName;
+        product['title'] = productName;
+      }
+      if (imageUrl.isNotEmpty) {
+        product['image_url'] = imageUrl;
+        product['image'] = imageUrl;
+      }
+      if (category.isNotEmpty) {
+        product['category'] = category;
+      }
+      product['price'] =
+          rawProduct['price'] ??
+          rawProduct['selling_price'] ??
+          rawProduct['original_price'] ??
+          0;
+      product['selling_price'] =
+          rawProduct['selling_price'] ?? product['price'];
+      product['original_price'] =
+          rawProduct['original_price'] ?? product['price'];
+      product['discounted_price'] =
+          rawProduct['discounted_price'] ?? product['price'];
+      product['unit'] = rawProduct['unit'] ?? '';
+      product['stock'] =
+          rawProduct['stock'] ?? rawProduct['stock_quantity'] ?? 0;
+      product['is_active'] = rawProduct['is_active'] ?? true;
+      return product;
+    }
+
+    final item = _firstCartItem(args);
+    if (item == null) return null;
+
+    return {
+      'id': item.id,
+      'product_id': item.id,
+      'product_name': item.title,
+      'name': item.title,
+      'title': item.title,
+      'image_url': item.imageUrl,
+      'image': item.imageUrl,
+      'price': item.price,
+      'selling_price': item.price,
+      'original_price': item.price,
+      'discounted_price': item.price,
+      'unit': item.unit,
+      'stock': item.stock,
+      'is_active': item.isActive,
+      if (item.vendorId != null) 'vendor_id': item.vendorId,
+      if (item.vendorName != null && item.vendorName!.trim().isNotEmpty)
+        'vendor_name': item.vendorName!.trim(),
+    };
+  }
+
+  String? _buildFuelCategoryHint(Map<String, dynamic> args) {
+    final rawProduct = _asMap(args['product']);
+    if (rawProduct != null) {
+      final category = rawProduct['category']?.toString().trim();
+      if (category != null && category.isNotEmpty) return category;
+    }
+
+    final rawCategory = args['product'];
+    if (rawCategory is String && rawCategory.trim().isNotEmpty) {
+      return rawCategory.trim();
+    }
+
+    return null;
+  }
+
+  String? _buildSelectedProductId(Map<String, dynamic> args) {
+    final rawProduct = _asMap(args['product']);
+    if (rawProduct != null) {
+      final productId = _parseInt(rawProduct['id'] ?? rawProduct['product_id']);
+      if (productId != null) return productId.toString();
+    }
+
+    final item = _firstCartItem(args);
+    return item?.id;
+  }
+
+  double? _buildQuantity(Map<String, dynamic> args) {
+    final rawQuantity = _parseDouble(args['quantity']);
+    if (rawQuantity != null && rawQuantity > 0) return rawQuantity;
+
+    final item = _firstCartItem(args);
+    if (item != null && item.quantity > 0) {
+      return item.quantity.toDouble();
+    }
+
+    final rawProduct = _asMap(args['product']);
+    final productQuantity = _parseDouble(rawProduct?['quantity']);
+    if (productQuantity != null && productQuantity > 0) {
+      return productQuantity;
+    }
+
+    return null;
+  }
+
+  Map<String, dynamic> _buildFuelStepArgs(Map<String, dynamic> args) {
+    final vendor = _buildVendorContext(args);
+    final stepArgs = <String, dynamic>{};
+    final categoryHint = _buildFuelCategoryHint(args);
+    final selectedProductId = _buildSelectedProductId(args);
+    final offer = _asMap(args['offer']);
+
+    if (vendor != null) {
+      stepArgs['vendor'] = vendor;
+      stepArgs['vendor_id'] = vendor['id'] ?? vendor['vendor_id'];
+    }
+    if (categoryHint != null) {
+      stepArgs['product'] = categoryHint;
+    }
+    if (selectedProductId != null) {
+      stepArgs['selected_product_id'] = selectedProductId;
+    }
+    if (offer != null) {
+      stepArgs['offer'] = offer;
+    }
+    if (args['offer_id'] != null) {
+      stepArgs['offer_id'] = args['offer_id'];
+    }
+    if (args['from_offer'] == true) {
+      stepArgs['from_offer'] = true;
+    }
+    if (args['offer_description'] != null) {
+      stepArgs['offer_description'] = args['offer_description'];
+    }
+
+    return stepArgs;
+  }
+
+  Map<String, dynamic> _buildQuantityStepArgs(Map<String, dynamic> args) {
+    final vendor = _buildVendorContext(args);
+    final product = _buildProductContext(args);
+    final quantity = _buildQuantity(args);
+    final stepArgs = <String, dynamic>{};
+    final offer = _asMap(args['offer']);
+
+    if (vendor != null) {
+      stepArgs['vendor'] = vendor;
+    }
+    if (product != null) {
+      stepArgs['product'] = product;
+    }
+    if (quantity != null && quantity > 0) {
+      stepArgs['quantity'] = quantity;
+    }
+    if (offer != null) {
+      stepArgs['offer'] = offer;
+    }
+    if (args['offer_id'] != null) {
+      stepArgs['offer_id'] = args['offer_id'];
+    }
+    if (args['from_offer'] == true) {
+      stepArgs['from_offer'] = true;
+    }
+    if (args['offer_description'] != null) {
+      stepArgs['offer_description'] = args['offer_description'];
+    }
+
+    return stepArgs;
   }
 
   int? _resolveVendorId(Map<String, dynamic> args) {
@@ -171,6 +506,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   }
 
   Future<void> _confirmAndPlaceOrder(Map<String, dynamic> args) async {
+    _cancelSuccessRedirect();
     setState(() {
       _isProcessing = true;
       _processingStep = 'Preparing order...';
@@ -226,14 +562,18 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       };
 
       if (isOnlinePayment) {
-        final response = await ApiService.post('/payment/hurmood/create', payload);
+        final response = await ApiService.post(
+          '/payment/hurmood/create',
+          payload,
+        );
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           final resBody = jsonDecode(response.body);
           final transactionId = resBody['transactionId'];
 
           setState(() {
-            _processingStep = 'Waiting for payment approval...\nPlease check your phone for EVC Plus PIN prompt.';
+            _processingStep =
+                'Waiting for payment approval...\nPlease check your phone and tap Approve/OK.';
           });
 
           int pollCount = 0;
@@ -248,12 +588,17 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             if (pollCount > maxPolls) {
               timer.cancel();
               setState(() => _isProcessing = false);
-              _showPaymentErrorDialog('Payment timeout. If you confirmed the PIN, please check your orders history.');
+              _showPaymentInfoDialog(
+                'Payment still processing',
+                'If you already approved the payment, it may still complete in the background. Please check Orders History or wait for the notification.',
+              );
               return;
             }
 
             try {
-              final statusRes = await ApiService.get('/payment/status/$transactionId');
+              final statusRes = await ApiService.get(
+                '/payment/status/$transactionId',
+              );
               if (!mounted) {
                 timer.cancel();
                 return;
@@ -272,10 +617,20 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                     _isOrderCreated = true;
                     _createdOrderId = orderId;
                   });
+                  final successMessage = isOnlinePayment
+                      ? 'Payment successful. Your order has been placed.'
+                      : 'Order placed successfully.';
+                  if (isOnlinePayment) {
+                    _scheduleHomeRedirect(message: successMessage);
+                  } else {
+                    _successBannerMessage = successMessage;
+                  }
                 } else if (status == 'FAILED' || status == 'CANCELLED') {
                   timer.cancel();
                   setState(() => _isProcessing = false);
-                  _showPaymentErrorDialog('Payment was declined or cancelled. Please try again.');
+                  _showPaymentErrorDialog(
+                    'Payment was declined or cancelled. Please try again.',
+                  );
                 }
               }
             } catch (e) {
@@ -294,7 +649,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
           _showPaymentErrorDialog(errMsg);
         }
       } else {
-        // COD path - create order immediately
+        // Fallback cash payment path - create order immediately
         final response = await ApiService.post('/customer/orders', payload);
 
         if (response.statusCode == 200 || response.statusCode == 201) {
@@ -401,15 +756,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
 
     if (!_isOrderCreated) {
       // PRE-CONFIRMATION (ORDER REVIEW) SCREEN
-      final cartItemsRaw = args['cart_items'];
-      final List<CartItemModel> cartItems = [];
-      if (cartItemsRaw is List) {
-        for (var item in cartItemsRaw) {
-          if (item is CartItemModel) {
-            cartItems.add(item);
-          }
-        }
-      }
+      final List<CartItemModel> cartItems = _extractCartItems(args);
 
       final subtotal =
           double.tryParse(args['subtotal']?.toString() ?? '0') ?? 0.0;
@@ -446,6 +793,13 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
               fontSize: 18,
             ),
           ),
+          actions: [
+            IconButton(
+              onPressed: _goHome,
+              icon: Icon(Icons.home_outlined, color: textPrimary),
+              tooltip: 'Home',
+            ),
+          ],
           centerTitle: true,
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(1),
@@ -462,7 +816,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // Step Indicator
-                      _buildStepIndicator(context),
+                      _buildStepIndicator(context, args),
                       const SizedBox(height: AppSpacing.xl),
 
                       // Deliver to section
@@ -835,11 +1189,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         backgroundColor: bgColor,
         elevation: 0,
         leading: IconButton(
-          onPressed: () => Navigator.pushNamedAndRemoveUntil(
-            context,
-            AppRoutes.home,
-            (route) => false,
-          ),
+          onPressed: () => _goHomeWithFlashMessage(_successBannerMessage),
           icon: Icon(Icons.close, color: textPrimary),
         ),
         title: Text(
@@ -850,6 +1200,13 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             fontSize: 18,
           ),
         ),
+        actions: [
+          IconButton(
+            onPressed: () => _goHomeWithFlashMessage(_successBannerMessage),
+            icon: Icon(Icons.home_outlined, color: textPrimary),
+            tooltip: 'Home',
+          ),
+        ],
         centerTitle: true,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
@@ -917,6 +1274,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
               CustomButton(
                 text: 'Track Order',
                 onPressed: () {
+                  _cancelSuccessRedirect();
                   if (orderId != null) {
                     Navigator.pushNamed(
                       context,
@@ -939,11 +1297,8 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                 width: double.infinity,
                 height: 56,
                 child: OutlinedButton(
-                  onPressed: () => Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.home,
-                    (route) => false,
-                  ),
+                  onPressed: () =>
+                      _goHomeWithFlashMessage(_successBannerMessage),
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(
                       color: AppColors.primary.withAlpha(51),
@@ -970,7 +1325,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     );
   }
 
-  Widget _buildStepIndicator(BuildContext context) {
+  Widget _buildStepIndicator(BuildContext context, Map<String, dynamic> args) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final activeColor = AppColors.primary;
@@ -981,46 +1336,92 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         ? AppColors.textSecondaryDark
         : AppColors.textSecondary;
 
+    void navigateToStep(String label) {
+      switch (label) {
+        case 'Cart':
+          Navigator.pushNamed(
+            context,
+            AppRoutes.selectFuelType,
+            arguments: _buildFuelStepArgs(args),
+          );
+          break;
+        case 'Checkout':
+          Navigator.pushNamed(
+            context,
+            AppRoutes.selectQuantity,
+            arguments: _buildQuantityStepArgs(args),
+          );
+          break;
+        case 'Schedule':
+          Navigator.pushNamed(context, AppRoutes.deliveryTime, arguments: args);
+          break;
+        case 'Payment':
+          Navigator.pushNamed(context, AppRoutes.payment, arguments: args);
+          break;
+        case 'Confirm':
+        default:
+          break;
+      }
+    }
+
     Widget buildStep(String label, bool isDone, bool isActive) {
-      return Column(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: isDone
-                  ? activeColor
-                  : (isActive ? activeColor.withAlpha(51) : inactiveColor),
-              shape: BoxShape.circle,
-              border: isActive
-                  ? Border.all(color: activeColor, width: 2)
-                  : null,
-            ),
-            child: Center(
-              child: isDone
-                  ? const Icon(Icons.check, color: Colors.white, size: 16)
-                  : Text(
-                      label[0],
-                      style: TextStyle(
-                        color: isActive
-                            ? activeColor
-                            : (isDark ? Colors.white70 : Colors.black87),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
+      final canNavigate = label != 'Confirm';
+      final step = SizedBox(
+        width: 60,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: isDone
+                    ? activeColor
+                    : (isActive ? activeColor.withAlpha(51) : inactiveColor),
+                shape: BoxShape.circle,
+                border: isActive
+                    ? Border.all(color: activeColor, width: 2)
+                    : null,
+              ),
+              child: Center(
+                child: isDone
+                    ? const Icon(Icons.check, color: Colors.white, size: 16)
+                    : Text(
+                        label[0],
+                        style: TextStyle(
+                          color: isActive
+                              ? activeColor
+                              : (isDark ? Colors.white70 : Colors.black87),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
                       ),
-                    ),
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: isActive ? activeColor : textSecondary,
-              fontSize: 10,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: isActive ? activeColor : textSecondary,
+                fontSize: 10,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+              ),
             ),
+          ],
+        ),
+      );
+
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: canNavigate ? () => navigateToStep(label) : null,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: step,
           ),
-        ],
+        ),
       );
     }
 

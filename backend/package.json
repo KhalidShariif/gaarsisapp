@@ -8,6 +8,7 @@
     "dev": "nodemon index.js",
     "setup:notifications": "node setup_notifications.js",
     "migrate:changes": "node migrate_change_requests.js",
+    "migrate:waafi": "node migrate_vendor_waafi_credentials.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

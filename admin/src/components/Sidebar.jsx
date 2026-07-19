@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate, NavLink, useLocation } from 'react-router-dom';
+import { useNavigate, NavLink } from 'react-router-dom';
 import api from '../utils/api';
 import { 
   LayoutDashboard, 
@@ -18,10 +18,9 @@ import {
   BarChart3
 } from 'lucide-react';
 
-const Sidebar = ({ isMobile = false, onClose }) => {
+const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollapse }) => {
   const navigate = useNavigate();
-  const location = useLocation();
-  const [isCollapsed, setIsCollapsed] = React.useState(false);
+  const isCollapsed = !isMobile && collapsed;
 
   const handleLogout = async () => {
     try {
@@ -58,7 +57,11 @@ const Sidebar = ({ isMobile = false, onClose }) => {
            </h1>
         )}
         {!isMobile && (
-          <button onClick={() => setIsCollapsed(!isCollapsed)} className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-400">
+          <button
+            onClick={onToggleCollapse}
+            aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-400"
+          >
             {isCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
           </button>
         )}
@@ -66,12 +69,13 @@ const Sidebar = ({ isMobile = false, onClose }) => {
 
       <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto no-scrollbar">
         {sidebarItems.map((item) => {
-          const isActive = location.pathname === item.path;
           const Icon = item.icon;
           return (
             <NavLink
               key={item.path}
               to={item.path}
+              end={item.path === '/'}
+              title={isCollapsed ? item.label : undefined}
               onClick={onClose}
               className={({ isActive }) => `
                 flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all group

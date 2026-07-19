@@ -1,21 +1,16 @@
 import React from 'react';
 import api from '../utils/api';
-import { 
+import {
   Users,
   Store,
-  Download,
   MapPin,
   Clock,
-  MoreVertical,
   Star,
   Truck,
-  Filter,
   Search,
-  RefreshCw,
-  LayoutDashboard
+  RefreshCw
 } from 'lucide-react';
 import { filterMockData } from '../utils/filterMockData';
-import { BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip, Cell } from 'recharts';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 
@@ -96,6 +91,7 @@ const LiveMap = ({ drivers: _drivers }) => {
           <button
             onClick={fetchLocations}
             disabled={isRefreshing}
+            aria-label="Refresh driver locations"
             className="p-2 text-slate-500 hover:text-primary-600 transition-colors"
           >
             <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
@@ -139,7 +135,7 @@ const LiveMap = ({ drivers: _drivers }) => {
   );
 };
 
-const OrderCard = ({ name, type, eta, status, id, iconClass, onAssign }) => (
+const OrderCard = ({ name, type, eta, status, id, iconClass }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex items-center justify-between gap-4 shadow-sm">
     <div className="flex items-center gap-4">
       <div className={`w-12 h-12 ${iconClass} rounded-lg flex items-center justify-center text-primary-600`}>
@@ -163,24 +159,11 @@ const OrderCard = ({ name, type, eta, status, id, iconClass, onAssign }) => (
     </div>
     <div className="flex items-center gap-3">
       <span className="text-xs font-bold text-slate-400">#{id}</span>
-      <div className="flex gap-1">
-        {status === 'CONFIRMED' || status === 'PENDING' ? (
-          <button 
-            onClick={onAssign}
-            className="px-3 py-1.5 bg-primary-600 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider hover:bg-primary-700 transition-colors"
-          >
-            Assign
-          </button>
-        ) : null}
-        <button className="p-2 text-slate-400 hover:text-primary-600">
-          <MoreVertical size={16} />
-        </button>
-      </div>
     </div>
   </div>
 );
 
-const DriverCard = ({ name, type, rating, status, img, onAssign }) => (
+const DriverCard = ({ name, type, rating, status, img }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-sm">
     <div className="flex items-center justify-between mb-3">
       <div className="flex items-center gap-3">
@@ -206,9 +189,6 @@ const DriverCard = ({ name, type, rating, status, img, onAssign }) => (
       <span className={`text-[10px] font-bold uppercase ${status === 'ONLINE' ? 'text-success' : 'text-slate-400'}`}>
         {status}
       </span>
-      <button onClick={onAssign} className="text-[10px] font-bold text-primary-600 hover:underline">
-        ASSIGN
-      </button>
     </div>
   </div>
 );
@@ -219,15 +199,20 @@ const OperationsPage = () => {
   const [loading, setLoading] = React.useState(true);
   const [orderSearch, setOrderSearch] = React.useState('');
   const [driverSearch, setDriverSearch] = React.useState('');
-  const [showNewOrderModal, setShowNewOrderModal] = React.useState(false);
-  const [newOrderData, setNewOrderData] = React.useState({
-    customer_id: '',
-    vendor_id: '',
-    total_amount: '',
-    delivery_address: ''
-  });
-
   const [stats, setStats] = React.useState(null);
+
+  const filteredOrders = React.useMemo(() => {
+    const term = orderSearch.toLowerCase();
+    return (orders || []).filter(o =>
+      (o.vendor_name || '').toLowerCase().includes(term) ||
+      (o.id || '').toString().includes(orderSearch)
+    );
+  }, [orders, orderSearch]);
+
+  const filteredDrivers = React.useMemo(() => {
+    const term = driverSearch.toLowerCase();
+    return (drivers || []).filter(d => (d.name || d.username || '').toLowerCase().includes(term));
+  }, [drivers, driverSearch]);
 
   const fetchData = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -255,42 +240,6 @@ const OperationsPage = () => {
     return () => clearInterval(interval);
   }, []);
 
-  const handleAssignDriver = async (orderId) => {
-    const driverId = window.prompt("Enter Driver ID:");
-    if (!driverId) return;
-
-    try {
-      await api.patch(`/admin/orders/${orderId}/assign`, { driverId });
-      alert("Assigned successfully!");
-      fetchData(false);
-    } catch (err) {
-      console.error("Assign driver error", err);
-      alert("Failed to assign driver.");
-    }
-  };
-
-  const handleUpdateOrderStatus = async (orderId, status) => {
-    try {
-      await api.patch(`/admin/orders/${orderId}/status`, { status });
-      fetchData(false);
-    } catch (err) {
-      console.error("Status update error", err);
-    }
-  };
-
-  const handleCreateOrder = async (e) => {
-    e.preventDefault();
-    try {
-      await api.post('/admin/orders', newOrderData);
-      alert("Order created!");
-      setShowNewOrderModal(false);
-      fetchData(false);
-    } catch (err) {
-      console.error("Create order error", err);
-      alert("Failed to create order.");
-    }
-  };
-
   if (loading && !orders.length) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
@@ -302,7 +251,6 @@ const OperationsPage = () => {
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
-      {/* Summary Stats Row */}
       {/* Summary Stats Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm">
@@ -359,36 +307,18 @@ const OperationsPage = () => {
             </div>
 
             <div className="space-y-4 max-h-[600px] overflow-y-auto no-scrollbar pr-2">
-              {(orders || []).filter(o => 
-                (o.vendor_name || '').toLowerCase().includes(orderSearch.toLowerCase()) ||
-                (o.id || '').toString().includes(orderSearch)
-              ).length > 0 ? (
-                (orders || []).filter(o => 
-                  (o.vendor_name || '').toLowerCase().includes(orderSearch.toLowerCase()) ||
-                  (o.id || '').toString().includes(orderSearch)
-                ).map((order) => (
-                  <div key={order.id} className="relative group">
-                    <OrderCard 
-                      name={order.vendor_name || 'Vendor'} 
-                      type={order.fuel_type || 'Fuel'} 
-                      eta={new Date(order.created_at).toLocaleTimeString()} 
-                      status={order.status?.toUpperCase() || 'UNKNOWN'} 
-                      id={`#ORD-${order.id.toString().padStart(4, '0')}`} 
-                      iconClass="bg-primary-600/10" 
-                      onAssign={() => handleAssignDriver(order.id)}
-                    />
-                    <div className="absolute right-24 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-all flex gap-2">
-                       {['Processing', 'In Transit', 'Delivered', 'Cancelled'].map(s => (
-                         <button 
-                          key={s}
-                          onClick={() => handleUpdateOrderStatus(order.id, s)}
-                          className="px-2 py-1 bg-slate-100 dark:bg-slate-800 text-[8px] font-bold uppercase rounded hover:bg-primary-500 hover:text-white transition-all border border-slate-200 dark:border-slate-700"
-                         >
-                           {s}
-                         </button>
-                       ))}
+              {filteredOrders.length > 0 ? (
+                filteredOrders.map((order) => (
+                    <div key={order.id} className="relative">
+                      <OrderCard 
+                        name={order.vendor_name || 'Vendor'} 
+                        type={order.fuel_type || 'Fuel'} 
+                        eta={new Date(order.created_at).toLocaleTimeString()} 
+                        status={order.status?.toUpperCase() || 'UNKNOWN'} 
+                        id={`#ORD-${order.id.toString().padStart(4, '0')}`} 
+                        iconClass="bg-primary-600/10" 
+                      />
                     </div>
-                  </div>
                 ))
               ) : (
                 <div className="py-20 text-center text-slate-600 font-bold uppercase tracking-[3px] bg-slate-50 dark:bg-slate-900/20 rounded-3xl border border-slate-200 dark:border-slate-800/40">
@@ -422,8 +352,8 @@ const OperationsPage = () => {
             </div>
 
             <div className="space-y-4 max-h-[500px] overflow-y-auto no-scrollbar">
-              {(drivers || []).filter(d => (d.name || d.username || '').toLowerCase().includes(driverSearch.toLowerCase())).length > 0 ? (
-                (drivers || []).filter(d => (d.name || d.username || '').toLowerCase().includes(driverSearch.toLowerCase())).map((driver) => (
+              {filteredDrivers.length > 0 ? (
+                filteredDrivers.map((driver) => (
                   <DriverCard 
                     key={driver.id}
                     name={driver.name || driver.username} 
@@ -431,15 +361,6 @@ const OperationsPage = () => {
                     rating={driver.driver_rating ? parseFloat(driver.driver_rating).toFixed(1) : '5.0'}
                     status={driver.is_online ? 'ONLINE' : 'OFFLINE'} 
                     img={driver.profile_picture || null} 
-                    onAssign={() => {
-                      const orderId = window.prompt(`Enter Order ID:`);
-                      if (orderId) {
-                         const cleanId = orderId.replace('#ORD-', '').replace(/^0+/, '');
-                         api.patch(`/admin/orders/${cleanId}/assign`, { driverId: driver.id })
-                           .then(() => { alert('Assigned!'); fetchData(false); })
-                           .catch(() => alert('Failed.'));
-                      }
-                    }}
                   />
                 ))
               ) : (
@@ -455,36 +376,6 @@ const OperationsPage = () => {
       {/* Full-width Live Map */}
       <LiveMap drivers={drivers} />
 
-      {/* New Order Modal */}
-      {showNewOrderModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-md rounded-[40px] p-10 shadow-2xl animate-in zoom-in-95 duration-300">
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Dispatch New Order</h3>
-              <form onSubmit={handleCreateOrder} className="space-y-5">
-                 <div className="space-y-2">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-1">Customer ID</label>
-                    <input required className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white" value={newOrderData.customer_id} onChange={e => setNewOrderData({...newOrderData, customer_id: e.target.value})} placeholder="e.g. 1" />
-                 </div>
-                 <div className="space-y-2">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-1">Vendor ID</label>
-                    <input required className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white" value={newOrderData.vendor_id} onChange={e => setNewOrderData({...newOrderData, vendor_id: e.target.value})} placeholder="e.g. 1" />
-                 </div>
-                 <div className="space-y-2">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-1">Amount ($)</label>
-                    <input required type="number" className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white" value={newOrderData.total_amount} onChange={e => setNewOrderData({...newOrderData, total_amount: e.target.value})} placeholder="0.00" />
-                 </div>
-                 <div className="space-y-2">
-                    <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest px-1">Delivery Address</label>
-                    <textarea required className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white h-24" value={newOrderData.delivery_address} onChange={e => setNewOrderData({...newOrderData, delivery_address: e.target.value})} placeholder="Destination details..." />
-                 </div>
-                 <div className="flex justify-end gap-4 mt-8">
-                    <button type="button" onClick={() => setShowNewOrderModal(false)} className="px-6 py-3 text-slate-500 font-bold text-sm uppercase">Cancel</button>
-                    <button type="submit" className="px-8 py-3 bg-primary-600 text-white font-bold rounded-2xl shadow-lg">Confirm Dispatch</button>
-                 </div>
-              </form>
-           </div>
-        </div>
-      )}
     </div>
   );
 };

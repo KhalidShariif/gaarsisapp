@@ -27,9 +27,8 @@ class _SelectDeliveryLocationScreenState
   static const LatLng _mogadishu = LatLng(2.0469, 45.3182);
 
   final MapController _mapController = MapController();
-  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _addressController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
-  final List<Map<String, dynamic>> _deliveryPoints = [];
   Timer? _reverseGeocodeTimer;
 
   LatLng _selectedPoint = _mogadishu;
@@ -44,13 +43,14 @@ class _SelectDeliveryLocationScreenState
   @override
   void initState() {
     super.initState();
+    _addressController.text = _address;
     _loadLocation();
   }
 
   @override
   void dispose() {
     _reverseGeocodeTimer?.cancel();
-    _searchController.dispose();
+    _addressController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
@@ -72,6 +72,7 @@ class _SelectDeliveryLocationScreenState
         if (lat != null && lng != null) {
           savedPoint = LatLng(lat, lng);
           _address = (data['address'] ?? 'Mogadishu').toString();
+          _addressController.text = _address;
           _area = (data['area'] ?? data['city'] ?? 'Mogadishu').toString();
           _city = (data['city'] ?? 'Mogadishu').toString();
         }
@@ -160,7 +161,7 @@ class _SelectDeliveryLocationScreenState
         'addressdetails': '1',
       });
       final response = await http
-          .get(uri, headers: const {'User-Agent': 'DiyaarDeliveryApp/1.0'})
+          .get(uri, headers: const {'User-Agent': 'GarsiisApp/1.0'})
           .timeout(const Duration(seconds: 8));
       if (response.statusCode != 200 || !mounted) return;
 
@@ -183,6 +184,7 @@ class _SelectDeliveryLocationScreenState
               .toString();
       setState(() {
         _address = (data['display_name'] ?? '$area, $city').toString();
+        _addressController.text = _address;
         _area = area;
         _city = city;
       });
@@ -203,7 +205,7 @@ class _SelectDeliveryLocationScreenState
         'addressdetails': '1',
       });
       final response = await http
-          .get(uri, headers: const {'User-Agent': 'DiyaarDeliveryApp/1.0'})
+          .get(uri, headers: const {'User-Agent': 'GarsiisApp/1.0'})
           .timeout(const Duration(seconds: 8));
       final results = jsonDecode(response.body);
       if (response.statusCode != 200 || results is! List || results.isEmpty) {
@@ -218,6 +220,7 @@ class _SelectDeliveryLocationScreenState
       setState(() {
         _selectedPoint = point;
         _address = (result['display_name'] ?? trimmed).toString();
+        _addressController.text = _address;
         _zoom = 16;
       });
       _mapController.move(point, _zoom);
@@ -231,6 +234,9 @@ class _SelectDeliveryLocationScreenState
 
   Future<void> _confirmLocation() async {
     if (_isSaving) return;
+    final addressText = _addressController.text.trim().isEmpty
+        ? _address
+        : _addressController.text.trim();
     if (_phoneController.text.trim().isEmpty) {
       _showMessage('Enter a contact phone number for this delivery point.');
       return;
@@ -242,7 +248,7 @@ class _SelectDeliveryLocationScreenState
         'longitude': _selectedPoint.longitude,
         'city': _city,
         'area': _area,
-        'address': _address,
+        'address': addressText,
       });
       if (!mounted) return;
       if (response.statusCode != 200 && response.statusCode != 201) {
@@ -255,30 +261,34 @@ class _SelectDeliveryLocationScreenState
           ? Map<String, dynamic>.from(rawArgs)
           : <String, dynamic>{};
       final destinations = [
-        ..._deliveryPoints,
         {
-          'address_line': _address,
+          'address_line': addressText,
           'phone': _phoneController.text.trim(),
           'latitude': _selectedPoint.latitude,
           'longitude': _selectedPoint.longitude,
         },
       ];
       final nextRoute = args['next_route']?.toString();
-      Navigator.pushNamed(
+      final updatedArgs = {
+        ...args,
+        'delivery_address': addressText,
+        'delivery_city': _city,
+        'delivery_area': _area,
+        'customer_latitude': _selectedPoint.latitude,
+        'customer_longitude': _selectedPoint.longitude,
+        'delivery_phone': _phoneController.text.trim(),
+        'delivery_addresses': destinations,
+      };
+
+      if (nextRoute != null && nextRoute.isNotEmpty) {
+        Navigator.pushNamed(context, nextRoute, arguments: updatedArgs);
+        return;
+      }
+
+      Navigator.pushNamedAndRemoveUntil(
         context,
-        nextRoute != null && nextRoute.isNotEmpty
-            ? nextRoute
-            : AppRoutes.priceSummary,
-        arguments: {
-          ...args,
-          'delivery_address': _address,
-          'delivery_city': _city,
-          'delivery_area': _area,
-          'customer_latitude': _selectedPoint.latitude,
-          'customer_longitude': _selectedPoint.longitude,
-          'delivery_phone': _phoneController.text.trim(),
-          'delivery_addresses': destinations,
-        },
+        AppRoutes.home,
+        (route) => false,
       );
     } catch (e) {
       _showMessage('Could not save delivery location.');
@@ -287,29 +297,24 @@ class _SelectDeliveryLocationScreenState
     }
   }
 
-  void _addDeliveryPoint() {
-    final phone = _phoneController.text.trim();
-    if (phone.isEmpty) {
-      _showMessage('Enter a contact phone number first.');
-      return;
-    }
-    setState(() {
-      _deliveryPoints.add({
-        'address_line': _address,
-        'phone': phone,
-        'latitude': _selectedPoint.latitude,
-        'longitude': _selectedPoint.longitude,
-      });
-      _phoneController.clear();
-    });
-    _showMessage('Delivery point added. Select the next point on the map.');
-  }
-
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _moveSelectedMarkerByDelta(Offset delta) {
+    if (!_mapReady) return;
+    try {
+      final camera = _mapController.camera;
+      final currentOffset = camera.latLngToScreenOffset(_selectedPoint);
+      final nextPoint = camera.screenOffsetToLatLng(currentOffset + delta);
+      setState(() => _selectedPoint = nextPoint);
+      _scheduleReverseGeocode(nextPoint);
+    } catch (e) {
+      debugPrint('Marker drag skipped: $e');
+    }
   }
 
   @override
@@ -336,9 +341,11 @@ class _SelectDeliveryLocationScreenState
               },
               onPositionChanged: (camera, hasGesture) {
                 _zoom = camera.zoom;
-                if (!hasGesture) return;
-                setState(() => _selectedPoint = camera.center);
-                _scheduleReverseGeocode(camera.center);
+              },
+              onTap: (_, point) {
+                setState(() => _selectedPoint = point);
+                _mapController.move(point, _zoom);
+                _scheduleReverseGeocode(point);
               },
             ),
             children: [
@@ -346,6 +353,17 @@ class _SelectDeliveryLocationScreenState
                 urlTemplate: MapTileConfig.urlTemplate,
                 subdomains: MapTileConfig.subdomains,
                 userAgentPackageName: 'com.example.deliveryapp',
+              ),
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: _selectedPoint,
+                    width: 112,
+                    height: 92,
+                    alignment: Alignment.bottomCenter,
+                    child: _buildDraggableLocationMarker(),
+                  ),
+                ],
               ),
             ],
           ),
@@ -384,43 +402,9 @@ class _SelectDeliveryLocationScreenState
               ),
             ),
           ),
-          Center(
-            child: IgnorePointer(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'DELIVER HERE',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const Icon(
-                    Icons.location_on,
-                    color: AppColors.primary,
-                    size: 48,
-                    shadows: [Shadow(color: Colors.black38, blurRadius: 8)],
-                  ),
-                  const SizedBox(height: 48),
-                ],
-              ),
-            ),
-          ),
           Positioned(
             right: 16,
-            top: MediaQuery.sizeOf(context).height * 0.42,
+            bottom: MediaQuery.sizeOf(context).height * 0.35,
             child: Column(
               children: [
                 _buildFloatingIcon(
@@ -455,11 +439,16 @@ class _SelectDeliveryLocationScreenState
             left: 0,
             right: 0,
             child: Container(
-              padding: const EdgeInsets.all(AppSpacing.l),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.40,
+              ),
+              margin: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               decoration: BoxDecoration(
                 color: theme.scaffoldBackgroundColor,
                 borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(28),
+                  top: Radius.circular(24),
+                  bottom: Radius.circular(24),
                 ),
                 boxShadow: const [
                   BoxShadow(color: Colors.black26, blurRadius: 24),
@@ -467,95 +456,94 @@ class _SelectDeliveryLocationScreenState
               ),
               child: SafeArea(
                 top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withAlpha(24),
-                            borderRadius: BorderRadius.circular(14),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withAlpha(24),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(
+                              Icons.location_on,
+                              color: AppColors.primary,
+                              size: 22,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.location_on,
-                            color: AppColors.primary,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _isLocating
+                                      ? 'LOCATING...'
+                                      : 'CURRENT SELECTION',
+                                  style: TextStyle(
+                                    color: textSecondary,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  _area,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: textPrimary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  _address,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: textSecondary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _isLocating
-                                    ? 'LOCATING...'
-                                    : 'CURRENT SELECTION',
-                                style: TextStyle(
-                                  color: textSecondary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _area,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: textPrimary,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                _address,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: textSecondary,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.l),
-                    TextField(
-                      controller: _phoneController,
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                        labelText: 'Phone number for this delivery point',
-                        prefixIcon: Icon(Icons.phone_outlined),
+                        ],
                       ),
-                    ),
-                    if (_deliveryPoints.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        '${_deliveryPoints.length} additional delivery point(s) added',
-                        style: TextStyle(color: textSecondary, fontSize: 12),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Phone number for this delivery point',
+                          prefixIcon: Icon(Icons.phone_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      CustomButton(
+                        text: _isSaving ? 'Saving...' : 'Use This Location',
+                        onPressed: _isSaving ? null : _confirmLocation,
+                        icon: const Icon(
+                          Icons.arrow_forward,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Move the pin or tap the map to correct your delivery location.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: textSecondary, fontSize: 11),
+                        ),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _isSaving ? null : _addDeliveryPoint,
-                      icon: const Icon(Icons.add_location_alt_outlined),
-                      label: const Text('Add Another Delivery Point'),
-                    ),
-                    const SizedBox(height: AppSpacing.m),
-                    CustomButton(
-                      text: _isSaving ? 'Saving...' : 'Confirm Location',
-                      onPressed: _isSaving ? null : _confirmLocation,
-                      icon: const Icon(
-                        Icons.arrow_forward,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -596,6 +584,53 @@ class _SelectDeliveryLocationScreenState
     );
   }
 
+  Widget _buildDraggableLocationMarker() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanUpdate: (details) => _moveSelectedMarkerByDelta(details.delta),
+      onPanEnd: (_) => _reverseGeocode(_selectedPoint),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppColors.primary,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 8),
+              ],
+            ),
+            child: const Text(
+              'DRAG ME',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 12),
+              ],
+              border: Border.all(color: AppColors.primary, width: 3),
+            ),
+            padding: const EdgeInsets.all(8),
+            child: const Icon(
+              Icons.location_on,
+              color: AppColors.primary,
+              size: 34,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSearchBar(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -614,16 +649,20 @@ class _SelectDeliveryLocationScreenState
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
-              controller: _searchController,
+              controller: _addressController,
               onSubmitted: _searchAddress,
               textInputAction: TextInputAction.search,
               style: TextStyle(color: theme.colorScheme.onSurface),
               decoration: const InputDecoration(
-                hintText: 'Enter street address or landmark',
+                hintText: 'Search street, district, or landmark',
                 hintStyle: TextStyle(color: Colors.grey, fontSize: 14),
                 border: InputBorder.none,
               ),
             ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.arrow_forward, color: AppColors.primary),
+            onPressed: () => _searchAddress(_addressController.text),
           ),
           if (_isLocating)
             const SizedBox(

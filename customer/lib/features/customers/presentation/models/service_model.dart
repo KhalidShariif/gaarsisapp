@@ -32,5 +32,10 @@ class ServiceModel {
       subtitle: 'Tests & replacements',
       imageUrl: AppAssets.battery,
     ),
+    ServiceModel(
+      title: 'Car Wash',
+      subtitle: 'Book a car wash service',
+      imageUrl: AppAssets.battery,
+    ),
   ];
 }

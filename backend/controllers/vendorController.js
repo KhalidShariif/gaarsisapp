@@ -3,44 +3,69 @@ const NotificationModel = require('../models/notificationModel');
 const CustomerModel = require('../models/customerModel');
 const db = require('../config/db');
 const jwt = require('jsonwebtoken');
+const jwtSecret = require('../config/jwt');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
+const { ensureVendorSchema } = require('../utils/vendorSchema');
+const { normalizeStatus, isKnownStatus, canTransition, allowedNext } = require('../config/orderStatus');
+const { isEmail, isPhone, isName, isNonEmpty, lenBetween, isPositiveNumber, isNonNegativeNumber, collect } = require('../utils/validators');
+
+const parseBusinessTypes = (value) => {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch (_) {
+      // fall back to comma-separated values
+    }
+    return trimmed
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+const getUploadedDocumentPath = (file) => {
+  if (!file) return '';
+  return `/uploads/vendor-documents/${file.filename}`;
+};
+
+const formatList = (items = []) => {
+  const filtered = items.filter(Boolean);
+  if (filtered.length === 0) return '';
+  if (filtered.length === 1) return filtered[0];
+  if (filtered.length === 2) return `${filtered[0]} and ${filtered[1]}`;
+  return `${filtered.slice(0, -1).join(', ')}, and ${filtered[filtered.length - 1]}`;
+};
 
 class VendorController {
 
   /**
    * Resolves the correct vendors.id from the JWT.
-   * The vendor login JWT stores vendors.id directly as req.user.id (NOT users.id).
-   * So we can use req.user.id directly. We only do a user_id lookup as a fallback
-   * in case the token was issued with a users.id instead.
+   * Vendor tokens carry vendors.id. Never reinterpret the same numeric claim as
+   * users.id because the two tables can contain identical IDs for different people.
    */
   static async resolveVendorId(req) {
-    const tokenId = req.user?.id;
-    const queryId = req.query.vendorId;
+    if (req.user?.role !== 'vendor') {
+      const err = new Error('Unauthorized: Vendor access required.');
+      err.statusCode = 403;
+      throw err;
+    }
 
-    console.log(`[VENDOR] resolveVendorId - token id: ${tokenId}, query vendorId: ${queryId}, role: ${req.user?.role}`);
+    const tokenId = req.user?.vendor_id || req.user?.id;
 
     // The vendor JWT is signed with vendor.id directly, so tokenId IS the vendor_id.
     // Verify it exists in vendors table to be safe.
     if (tokenId) {
       const [direct] = await db.query('SELECT id FROM vendors WHERE id = ?', [tokenId]);
       if (direct.length > 0) {
-        console.log(`[VENDOR] Resolved vendor_id=${tokenId} directly from token`);
         return tokenId;
       }
 
-      // Fallback: maybe token has users.id — try looking up via user_id
-      const [byUser] = await db.query('SELECT id FROM vendors WHERE user_id = ?', [tokenId]);
-      if (byUser.length > 0) {
-        console.log(`[VENDOR] Resolved vendor_id=${byUser[0].id} from user_id lookup`);
-        return byUser[0].id;
-      }
-    }
-
-    // Last resort: query param
-    if (queryId) {
-      console.log(`[VENDOR] Using query param vendorId=${queryId}`);
-      return Number(queryId);
     }
 
     console.warn('[VENDOR] Could not resolve vendor_id');
@@ -53,10 +78,8 @@ class VendorController {
 
   static async getProducts(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getProducts - vendor_id=${vendorId}`);
     try {
       const products = await VendorModel.getProducts(vendorId);
-      console.log(`[VENDOR] getProducts - found ${products.length} products`);
       res.json(products);
     } catch (error) {
       console.error('Vendor Get Products Error:', error);
@@ -72,18 +95,20 @@ class VendorController {
         productData.image_url = `/uploads/products/${req.file.filename}`;
       }
 
-      // Validate selling_price > 0
-      const sellingPrice = parseFloat(productData.selling_price);
-      if (isNaN(sellingPrice) || sellingPrice <= 0) {
-        return res.status(400).json({ success: false, message: 'Product price must be greater than zero.' });
-      }
+      // Field validation
+      const errors = collect({
+        name: !lenBetween(productData.name, 2, 120) ? 'Product name is required (2–120 characters).' : null,
+        selling_price: !isPositiveNumber(productData.selling_price) ? 'Selling price must be greater than 0.' : null,
+        cost_price: productData.cost_price !== undefined && productData.cost_price !== '' && !isNonNegativeNumber(productData.cost_price)
+          ? 'Cost price must be 0 or more.' : null,
+      });
+      if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
 
-      // Validate is_active vs stock
+      // Validate is_active vs stock (stock must be a valid non-negative number)
       const is_active = req.body.is_active === 'true' || req.body.is_active === '1' || req.body.is_active === 1 || req.body.is_active === true || req.body.is_active === undefined;
-      const stock_quantity = parseInt(req.body.stock_quantity || req.body.stock || 0, 10);
-      
-      if (is_active && stock_quantity < 0) {
-        return res.status(400).json({ success: false, message: 'Cannot enable a product with invalid stock.' });
+      const stock_quantity = parseInt(req.body.stock_quantity ?? req.body.stock ?? 0, 10);
+      if (!Number.isFinite(stock_quantity) || stock_quantity < 0) {
+        return res.status(400).json({ success: false, message: 'Stock must be a whole number of 0 or more.', errors: { stock_quantity: 'Stock must be 0 or more.' } });
       }
 
       productData.is_active = is_active;
@@ -179,10 +204,8 @@ class VendorController {
 
   static async getOrders(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getOrders - vendor_id=${vendorId}`);
     try {
       const orders = await VendorModel.getOrders(vendorId);
-      console.log(`[VENDOR] getOrders - found ${orders.length} orders`);
       res.json(orders);
     } catch (error) {
       console.error('Vendor Get Orders Error:', error);
@@ -193,7 +216,6 @@ class VendorController {
   static async acceptOrder(req, res) {
     const { id } = req.params;
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] acceptOrder - order_id=${id} vendor_id=${vendorId}`);
     try {
       const success = await VendorModel.acceptOrder(id, vendorId);
       if (success) {
@@ -233,9 +255,30 @@ class VendorController {
     const { status } = req.body;
     const vendorId = await VendorController.resolveVendorId(req);
     try {
-      const success = await VendorModel.updateOrderStatus(id, vendorId, status);
+      const target = normalizeStatus(status);
+      if (!isKnownStatus(target)) {
+        return res.status(400).json({ success: false, message: 'Invalid order status.' });
+      }
+
+      // Ownership + legal-transition enforcement: only this vendor's order,
+      // and only along the allowed status graph.
+      const [rows] = await db.query('SELECT status FROM orders WHERE id = ? AND vendor_id = ?', [id, vendorId]);
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Order not found' });
+      }
+      const current = normalizeStatus(rows[0].status);
+      if (!canTransition(current, target)) {
+        return res.status(409).json({
+          success: false,
+          message: `Illegal status change: "${current}" cannot move to "${target}".`,
+          currentStatus: current,
+          allowedNext: allowedNext(current),
+        });
+      }
+
+      const success = await VendorModel.updateOrderStatus(id, vendorId, target);
       if (success) {
-        res.json({ success: true, message: `Order status updated to ${status}` });
+        res.json({ success: true, message: `Order status updated to ${target}`, status: target });
       } else {
         res.status(404).json({ success: false, message: 'Order not found' });
       }
@@ -249,10 +292,8 @@ class VendorController {
 
   static async getInventory(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getInventory - vendor_id=${vendorId}`);
     try {
       const inventory = await VendorModel.getInventory(vendorId);
-      console.log(`[VENDOR] getInventory - found ${inventory.length} items`);
       res.json(inventory);
     } catch (error) {
       console.error('Vendor Get Inventory Error:', error);
@@ -262,10 +303,8 @@ class VendorController {
 
   static async getPurchases(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getPurchases - vendor_id=${vendorId}`);
     try {
       const purchases = await VendorModel.getPurchases(vendorId);
-      console.log(`[VENDOR] getPurchases - found ${purchases.length} purchases`);
       res.json(purchases);
     } catch (error) {
       console.error('Vendor Get Purchases Error:', error);
@@ -277,8 +316,22 @@ class VendorController {
     const vendorId = await VendorController.resolveVendorId(req);
     const { product_id, quantity, supplier_id, cost_price, selling_price, invoice_number } = req.body;
 
-    if (!product_id || !quantity || !supplier_id) {
-      return res.status(400).json({ success: false, message: 'Missing required fields: product_id, quantity, supplier_id' });
+    if (!product_id || !supplier_id) {
+      return res.status(400).json({ success: false, message: 'Product and supplier are required.' });
+    }
+
+    // Numeric validation — prevents negative/zero stock movements and bad pricing.
+    const errors = {};
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty) || qty <= 0) errors.quantity = 'Quantity must be greater than 0.';
+    if (cost_price !== undefined && cost_price !== '' && (!Number.isFinite(Number(cost_price)) || Number(cost_price) < 0)) {
+      errors.cost_price = 'Cost price must be 0 or more.';
+    }
+    if (selling_price !== undefined && selling_price !== '' && (!Number.isFinite(Number(selling_price)) || Number(selling_price) <= 0)) {
+      errors.selling_price = 'Selling price must be greater than 0.';
+    }
+    if (Object.keys(errors).length) {
+      return res.status(400).json({ success: false, message: 'Validation failed.', errors });
     }
 
     try {
@@ -302,10 +355,8 @@ class VendorController {
 
   static async getSuppliers(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getSuppliers - vendor_id=${vendorId}`);
     try {
       const suppliers = await VendorModel.getSuppliers(vendorId);
-      console.log(`[VENDOR] getSuppliers - found ${suppliers.length} suppliers`);
       res.json(suppliers);
     } catch (error) {
       console.error('Vendor Get Suppliers Error:', error);
@@ -315,6 +366,15 @@ class VendorController {
 
   static async createSupplier(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
+    const { business_name, name, email, phone, location } = req.body;
+    const supplierName = business_name || name;
+    const errors = collect({
+      business_name: !lenBetween(supplierName, 2, 100) ? 'Supplier name is required (2–100 characters).' : null,
+      location: !isNonEmpty(location) ? 'Location is required.' : null,
+      email: email && !isEmail(email) ? 'Enter a valid email address.' : null,
+      phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+    });
+    if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
     try {
       const supplierId = await VendorModel.createSupplier(vendorId, req.body);
       res.status(201).json({ success: true, message: 'Supplier created successfully', supplierId });
@@ -342,7 +402,6 @@ class VendorController {
 
   static async getDeliveriesTracking(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getDeliveriesTracking - vendor_id=${vendorId}`);
     try {
       const DriverModel = require('../models/driverModel');
       await DriverModel.ensurePresenceSchema();
@@ -354,8 +413,9 @@ class VendorController {
                dr.last_seen as driver_last_seen,
                COALESCE(c.first_name, u_cust.username, 'Customer') as customer_name,
                COALESCE(u_cust.phone, 'No phone') as customer_phone,
-               COALESCE(a.address_line, 'No address') as customer_address,
-               a.latitude as customer_latitude, a.longitude as customer_longitude,
+               COALESCE(a.address_line, od.address_line, o.delivery_address, 'No address') as customer_address,
+               COALESCE(a.latitude, od.latitude) as customer_latitude,
+               COALESCE(a.longitude, od.longitude) as customer_longitude,
                v.latitude as vendor_latitude, v.longitude as vendor_longitude
         FROM deliveries d
         JOIN orders o ON d.order_id = o.id
@@ -365,10 +425,10 @@ class VendorController {
         LEFT JOIN drivers dr ON d.driver_id = dr.id
         LEFT JOIN users u_dr ON dr.user_id = u_dr.id
         LEFT JOIN addresses a ON o.address_id = a.id
+        LEFT JOIN order_destinations od ON od.order_id = o.id AND od.sequence_no = 1
         WHERE o.vendor_id = ? AND d.status IN ('assigned', 'accepted', 'picked_up', 'on_the_way', 'driver assigned', 'on the way')
       `, [vendorId]);
 
-      console.log(`[VENDOR] getDeliveriesTracking - found ${rows.length} active deliveries`);
 
       const trackingData = rows.map(r => ({
         delivery_id: r.delivery_id,
@@ -398,14 +458,13 @@ class VendorController {
 
   static async getDeliveries(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getDeliveries - vendor_id=${vendorId}`);
     try {
       const [rows] = await db.query(`
         SELECT d.*, o.total_amount, o.status as order_status, o.distance_km, o.delivery_fee,
                o.payment_method, o.created_at as order_created_at,
                COALESCE(NULLIF(TRIM(CONCAT_WS(' ', c.first_name, c.last_name)), ''), u.username, 'Customer') as customer_name,
                u.phone as customer_phone,
-               COALESCE(a.address_line, 'No address') as customer_address,
+               COALESCE(a.address_line, od.address_line, o.delivery_address, 'No address') as customer_address,
                dr.first_name as driver_first_name, dr.last_name as driver_last_name,
                u_dr.phone as driver_phone,
                dr.vehicle_type, dr.plate_number as license_plate, dr.is_online, dr.last_seen
@@ -416,10 +475,10 @@ class VendorController {
         LEFT JOIN drivers dr ON d.driver_id = dr.id
         LEFT JOIN users u_dr ON dr.user_id = u_dr.id
         LEFT JOIN addresses a ON o.address_id = a.id
+        LEFT JOIN order_destinations od ON od.order_id = o.id AND od.sequence_no = 1
         WHERE o.vendor_id = ?
         ORDER BY d.created_at DESC
       `, [vendorId]);
-      console.log(`[VENDOR] getDeliveries - found ${rows.length} deliveries`);
       res.json(rows);
     } catch (error) {
       console.error('Vendor Get Deliveries Error:', error);
@@ -432,11 +491,9 @@ class VendorController {
 
   static async getDrivers(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getDrivers - vendor_id=${vendorId}`);
     try {
       const DriverModel = require('../models/driverModel');
       const drivers = await DriverModel.getAllAvailableDrivers(vendorId);
-      console.log(`[VENDOR] getDrivers - found ${drivers.length} drivers`);
       res.json(drivers);
     } catch (error) {
       console.error('Vendor Get Drivers Error:', error);
@@ -449,19 +506,26 @@ class VendorController {
     const { 
       username, email, phone, first_name, last_name, vehicle_type, plate_number,
       address, dob, emergency_contact_name, emergency_contact_phone, guardian_name, guardian_phone,
-      sponsor_name, sponsor_phone, sponsor_address
+      sponsor_name, sponsor_phone, sponsor_address, password
     } = req.body;
 
-    if (!email) {
-      return res.status(400).json({ success: false, message: 'Email is required' });
-    }
+    const driverName = [first_name, last_name].filter(Boolean).join(' ').trim() || username;
+    const errors = collect({
+      first_name: !isNonEmpty(driverName) ? 'Driver name is required.' : null,
+      email: !isEmail(email) ? 'A valid email address is required.' : null,
+      phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+    });
+    if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
 
     try {
       const crypto = require('crypto');
-      const { assertEmailConfigured, verifyEmailTransport, sendInitialPassword } = require('../utils/emailService');
-      await verifyEmailTransport();
+      const { sendInitialPassword } = require('../utils/emailService');
       const DriverModel = require('../models/driverModel');
-      const initialPassword = crypto.randomBytes(18).toString('base64url');
+      const manualPassword = String(password || '').trim();
+      if (manualPassword && manualPassword.length < 6) {
+        return res.status(400).json({ success: false, message: 'Delivery password must be at least 6 characters.' });
+      }
+      const initialPassword = manualPassword || crypto.randomBytes(18).toString('base64url');
       const password_hash = await bcrypt.hash(initialPassword, 12);
       const driverId = await DriverModel.createDriver({
         username, email, phone, password_hash,
@@ -472,25 +536,66 @@ class VendorController {
       });
 
       let emailSent = false;
-      try {
-        assertEmailConfigured();
-        await sendInitialPassword({ email, name: `${first_name || ''} ${last_name || ''}`.trim(), password: initialPassword });
-        emailSent = true;
-      } catch (emailErr) {
-        console.warn('[WARN] SMTP not configured — initial driver password logged below:');
-        console.warn(`[DRIVER EMAIL] Initial-password delivery failed for driver ${driverId}.`);
+      if (!manualPassword) {
+        try {
+          await sendInitialPassword({ email, name: `${first_name || ''} ${last_name || ''}`.trim(), password: initialPassword });
+          emailSent = true;
+        } catch (emailErr) {
+          console.warn('[WARN] SMTP not configured - initial driver password logged below:');
+          console.warn(`[DRIVER EMAIL] Initial-password delivery failed for driver ${driverId}.`);
+        }
       }
 
       res.status(201).json({ 
         success: true, 
-        message: 'Driver created successfully', 
+        message: manualPassword
+          ? 'Driver created successfully. Delivery password was set manually.'
+          : emailSent
+          ? 'Driver created successfully. Credentials sent via email.'
+          : 'Driver created successfully. Email is not configured, share the temporary password manually.',
         driverId,
-        initialPassword: undefined,
+        initialPassword: (manualPassword || emailSent) ? undefined : initialPassword,
         emailSent
       });
     } catch (error) {
       console.error('Vendor Create Driver Error:', error);
-      res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to create driver' });
+      const duplicateEmail = error.code === 'ER_DUP_ENTRY' && String(error.message || '').includes('email');
+      res.status(error.statusCode || (duplicateEmail ? 409 : 500)).json({
+        success: false,
+        message: duplicateEmail
+          ? 'This email is already registered. Use a different email for this driver.'
+          : (error.message || 'Failed to create driver')
+      });
+    }
+  }
+
+  static async updateDriver(req, res) {
+    const vendorId = await VendorController.resolveVendorId(req);
+    const driverId = Number.parseInt(req.params.id, 10);
+
+    if (!Number.isInteger(driverId) || driverId <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid driver id.' });
+    }
+
+    try {
+      const DriverModel = require('../models/driverModel');
+      const payload = { ...(req.body || {}) };
+      const newPassword = String(payload.password || '').trim();
+      if (newPassword) {
+        if (newPassword.length < 6) {
+          return res.status(400).json({ success: false, message: 'Delivery password must be at least 6 characters.' });
+        }
+        payload.password_hash = await bcrypt.hash(newPassword, 12);
+      }
+      delete payload.password;
+      await DriverModel.updateDriver(driverId, vendorId, payload);
+      res.json({ success: true, message: 'Driver updated successfully.' });
+    } catch (error) {
+      console.error('Vendor Update Driver Error:', error);
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || 'Failed to update driver.'
+      });
     }
   }
 
@@ -553,7 +658,6 @@ class VendorController {
 
   static async getDashboardStats(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getDashboardStats - vendor_id=${vendorId}`);
 
     try {
       const stats = await VendorModel.getStats(vendorId);
@@ -564,7 +668,6 @@ class VendorController {
         recent_orders: orders.slice(0, 5)
       };
 
-      console.log(`[VENDOR] getDashboardStats - response:`, JSON.stringify(dashboardData));
       res.json({ success: true, data: dashboardData });
     } catch (error) {
       console.error('Vendor Get Stats Error:', error);
@@ -594,7 +697,6 @@ class VendorController {
 
   static async getReports(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    console.log(`[VENDOR] getReports - vendor_id=${vendorId}`);
     try {
       const stats = await VendorModel.getStats(vendorId);
       const [sales] = await db.query(`
@@ -714,7 +816,6 @@ class VendorController {
       const message = error.message || 'Failed to update password.';
       const status = message.toLowerCase().includes('incorrect') || message.toLowerCase().includes('not found') ? 400 : 500;
       if (status === 400) {
-        console.log('[VENDOR] Password Update Validation:', message);
       } else {
         console.error('Vendor Password Update Error:', error);
       }
@@ -733,69 +834,20 @@ class VendorController {
     }
   }
 
-  static async getOffers(req, res) {
-    const vendorId = await VendorController.resolveVendorId(req);
-    try {
-      const data = await VendorModel.getOffers(vendorId);
-      res.json({ success: true, ...data });
-    } catch (error) {
-      console.error('Vendor Get Offers Error:', error);
-      res.status(500).json({ success: false, message: 'Failed to fetch offers.' });
-    }
-  }
-
-  static async createOffer(req, res) {
-    const vendorId = await VendorController.resolveVendorId(req);
-    try {
-      const offerId = await VendorModel.createOffer(vendorId, req.body);
-      const io = req.app.get('io');
-      const [vendorRows] = await db.query(
-        'SELECT COALESCE(business_name, name, "your station") AS vendor_name FROM vendors WHERE id = ?',
-        [vendorId]
-      );
-      const vendorName = vendorRows[0]?.vendor_name || 'your station';
-      const discountValue = Number(req.body.discount_percentage ?? req.body.discount_value ?? 0);
-      const rawOfferTitle = (req.body.name || req.body.title || req.body.product_name || 'a new offer').toString().trim();
-      const discountLabel = Number.isFinite(discountValue) && discountValue > 0
-        ? `${Number.isInteger(discountValue) ? discountValue : discountValue.toFixed(1).replace(/\.0$/, '')}% OFF`
-        : null;
-      const offerTitle = rawOfferTitle || 'a new offer';
-      const offerDisplayName = discountLabel && !offerTitle.toLowerCase().includes('off')
-        ? `${discountLabel} ${offerTitle}`
-        : offerTitle;
-      const notificationTitle = '🔥 New Vendor Offer';
-      const notificationMessage = `${vendorName} is offering ${offerDisplayName}.`;
-      const pushBody = `Get ${offerDisplayName} at ${vendorName}.`;
-
-      try {
-        const targets = await CustomerModel.getOfferNotificationTargets(vendorId);
-        await NotificationModel.notifyOfferTargets(
-          targets,
-          notificationTitle,
-          notificationMessage,
-          'offer_created',
-          {
-            vendorId,
-            offerId,
-            io,
-            pushTitle: notificationTitle,
-            pushBody,
-            vendorName,
-          }
-        );
-      } catch (notificationError) {
-        console.error('Failed to notify customers about offer:', notificationError);
-      }
-      res.status(201).json({ success: true, message: 'Offer created successfully.', offerId });
-    } catch (error) {
-      console.error('Vendor Create Offer Error:', error);
-      res.status(400).json({ success: false, message: error.message || 'Failed to create offer.' });
-    }
-  }
-
   static async updateProfile(req, res) {
-    const { vendorId } = req.params;
     try {
+      const vendorId = await VendorController.resolveVendorId(req);
+      const requestedVendorId = Number(req.params.vendorId);
+      if (!Number.isInteger(requestedVendorId) || requestedVendorId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid vendor id.' });
+      }
+      if (Number(vendorId) !== requestedVendorId) {
+        return res.status(403).json({
+          success: false,
+          message: 'You can only update your own vendor profile.',
+        });
+      }
+
       const success = await VendorModel.updateProfile(vendorId, req.body);
       if (success) {
         const vendor = await VendorModel.getProfile(vendorId);
@@ -804,8 +856,11 @@ class VendorController {
         res.status(404).json({ success: false, message: 'Vendor not found' });
       }
     } catch (error) {
-      console.error('Vendor Update Profile Error:', error);
-      res.status(500).json({ message: 'Failed to update profile' });
+      console.error('Vendor Update Profile Error:', error.message);
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.statusCode ? error.message : 'Failed to update profile',
+      });
     }
   }
 
@@ -833,6 +888,7 @@ class VendorController {
       return res.status(400).json({ message: 'Email and password are required' });
     }
     try {
+      await ensureVendorSchema();
       const vendor = await VendorModel.findByEmail(email);
       if (!vendor) {
         return res.status(401).json({ message: 'Invalid credentials' });
@@ -843,10 +899,23 @@ class VendorController {
         return res.status(401).json({ message: 'Invalid credentials' });
       }
 
+      const verificationStatus = String(vendor.verification_status || 'pending').toLowerCase();
+      if (verificationStatus !== 'verified') {
+        const statusMessages = {
+          pending: 'Vendor account is pending admin verification. Please wait for approval.',
+          rejected: 'Vendor account was rejected by admin. Please contact support.',
+          suspended: 'Vendor account is suspended. Please contact support.'
+        };
+
+        return res.status(403).json({
+          message: statusMessages[verificationStatus] || 'Vendor account is not approved yet.'
+        });
+      }
+
       // Token stores vendor.id (NOT users.id) so resolveVendorId works correctly
       const token = jwt.sign(
-        { id: vendor.id, role: 'vendor', email: vendor.email },
-        process.env.JWT_SECRET || 'secret',
+        { id: vendor.id, vendor_id: vendor.id, role: 'vendor', email: vendor.email },
+        jwtSecret,
         { expiresIn: '24h' }
       );
 
@@ -861,14 +930,12 @@ class VendorController {
         if (matchingUsers.length > 0) {
           effectiveUserId = matchingUsers[0].id;
           await db.query('UPDATE vendors SET user_id = ? WHERE id = ?', [effectiveUserId, vendor.id]);
-          console.log(`[VENDOR] Auto-linked vendor ${vendor.id} to user ${effectiveUserId} via email ${vendor.email}`);
         }
       }
 
       // Update online status for vendor's user if linked
       if (effectiveUserId) {
         await db.query('UPDATE users SET is_online = 1, last_seen = NOW(), last_login = NOW() WHERE id = ?', [effectiveUserId]);
-        console.log(`DEBUG LOGIN: login user id = ${effectiveUserId}, is_online updated result = 1, last_seen value = NOW()`);
         
         // Also fire notification
         try {
@@ -888,7 +955,6 @@ class VendorController {
       }
 
       const profile = await VendorModel.getProfile(vendor.id);
-      console.log(`[VENDOR] login - vendor "${vendor.business_name || vendor.name}" logged in, vendor.id=${vendor.id}`);
 
       let mustChangePassword = false;
       try {
@@ -924,6 +990,8 @@ class VendorController {
   static async forgotPassword(req, res) {
     const { email } = req.body || {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
+    const adminSupportPhone = process.env.ADMIN_SUPPORT_PHONE || '0613345902';
+    const contactAdminMessage = `Password reset email is not configured. Please contact the admin: ${adminSupportPhone}.`;
 
     if (!normalizedEmail) {
       return res.status(400).json({ success: false, message: 'Email is required.' });
@@ -975,7 +1043,8 @@ class VendorController {
         console.warn('[VENDOR PASSWORD RESET] Email delivery failed:', emailError.message);
         return res.status(emailError.statusCode || 503).json({
           success: false,
-          message: 'Password was reset, but email delivery is not configured. Please contact the admin.',
+          message: `Password was reset, but email delivery is not configured. Please contact the admin: ${adminSupportPhone}.`,
+          adminPhone: adminSupportPhone,
         });
       }
 
@@ -987,9 +1056,8 @@ class VendorController {
       console.error('Vendor Forgot Password Error:', error);
       res.status(error.statusCode || 500).json({
         success: false,
-        message: error.statusCode
-          ? 'Password reset email is not configured. Please contact the admin.'
-          : 'Failed to reset vendor password.',
+        message: error.statusCode ? contactAdminMessage : 'Failed to reset vendor password.',
+        adminPhone: error.statusCode ? adminSupportPhone : undefined,
       });
     }
   }
@@ -1123,8 +1191,29 @@ class VendorController {
     }
   }
 
+  static validateOfferInput(body) {
+    const name = (body.name || body.title || '').toString().trim();
+    const discount = Number(body.discount_percentage ?? body.discount_value);
+    const start = body.start_date ? new Date(body.start_date) : null;
+    const end = body.end_date ? new Date(body.end_date) : null;
+    const productId = body.product_id ?? body.productId;
+
+    return collect({
+      name: !lenBetween(name, 2, 120) ? 'Offer name is required (2–120 characters).' : null,
+      discount_percentage: !Number.isFinite(discount) || discount <= 0 || discount > 100
+        ? 'Discount must be between 1 and 100 percent.' : null,
+      product_id: !isNonEmpty(productId) ? 'Select a product for this offer.' : null,
+      start_date: start && Number.isNaN(start.getTime()) ? 'Enter a valid start date.' : null,
+      end_date: end && Number.isNaN(end.getTime())
+        ? 'Enter a valid end date.'
+        : (start && end && end < start ? 'End date must be on or after the start date.' : null),
+    });
+  }
+
   static async createOffer(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
+    const errors = VendorController.validateOfferInput(req.body);
+    if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
     try {
       const offerId = await VendorModel.createOffer(vendorId, req.body);
       const io = req.app.get('io');
@@ -1173,7 +1262,6 @@ class VendorController {
         message.toLowerCase().includes(part)
       );
       if (isValidationError) {
-        console.log('[VENDOR] Create Offer Validation:', message);
       } else {
         console.error('[VENDOR] Create Offer Error:', error);
       }
@@ -1184,6 +1272,8 @@ class VendorController {
 
   static async updateOffer(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
+    const errors = VendorController.validateOfferInput(req.body);
+    if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
     try {
       const offerId  = req.params.id;
       const updated  = await VendorModel.updateOffer(vendorId, offerId, req.body);
@@ -1200,7 +1290,6 @@ class VendorController {
         message.toLowerCase().includes(part)
       );
       if (isValidationError) {
-        console.log('[VENDOR] Update Offer Validation:', message);
       } else {
         console.error('[VENDOR] Update Offer Error:', error);
       }
@@ -1233,22 +1322,31 @@ class VendorController {
     try {
       const vendorId = await VendorController.resolveVendorId(req);
 
-      // Summary: overall stats
+      // Summary: overall stats.
+      // Money figures (sales/net/commission) count DELIVERED orders only, matching the
+      // vendor dashboard (getStats). Counts cover all statuses. No JOIN to deliveries here
+      // to avoid fan-out double-counting for multi-destination orders — delivery fees are
+      // summed in a separate query.
       const [[summary]] = await db.query(
         `SELECT
-           COUNT(o.id)                                              AS total_orders,
-           COALESCE(SUM(CASE WHEN o.status='delivered' THEN 1 END), 0) AS completed_orders,
-           COALESCE(SUM(CASE WHEN o.status='cancelled' THEN 1 END), 0) AS cancelled_orders,
-           COALESCE(SUM(o.total_amount), 0)                        AS total_sales,
-           COALESCE(SUM(o.vendor_net_amount), 0)                   AS net_sales,
-           COALESCE(SUM(o.admin_commission), 0)                    AS total_commission,
-           COUNT(DISTINCT o.customer_id)                           AS unique_customers,
-           COALESCE(SUM(d.payout), 0)                              AS total_delivery_fees
+           COUNT(o.id)                                                                 AS total_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN 1 END), 0)          AS completed_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status) IN ('cancelled','failed') THEN 1 END), 0) AS cancelled_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0)      AS total_sales,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.vendor_net_amount ELSE 0 END), 0) AS net_sales,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.admin_commission ELSE 0 END), 0)  AS total_commission,
+           COUNT(DISTINCT o.customer_id)                                               AS unique_customers
          FROM orders o
-         LEFT JOIN deliveries d ON d.order_id = o.id
          WHERE o.vendor_id = ?`,
         [vendorId]
       );
+      const [[{ total_delivery_fees }]] = await db.query(
+        `SELECT COALESCE(SUM(d.payout), 0) AS total_delivery_fees
+         FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE o.vendor_id = ? AND LOWER(o.status) = 'delivered'`,
+        [vendorId]
+      );
+      summary.total_delivery_fees = total_delivery_fees;
 
       // Sales chart (last 30 days)
       const [salesChart] = await db.query(
@@ -1288,17 +1386,22 @@ class VendorController {
       const [[summary]] = await db.query(
         `SELECT
            COUNT(o.id)                                                          AS total_orders,
-           COALESCE(SUM(CASE WHEN o.status='delivered' THEN 1 END), 0)         AS completed_deliveries,
-           COALESCE(SUM(CASE WHEN o.status='cancelled' THEN 1 END), 0)         AS cancelled_orders,
-           COALESCE(SUM(o.total_amount), 0)                                     AS total_sales,
-           COALESCE(SUM(o.vendor_net_amount), 0)                                AS total_revenue,
-           COALESCE(SUM(d.payout), 0)                                           AS total_delivery_fees,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN 1 END), 0)  AS completed_deliveries,
+           COALESCE(SUM(CASE WHEN LOWER(o.status) IN ('cancelled','failed') THEN 1 END), 0) AS cancelled_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0)      AS total_sales,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.vendor_net_amount ELSE 0 END), 0) AS total_revenue,
            COUNT(DISTINCT o.customer_id)                                        AS customer_count
          FROM orders o
-         LEFT JOIN deliveries d ON d.order_id = o.id
          WHERE o.vendor_id = ? AND DATE(o.created_at) = ?`,
         [vendorId, date]
       );
+      const [[{ total_delivery_fees }]] = await db.query(
+        `SELECT COALESCE(SUM(d.payout), 0) AS total_delivery_fees
+         FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE o.vendor_id = ? AND LOWER(o.status)='delivered' AND DATE(o.created_at) = ?`,
+        [vendorId, date]
+      );
+      summary.total_delivery_fees = total_delivery_fees;
 
       // Hourly breakdown
       const [hourlyChart] = await db.query(
@@ -1353,26 +1456,31 @@ class VendorController {
         return d.toISOString().slice(0, 10);
       })();
 
-      // This week stats
+      // This week stats — money is delivered-only (matches dashboard), no delivery fan-out.
       const [[thisWeek]] = await db.query(
         `SELECT
            COUNT(o.id)                                                         AS total_orders,
-           COALESCE(SUM(o.total_amount), 0)                                    AS total_revenue,
-           COALESCE(SUM(CASE WHEN o.status='delivered' THEN 1 END), 0)        AS completed_orders,
-           COALESCE(SUM(CASE WHEN o.status='cancelled' THEN 1 END), 0)        AS cancelled_orders,
-           COUNT(DISTINCT o.customer_id)                                       AS customer_count,
-           COALESCE(SUM(d.payout), 0)                                          AS total_delivery_fees
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0) AS total_revenue,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN 1 END), 0) AS completed_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status) IN ('cancelled','failed') THEN 1 END), 0) AS cancelled_orders,
+           COUNT(DISTINCT o.customer_id)                                       AS customer_count
          FROM orders o
-         LEFT JOIN deliveries d ON d.order_id = o.id
          WHERE o.vendor_id = ? AND DATE(o.created_at) >= ? AND DATE(o.created_at) < DATE_ADD(?, INTERVAL 7 DAY)`,
         [vendorId, weekStart, weekStart]
       );
+      const [[{ total_delivery_fees: weekFees }]] = await db.query(
+        `SELECT COALESCE(SUM(d.payout), 0) AS total_delivery_fees
+         FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE o.vendor_id = ? AND LOWER(o.status)='delivered' AND DATE(o.created_at) >= ? AND DATE(o.created_at) < DATE_ADD(?, INTERVAL 7 DAY)`,
+        [vendorId, weekStart, weekStart]
+      );
+      thisWeek.total_delivery_fees = weekFees;
 
-      // Previous week stats
+      // Previous week stats (delivered-only revenue for a like-for-like growth comparison)
       const [[prevWeek]] = await db.query(
         `SELECT
            COUNT(o.id)             AS total_orders,
-           COALESCE(SUM(o.total_amount), 0) AS total_revenue
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0) AS total_revenue
          FROM orders o
          WHERE o.vendor_id = ? AND DATE(o.created_at) >= DATE_SUB(?, INTERVAL 7 DAY) AND DATE(o.created_at) < ?`,
         [vendorId, weekStart, weekStart]
@@ -1426,27 +1534,32 @@ class VendorController {
       const year = parseInt(req.query.year) || now.getFullYear();
       const month = parseInt(req.query.month) || (now.getMonth() + 1);
 
-      // This month stats
+      // This month stats — money delivered-only (matches dashboard), no delivery fan-out.
       const [[thisMonth]] = await db.query(
         `SELECT
            COUNT(o.id)                                                         AS total_orders,
-           COALESCE(SUM(o.total_amount), 0)                                    AS total_revenue,
-           COALESCE(SUM(o.vendor_net_amount), 0)                               AS net_revenue,
-           COALESCE(SUM(CASE WHEN o.status='delivered' THEN 1 END), 0)        AS completed_deliveries,
-           COALESCE(SUM(CASE WHEN o.status='cancelled' THEN 1 END), 0)        AS cancelled_orders,
-           COUNT(DISTINCT o.customer_id)                                       AS customer_count,
-           COALESCE(SUM(d.payout), 0)                                          AS total_delivery_fees
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0)      AS total_revenue,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.vendor_net_amount ELSE 0 END), 0) AS net_revenue,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN 1 END), 0)  AS completed_deliveries,
+           COALESCE(SUM(CASE WHEN LOWER(o.status) IN ('cancelled','failed') THEN 1 END), 0) AS cancelled_orders,
+           COUNT(DISTINCT o.customer_id)                                       AS customer_count
          FROM orders o
-         LEFT JOIN deliveries d ON d.order_id = o.id
          WHERE o.vendor_id = ? AND YEAR(o.created_at) = ? AND MONTH(o.created_at) = ?`,
         [vendorId, year, month]
       );
+      const [[{ total_delivery_fees: monthFees }]] = await db.query(
+        `SELECT COALESCE(SUM(d.payout), 0) AS total_delivery_fees
+         FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE o.vendor_id = ? AND LOWER(o.status)='delivered' AND YEAR(o.created_at) = ? AND MONTH(o.created_at) = ?`,
+        [vendorId, year, month]
+      );
+      thisMonth.total_delivery_fees = monthFees;
 
-      // Previous month for comparison
+      // Previous month for comparison (delivered-only revenue)
       const prevMonth = month === 1 ? 12 : month - 1;
       const prevYear = month === 1 ? year - 1 : year;
       const [[prevMonthData]] = await db.query(
-        `SELECT COALESCE(SUM(o.total_amount), 0) AS total_revenue, COUNT(o.id) AS total_orders
+        `SELECT COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0) AS total_revenue, COUNT(o.id) AS total_orders
          FROM orders o
          WHERE o.vendor_id = ? AND YEAR(o.created_at) = ? AND MONTH(o.created_at) = ?`,
         [vendorId, prevYear, prevMonth]
@@ -1502,26 +1615,171 @@ class VendorController {
 
   // ─── AUTH / REGISTRATION ─────────────────────────────────────────────────────
 
+  static async getYearlyReport(req, res) {
+    try {
+      const vendorId = await VendorController.resolveVendorId(req);
+      const now = new Date();
+      const year = parseInt(req.query.year) || now.getFullYear();
+
+      const [[thisYear]] = await db.query(
+        `SELECT
+           COUNT(o.id)                                                         AS total_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0)      AS total_revenue,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.vendor_net_amount ELSE 0 END), 0) AS net_revenue,
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN 1 END), 0)  AS completed_orders,
+           COALESCE(SUM(CASE WHEN LOWER(o.status) IN ('cancelled','failed') THEN 1 END), 0) AS cancelled_orders,
+           COUNT(DISTINCT o.customer_id)                                       AS customer_count
+         FROM orders o
+         WHERE o.vendor_id = ? AND YEAR(o.created_at) = ?`,
+        [vendorId, year]
+      );
+      const [[{ total_delivery_fees: yearFees }]] = await db.query(
+        `SELECT COALESCE(SUM(d.payout), 0) AS total_delivery_fees
+         FROM deliveries d JOIN orders o ON o.id = d.order_id
+         WHERE o.vendor_id = ? AND LOWER(o.status)='delivered' AND YEAR(o.created_at) = ?`,
+        [vendorId, year]
+      );
+      thisYear.total_delivery_fees = yearFees;
+
+      const prevYear = year - 1;
+      const [[prevYearData]] = await db.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN LOWER(o.status)='delivered' THEN o.total_amount ELSE 0 END), 0) AS total_revenue,
+           COUNT(o.id)                      AS total_orders
+         FROM orders o
+         WHERE o.vendor_id = ? AND YEAR(o.created_at) = ?`,
+        [vendorId, prevYear]
+      );
+
+      const [monthlyChart] = await db.query(
+        `SELECT MONTH(o.created_at) AS month_index,
+                DATE_FORMAT(o.created_at, '%b') AS month_name,
+                COUNT(o.id) AS orders,
+                COALESCE(SUM(o.total_amount), 0) AS revenue
+         FROM orders o
+         WHERE o.vendor_id = ? AND YEAR(o.created_at) = ?
+         GROUP BY MONTH(o.created_at), DATE_FORMAT(o.created_at, '%b')
+         ORDER BY month_index ASC`,
+        [vendorId, year]
+      );
+
+      const [topProducts] = await db.query(
+        `SELECT p.name, SUM(oi.quantity) AS total_qty, SUM(oi.subtotal) AS total_revenue
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         JOIN products p ON p.id = oi.product_id
+         WHERE o.vendor_id = ? AND YEAR(o.created_at) = ?
+         GROUP BY oi.product_id, p.name
+         ORDER BY total_qty DESC
+         LIMIT 10`,
+        [vendorId, year]
+      );
+
+      const revenueGrowth = prevYearData.total_revenue > 0
+        ? (((thisYear.total_revenue - prevYearData.total_revenue) / prevYearData.total_revenue) * 100).toFixed(1)
+        : null;
+
+      const ordersGrowth = prevYearData.total_orders > 0
+        ? (((thisYear.total_orders - prevYearData.total_orders) / prevYearData.total_orders) * 100).toFixed(1)
+        : null;
+
+      res.json({
+        year,
+        this_year: thisYear,
+        prev_year: prevYearData,
+        revenue_growth: revenueGrowth,
+        orders_growth: ordersGrowth,
+        monthly_chart: monthlyChart,
+        top_products: topProducts,
+      });
+    } catch (error) {
+      console.error('[VENDOR] getYearlyReport Error:', error);
+      res.status(500).json({ message: 'Failed to fetch yearly report' });
+    }
+  }
+
   static async register(req, res) {
-    const { name, email, password, phone } = req.body;
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: 'Name, email, and password are required' });
+    const {
+      name,
+      email,
+      password,
+      phone,
+      contact_name,
+      address,
+      business_types,
+      waafi_merchant_uid,
+      waafi_api_user_id,
+      waafi_api_key,
+      waafi_enabled,
+    } = req.body;
+
+    const files = req.files || {};
+    const niraDocument = files.nira_id_document?.[0];
+    const patentDocument = files.government_patent_document?.[0];
+    const passportDocument = files.passport_document?.[0];
+    const selectedBusinessTypes = parseBusinessTypes(business_types);
+    const nira_id = getUploadedDocumentPath(niraDocument);
+    const government_patent = getUploadedDocumentPath(patentDocument);
+    const passport_number = getUploadedDocumentPath(passportDocument);
+    const normalizedMerchantUid = String(waafi_merchant_uid || '').trim();
+    const normalizedApiUserId = String(waafi_api_user_id || '').trim();
+    const normalizedApiKey = String(waafi_api_key || '').trim();
+    const hasAnyWaafiField = Boolean(normalizedMerchantUid || normalizedApiUserId || normalizedApiKey);
+    const hasAllWaafiFields = Boolean(normalizedMerchantUid && normalizedApiUserId && normalizedApiKey);
+    const isWaafiEnabled = waafi_enabled === true || waafi_enabled === 'true' || waafi_enabled === '1' || waafi_enabled === 1 || hasAllWaafiFields;
+
+    const missingFields = [];
+    if (!name) missingFields.push('Vendor Name');
+    if (!contact_name) missingFields.push('Owner Name');
+    if (!address) missingFields.push('Location');
+    if (!email) missingFields.push('Email Address');
+    if (!phone) missingFields.push('Phone Number');
+    if (!password) missingFields.push('Password');
+    if (!niraDocument) missingFields.push('NIRA ID Document');
+    if (!patentDocument) missingFields.push('Government Patent Document');
+    if (!passportDocument) missingFields.push('Passport Document');
+    if (selectedBusinessTypes.length === 0) missingFields.push('at least one business type');
+    if (hasAnyWaafiField && !hasAllWaafiFields) {
+      const waafiMissing = [];
+      if (!normalizedMerchantUid) waafiMissing.push('Merchant UID');
+      if (!normalizedApiUserId) waafiMissing.push('API User ID');
+      if (!normalizedApiKey) waafiMissing.push('API Key');
+      missingFields.push(`Hurmood credentials (${formatList(waafiMissing)})`);
+    }
+
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        message: `Please complete the following: ${formatList(missingFields)}.`
+      });
     }
     try {
+      await ensureVendorSchema();
       const existingVendor = await VendorModel.findByEmail(email);
       if (existingVendor) {
         return res.status(400).json({ message: 'Email already exists' });
       }
       const hashedPassword = await bcrypt.hash(password, 10);
       const vendorId = await VendorModel.registerVendor({
-        name, email,
+        name,
+        email,
         password: hashedPassword,
         phone,
-        contact_name: req.body.contact_name,
-        address: req.body.address,
-        business_types: req.body.business_types
+        contact_name,
+        address,
+        business_types: selectedBusinessTypes,
+        nira_id,
+        government_patent,
+        passport_number,
+        waafi_merchant_uid: normalizedMerchantUid || null,
+        waafi_api_user_id: normalizedApiUserId || null,
+        waafi_api_key: normalizedApiKey || null,
+        waafi_enabled: isWaafiEnabled,
+        verification_status: 'pending'
       });
-      res.status(201).json({ message: 'Vendor registered successfully', vendorId });
+      res.status(201).json({
+        message: 'Vendor registered successfully. Your account is now pending admin verification.',
+        vendorId
+      });
     } catch (error) {
       console.error('Vendor Register Error:', error);
       res.status(500).json({ message: 'Registration failed' });

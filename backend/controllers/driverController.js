@@ -3,6 +3,7 @@ const NotificationModel = require('../models/notificationModel');
 const db = require('../config/db');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const jwtSecret = require('../config/jwt');
 
 class DriverController {
   static async login(req, res) {
@@ -10,7 +11,7 @@ class DriverController {
     try {
       const driver = await DriverModel.findByEmail(email);
       if (!driver) {
-        return res.status(404).json({ message: 'Driver not found' });
+        return res.status(401).json({ message: 'Invalid credentials' });
       }
 
       const isMatch = await bcrypt.compare(password, driver.password_hash);
@@ -20,7 +21,7 @@ class DriverController {
 
       const token = jwt.sign(
         { id: driver.id, driver_id: driver.driver_id, role: 'driver' },
-        process.env.JWT_SECRET || 'your_jwt_secret_key_here',
+        jwtSecret,
         { expiresIn: '24h' }
       );
 
@@ -138,6 +139,9 @@ class DriverController {
       }
 
       const delivery = deliveryRows[0];
+      if (req.user?.role !== 'driver') {
+        return res.status(403).json({ message: 'Access denied. Drivers only.' });
+      }
       const driverId = req.user.driver_id || req.user.id;
       if (Number(delivery.driver_id) !== Number(driverId)) {
         return res.status(403).json({ message: 'This delivery is not assigned to you.' });
@@ -331,6 +335,9 @@ class DriverController {
   static async pickupDelivery(req, res) {
     const db = require('../config/db');
     const deliveryId = req.params.id;
+    if (req.user?.role !== 'driver') {
+      return res.status(403).json({ message: 'Access denied. Drivers only.' });
+    }
     const driverId = req.user.driver_id || req.user.id;
     const { latitude, longitude } = req.body || {};
 
@@ -577,6 +584,9 @@ class DriverController {
   }
 
   static async persistLiveLocation(req, { deliveryId = null } = {}) {
+    if (req.user?.role !== 'driver') {
+      return { statusCode: 403, body: { message: 'Access denied. Drivers only.' } };
+    }
     const driverId = req.user.driver_id || req.user.id;
     const latitude = Number.parseFloat(req.body.latitude);
     const longitude = Number.parseFloat(req.body.longitude);
@@ -770,6 +780,9 @@ class DriverController {
 
   static async toggleOnlineStatus(req, res) {
     try {
+      if (req.user?.role !== 'driver') {
+        return res.status(403).json({ message: 'Access denied. Drivers only.' });
+      }
       const driverId = req.user.driver_id || req.user.id;
       const { is_online } = req.body;
       await DriverModel.updateOnlineStatus(driverId, is_online);
@@ -908,6 +921,9 @@ class DriverController {
     try {
       const deliveryId = req.params.id;
       const { code } = req.body;
+      if (req.user?.role !== 'driver') {
+        return res.status(403).json({ message: 'Access denied. Drivers only.' });
+      }
       const driverId = req.user.driver_id || req.user.id;
 
       const isValid = await DriverModel.verifyOTP(deliveryId, code, driverId);
@@ -980,6 +996,9 @@ class DriverController {
         return res.status(400).json({ message: 'Image URL is required' });
       }
       
+      if (req.user?.role !== 'driver') {
+        return res.status(403).json({ message: 'Access denied. Drivers only.' });
+      }
       const driverId = req.user.driver_id || req.user.id;
       const db = require('../config/db');
 

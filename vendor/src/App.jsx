@@ -1,76 +1,121 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
-import Layout from './components/Layout';
-import DashboardOverview from './pages/DashboardOverview';
+import { AuthProvider } from './context/AuthContext';
+import { ToastProvider, ConfirmProvider, ErrorBoundary } from './components/admin/ui';
+import ProtectedRoute from './routes/ProtectedRoute';
+import { isAuthenticated, getRole, roleHome } from './utils/auth';
 
-// Stub imports for other pages to avoid breaking
-import CustomerReviews from './pages/CustomerReviews';
-import DeliveryTracking from './pages/DeliveryTracking';
-import DriversFleetManagement from './pages/DriversFleetManagement';
-import InventoryManagement from './pages/InventoryManagement';
-import Login from './pages/Login';
-import Register from './pages/Register';
-import OffersPromotions from './pages/OffersPromotions';
-import OrdersList from './pages/OrdersList';
-import ProductsManagement from './pages/ProductsManagement';
-import PurchasesHistory from './pages/PurchasesHistory';
-import ReportsAnalytics from './pages/ReportsAnalytics';
-import Settings from './pages/Settings';
-import SuppliersDirectory from './pages/SuppliersDirectory';
-import DeliveryZones from './pages/DeliveryZones';
+// ── Auth / public ──
+import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
+import NotFound from './pages/NotFound';
+import AccessDenied from './pages/AccessDenied';
 
-import { Navigate, Outlet } from 'react-router-dom';
+// ── Admin shell + pages ──
+import AdminLayout from './components/admin/Layout';
+import AdminDashboard from './pages/admin/Dashboard';
+import AdminUsers from './pages/admin/Users';
+import AdminVendors from './pages/admin/Vendors';
+import AdminDrivers from './pages/admin/Drivers';
+import AdminProducts from './pages/admin/Products';
+import AdminCategories from './pages/admin/Categories';
+import AdminOperations from './pages/admin/Operations';
+import AdminPayments from './pages/admin/Payments';
+import AdminReports from './pages/admin/Reports';
+import AdminCommissions from './pages/admin/CommissionReports';
+import AdminDeliveryZones from './pages/admin/DeliveryZones';
+import AdminSettings from './pages/admin/Settings';
 
-import api from './utils/api';
+// ── Vendor shell + pages ──
+import VendorLayout from './components/vendor/Layout';
+import VendorDashboard from './pages/vendor/DashboardOverview';
+import VendorProducts from './pages/vendor/ProductsManagement';
+import VendorPurchases from './pages/vendor/PurchasesHistory';
+import VendorInventory from './pages/vendor/InventoryManagement';
+import VendorOrders from './pages/vendor/OrdersList';
+import VendorDeliveries from './pages/vendor/DeliveryTracking';
+import VendorDrivers from './pages/vendor/DriversFleetManagement';
+import VendorSuppliers from './pages/vendor/SuppliersDirectory';
+import VendorReports from './pages/vendor/ReportsAnalytics';
+import VendorReviews from './pages/vendor/CustomerReviews';
+import VendorZones from './pages/vendor/DeliveryZones';
+import VendorOffers from './pages/vendor/OffersPromotions';
+import VendorSettings from './pages/vendor/Settings';
 
-const ProtectedRoute = () => {
-  const token = localStorage.getItem('vendor_token');
-  
-  React.useEffect(() => {
-    if (token) {
-      // Send initial heartbeat
-      api.patch('/auth/heartbeat').catch(console.error);
-      
-      // Setup heartbeat interval (every 2 minutes)
-      const interval = setInterval(() => {
-        api.patch('/auth/heartbeat').catch(console.error);
-      }, 120000);
-      
-      return () => clearInterval(interval);
-    }
-  }, [token]);
-
-  if (!token) {
-    return <Navigate to="/login" replace />;
-  }
-  return <Outlet />;
-};
+// Sends "/" to the right place based on the current session.
+const RootRedirect = () => (
+  <Navigate to={isAuthenticated() ? roleHome(getRole()) : '/login'} replace />
+);
 
 function App() {
+  React.useEffect(() => {
+    // Theme preference (admin pages support dark mode).
+    const savedTheme = localStorage.getItem('theme');
+    if (savedTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, []);
+
   return (
     <Router>
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route element={<ProtectedRoute />}>
-          <Route path="/" element={<Layout />}>
-            <Route index element={<DashboardOverview />} />
-            <Route path='customer_reviews' element={<CustomerReviews />} />
-            <Route path='delivery_tracking' element={<DeliveryTracking />} />
-            <Route path='drivers_fleet_management' element={<DriversFleetManagement />} />
-            <Route path='inventory_management' element={<InventoryManagement />} />
-            <Route path='offers_promotions' element={<OffersPromotions />} />
-            <Route path='orders_list' element={<OrdersList />} />
-            <Route path='products_management' element={<ProductsManagement />} />
-            <Route path='purchases_history' element={<PurchasesHistory />} />
-            <Route path='reports_analytics' element={<ReportsAnalytics />} />
-            <Route path='settings' element={<Settings />} />
-            <Route path='suppliers_directory' element={<SuppliersDirectory />} />
-            <Route path='delivery_zones' element={<DeliveryZones />} />
-          </Route>
-        </Route>
-      </Routes>
+      <AuthProvider>
+        <ErrorBoundary>
+          <ToastProvider>
+            <ConfirmProvider>
+              <Routes>
+                {/* Public */}
+                <Route path="/login" element={<Login />} />
+                <Route path="/register" element={<Register />} />
+                <Route path="/access-denied" element={<AccessDenied />} />
+
+                {/* Admin area — admin role only */}
+                <Route element={<ProtectedRoute role="admin" />}>
+                  <Route path="/admin" element={<AdminLayout />}>
+                    <Route index element={<AdminDashboard />} />
+                    <Route path="users" element={<AdminUsers />} />
+                    <Route path="vendors" element={<AdminVendors />} />
+                    <Route path="drivers" element={<AdminDrivers />} />
+                    <Route path="products" element={<AdminProducts />} />
+                    <Route path="categories" element={<AdminCategories />} />
+                    <Route path="operations" element={<AdminOperations />} />
+                    <Route path="payments" element={<AdminPayments />} />
+                    <Route path="reports" element={<AdminReports />} />
+                    <Route path="commissions" element={<AdminCommissions />} />
+                    <Route path="delivery-zones" element={<AdminDeliveryZones />} />
+                    <Route path="settings" element={<AdminSettings />} />
+                  </Route>
+                </Route>
+
+                {/* Vendor area — vendor role only */}
+                <Route element={<ProtectedRoute role="vendor" />}>
+                  <Route path="/vendor" element={<VendorLayout />}>
+                    <Route index element={<VendorDashboard />} />
+                    <Route path="products_management" element={<VendorProducts />} />
+                    <Route path="purchases_history" element={<VendorPurchases />} />
+                    <Route path="inventory_management" element={<VendorInventory />} />
+                    <Route path="orders_list" element={<VendorOrders />} />
+                    <Route path="delivery_tracking" element={<VendorDeliveries />} />
+                    <Route path="drivers_fleet_management" element={<VendorDrivers />} />
+                    <Route path="suppliers_directory" element={<VendorSuppliers />} />
+                    <Route path="reports_analytics" element={<VendorReports />} />
+                    <Route path="customer_reviews" element={<VendorReviews />} />
+                    <Route path="delivery_zones" element={<VendorZones />} />
+                    <Route path="offers_promotions" element={<VendorOffers />} />
+                    <Route path="settings" element={<VendorSettings />} />
+                  </Route>
+                </Route>
+
+                {/* Root + fallback */}
+                <Route path="/" element={<RootRedirect />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </ConfirmProvider>
+          </ToastProvider>
+        </ErrorBoundary>
+      </AuthProvider>
     </Router>
   );
 }

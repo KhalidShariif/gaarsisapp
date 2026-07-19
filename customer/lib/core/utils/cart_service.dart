@@ -77,6 +77,8 @@ class CartService {
   /// Adds an item to the cart.
   /// Rejects items with price <= 0 or that are inactive.
   static Future<String?> addItem(CartItemModel item) async {
+    final incomingVendorId = item.vendorId;
+
     // Guard: reject invalid pricing
     if (item.price <= 0) {
       print(
@@ -99,6 +101,20 @@ class CartService {
         'DEBUG: [CartService] Rejected item "${item.title}" — out of stock',
       );
       return 'Cannot add "${item.title}": out of stock.';
+    }
+
+    if (incomingVendorId != null &&
+        _items.isNotEmpty &&
+        _items.any((existing) => existing.vendorId != incomingVendorId)) {
+      await clearCart(clearOffer: false);
+    }
+
+    final activeOfferVendorId =
+        int.tryParse(_activeOffer?['vendor_id']?.toString() ?? '');
+    if (incomingVendorId != null &&
+        activeOfferVendorId != null &&
+        activeOfferVendorId != incomingVendorId) {
+      await clearActiveOffer();
     }
 
     final index = _items.indexWhere((e) => e.id == item.id);

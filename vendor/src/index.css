@@ -1,12 +1,21 @@
+/* Leaflet map CSS — required for react-leaflet (used by admin delivery-zone/monitoring maps). */
+@import 'leaflet/dist/leaflet.css';
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  body { 
-    font-family: 'Inter', sans-serif; 
-    background-color: #f8f9fa; 
+  body {
+    font-family: 'Inter', sans-serif;
+    background-color: #f8f9fa;
   }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @layer utilities {

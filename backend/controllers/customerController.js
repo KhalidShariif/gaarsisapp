@@ -2,6 +2,7 @@ const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
 const db = require('../config/db');
 const jwt = require('jsonwebtoken');
+const jwtSecret = require('../config/jwt');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const path = require('path');
@@ -103,7 +104,7 @@ class CustomerController {
       }
     } catch (dbError) {
       console.error('[Customer Register] DB Query Error:', dbError.message);
-      return res.status(500).json({ message: 'Validation duplicate check failed', detail: dbError.message });
+      return res.status(500).json({ message: 'Validation duplicate check failed' });
     }
 
     try {
@@ -131,7 +132,7 @@ class CustomerController {
         }
         return res.status(409).json({ message: 'Email or phone already registered.' });
       }
-      res.status(500).json({ message: 'Registration failed', detail: error.message });
+      res.status(500).json({ message: 'Registration failed' });
     }
   }
 
@@ -156,12 +157,12 @@ class CustomerController {
         return res.status(401).json({ message: 'Invalid credentials' });
       }
 
-      const token = jwt.sign({ id: user.id, role: 'customer' }, process.env.JWT_SECRET || 'secret', { expiresIn: '24h' });
+      const token = jwt.sign({ id: user.id, role: 'customer' }, jwtSecret, { expiresIn: '24h' });
       console.log('[Customer Login] Success. userId:', user.id);
       res.json({ token, user: { id: user.id, name: user.username, email: user.email } });
     } catch (error) {
       console.error('[Customer Login] DB Error:', error.message);
-      res.status(500).json({ message: 'Login failed', detail: error.message });
+      res.status(500).json({ message: 'Login failed' });
     }
   }
 
@@ -621,7 +622,10 @@ class CustomerController {
       }
 
       // --- RE-FETCH EVERY PRODUCT FROM DB; NEVER TRUST FRONTEND PRICES ---
+      // Validate item shapes first, then load all products in one batched query
+      // (avoids one DB round-trip per line item).
       const validatedItems = [];
+      const normalizedItems = [];
       for (const item of items) {
         const productId = item.product_id;
         const requestedQty = parseInt(item.quantity, 10);
@@ -629,23 +633,27 @@ class CustomerController {
         if (!productId || isNaN(requestedQty) || requestedQty <= 0) {
           return res.status(400).json({ success: false, message: 'Invalid order item: missing product_id or non-positive quantity.' });
         }
+        normalizedItems.push({ productId, requestedQty });
+      }
 
-        // Re-fetch product from DB using the same query as customer-facing endpoints
-        const [productRows] = await db.query(
-          `SELECT p.id, p.name, p.selling_price, p.is_active,
-                  COALESCE(i.stock, p.stock_quantity) AS available_stock
-           FROM products p
-           LEFT JOIN inventory i ON p.id = i.product_id
-           WHERE p.id = ?`,
-          [productId]
-        );
+      const productIds = [...new Set(normalizedItems.map((item) => item.productId))];
+      const [productRows] = await db.query(
+        `SELECT p.id, p.name, p.selling_price, p.is_active,
+                COALESCE(i.stock, p.stock_quantity) AS available_stock
+         FROM products p
+         LEFT JOIN inventory i ON p.id = i.product_id
+         WHERE p.id IN (${productIds.map(() => '?').join(',')})`,
+        productIds
+      );
+      const productById = new Map(productRows.map((row) => [Number(row.id), row]));
 
-        if (productRows.length === 0) {
+      for (const { productId, requestedQty } of normalizedItems) {
+        const product = productById.get(Number(productId));
+
+        if (!product) {
           console.warn(`[ORDER VALIDATION] Product id=${productId} not found`);
           return res.status(400).json({ success: false, message: 'Invalid product pricing.' });
         }
-
-        const product = productRows[0];
 
         // Validate active status
         if (!product.is_active) {
@@ -796,6 +804,22 @@ class CustomerController {
           description: `LPG delivery for customer ${customer.id}`,
           idempotencyKey: checkout_request_id,
         });
+        if (providerPayment?.existingOrderId) {
+          return res.status(200).json({
+            message: 'This checkout was already completed.',
+            orderId: Number(providerPayment.existingOrderId),
+            total_amount: grandTotal,
+            discount_amount: discountAmount,
+            delivery_fee: effectiveDeliveryFee,
+            offer_description: offerDescription,
+            offer_id: selectedOffer?.id || null,
+            payment_status: 'paid',
+            payment_transaction_id: providerPayment.transactionId || null,
+            payment_reference_id: providerPayment.referenceId || null,
+            payment_attempt_id: providerPayment.attemptId || null,
+            idempotent_replay: true,
+          });
+        }
         // Keep payment_status as 'pending' for WAAFI (will be updated by callback)
         if (providerPayment?.status === 'successful') {
           paymentStatus = 'paid';
@@ -1051,6 +1075,30 @@ class CustomerController {
       res.status(500).json({
         success: false,
         message: 'Failed to fetch spare parts vendors and products'
+      });
+    }
+  }
+
+  static async getVendorsProductsByKeyword(req, res) {
+    const keyword = String(req.query.product || req.query.category || '').trim();
+    if (!keyword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Product keyword is required',
+      });
+    }
+
+    try {
+      const data = await CustomerModel.getVendorsProductsByKeyword(keyword);
+      res.json({
+        success: true,
+        data,
+      });
+    } catch (error) {
+      console.error('[DEBUG] Error in getVendorsProductsByKeyword:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch vendor products',
       });
     }
   }

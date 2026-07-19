@@ -45,5 +45,12 @@ class ServiceDetailModel {
       icon: Icons.settings_suggest,
       actionText: 'Shop Spare Parts',
     ),
+    ServiceDetailModel(
+      title: 'Car Wash',
+      description: 'Book a car wash service',
+      imageUrl: AppAssets.battery,
+      icon: Icons.local_car_wash,
+      actionText: 'Find Car Wash',
+    ),
   ];
 }

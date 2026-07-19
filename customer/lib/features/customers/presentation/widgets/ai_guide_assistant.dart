@@ -19,16 +19,14 @@ class GuideTopic {
 class AiGuideAssistant extends StatefulWidget {
   final String contextPage; // 'home', 'cart', 'checkout', 'tracking'
 
-  const AiGuideAssistant({
-    super.key,
-    required this.contextPage,
-  });
+  const AiGuideAssistant({super.key, required this.contextPage});
 
   @override
   State<AiGuideAssistant> createState() => _AiGuideAssistantState();
 }
 
-class _AiGuideAssistantState extends State<AiGuideAssistant> with SingleTickerProviderStateMixin {
+class _AiGuideAssistantState extends State<AiGuideAssistant>
+    with SingleTickerProviderStateMixin {
   late AnimationController _pulseController;
   Set<String> _completedTopics = {};
   bool _hasInitialized = false;
@@ -90,8 +88,8 @@ class _AiGuideAssistantState extends State<AiGuideAssistant> with SingleTickerPr
       icon: Icons.payment,
       steps: [
         'On the checkout flow, tap "Proceed to Payment" to choose your payment method.',
-        'Select from Cash on Delivery, Credit/Debit Cards (Visa/Mastercard), or Mobile Wallets (EVC Plus, Zaad, Sahal).',
-        'Enter the required details (e.g., Mobile Number and PIN for wallets, or Card details for cards) and tap "Review Order".',
+        'Select either Wallet or Credit/Debit Card (Visa/Mastercard).',
+        'Enter the required details for your chosen method and tap "Review Order".',
       ],
     ),
     GuideTopic(
@@ -148,7 +146,10 @@ class _AiGuideAssistantState extends State<AiGuideAssistant> with SingleTickerPr
   Future<void> _markTopicCompleted(String id) async {
     final prefs = await SharedPreferences.getInstance();
     _completedTopics.add(id);
-    await prefs.setStringList('ai_completed_tutorials', _completedTopics.toList());
+    await prefs.setStringList(
+      'ai_completed_tutorials',
+      _completedTopics.toList(),
+    );
     setState(() {});
   }
 
@@ -173,8 +174,6 @@ class _AiGuideAssistantState extends State<AiGuideAssistant> with SingleTickerPr
   Widget build(BuildContext context) {
     if (!_hasInitialized) return const SizedBox.shrink();
 
-    final theme = Theme.of(context);
-
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (context, child) {
@@ -183,7 +182,9 @@ class _AiGuideAssistantState extends State<AiGuideAssistant> with SingleTickerPr
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: AppColors.primary.withOpacity(0.3 * (1 - _pulseController.value)),
+                color: AppColors.primary.withOpacity(
+                  0.3 * (1 - _pulseController.value),
+                ),
                 spreadRadius: 8 * _pulseController.value,
                 blurRadius: 10 * _pulseController.value,
               ),
@@ -274,7 +275,7 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
       case 'tracking':
         return 'This is the Order Tracking page. You can track your fuel or spare parts delivery in real-time, view the driver\'s current position, monitor the order status, and contact support if you need assistance.';
       default:
-        return 'This page helps you navigate and operate the Diyaar delivery features.';
+        return 'This page helps you navigate and operate the Garsiis delivery features.';
     }
   }
 
@@ -348,8 +349,12 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
     final isDark = theme.brightness == Brightness.dark;
     final primaryColor = AppColors.primary;
     final cardBgColor = isDark ? AppColors.surfaceDark : Colors.white;
-    final textPrimary = isDark ? AppColors.textPrimaryDark : AppColors.textPrimary;
-    final textSecondary = isDark ? AppColors.textSecondaryDark : AppColors.textSecondary;
+    final textPrimary = isDark
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimary;
+    final textSecondary = isDark
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondary;
     final borderCol = isDark ? AppColors.borderDark : AppColors.border;
 
     return Container(
@@ -411,7 +416,7 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Diyaar AI Assistant',
+                      'Garsiis App',
                       style: TextStyle(
                         color: textPrimary,
                         fontSize: 20,
@@ -419,11 +424,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                       ),
                     ),
                     Text(
-                      _selectedTopic != null ? 'Tutorial Walkthrough' : 'Help Center & Guides',
-                      style: TextStyle(
-                        color: textSecondary,
-                        fontSize: 12,
-                      ),
+                      _selectedTopic != null
+                          ? 'Tutorial Walkthrough'
+                          : 'Help Center & Guides',
+                      style: TextStyle(color: textSecondary, fontSize: 12),
                     ),
                   ],
                 ),
@@ -444,18 +448,36 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (_showWelcomeMessage) ...[
-                    _buildWelcomeBanner(primaryColor, textPrimary, textSecondary),
+                    _buildWelcomeBanner(
+                      primaryColor,
+                      textPrimary,
+                      textSecondary,
+                    ),
                     const SizedBox(height: 16),
                   ],
                   if (_selectedTopic != null)
-                    _buildTutorialFlow(primaryColor, textPrimary, textSecondary, borderCol)
+                    _buildTutorialFlow(
+                      primaryColor,
+                      textPrimary,
+                      textSecondary,
+                      borderCol,
+                    )
                   else ...[
                     // Context awareness section (only shown when not in a tutorial)
-                    _buildContextBanner(primaryColor, textPrimary, textSecondary),
+                    _buildContextBanner(
+                      primaryColor,
+                      textPrimary,
+                      textSecondary,
+                    ),
                     const SizedBox(height: 16),
 
                     // Search input
-                    _buildSearchField(isDark, textPrimary, textSecondary, borderCol),
+                    _buildSearchField(
+                      isDark,
+                      textPrimary,
+                      textSecondary,
+                      borderCol,
+                    ),
                     const SizedBox(height: 16),
 
                     // Help Topics Header
@@ -470,7 +492,12 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                     const SizedBox(height: 12),
 
                     // Topics list
-                    _buildTopicsList(primaryColor, textPrimary, textSecondary, borderCol),
+                    _buildTopicsList(
+                      primaryColor,
+                      textPrimary,
+                      textSecondary,
+                      borderCol,
+                    ),
                   ],
                 ],
               ),
@@ -481,7 +508,11 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
     );
   }
 
-  Widget _buildWelcomeBanner(Color primary, Color textPrimary, Color textSecondary) {
+  Widget _buildWelcomeBanner(
+    Color primary,
+    Color textPrimary,
+    Color textSecondary,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -502,7 +533,7 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
               const Icon(Icons.waving_hand, color: Colors.orange, size: 20),
               const SizedBox(width: 8),
               Text(
-                'Welcome to Diyaar App!',
+                'Welcome to Garsiis App!',
                 style: TextStyle(
                   color: textPrimary,
                   fontSize: 15,
@@ -514,18 +545,18 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
           const SizedBox(height: 8),
           Text(
             'I am your AI Guide Assistant. I can help you learn how to order fuel, track deliveries, use offers, and much more. Tap any topic below or use search to get started!',
-            style: TextStyle(
-              color: textSecondary,
-              fontSize: 13,
-              height: 1.4,
-            ),
+            style: TextStyle(color: textSecondary, fontSize: 13, height: 1.4),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildContextBanner(Color primary, Color textPrimary, Color textSecondary) {
+  Widget _buildContextBanner(
+    Color primary,
+    Color textPrimary,
+    Color textSecondary,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -575,10 +606,17 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
     );
   }
 
-  Widget _buildSearchField(bool isDark, Color textPrimary, Color textSecondary, Color borderCol) {
+  Widget _buildSearchField(
+    bool isDark,
+    Color textPrimary,
+    Color textSecondary,
+    Color borderCol,
+  ) {
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? AppColors.surfaceDark.withAlpha(80) : Colors.grey.shade100,
+        color: isDark
+            ? AppColors.surfaceDark.withAlpha(80)
+            : Colors.grey.shade100,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: borderCol.withOpacity(0.8)),
       ),
@@ -592,7 +630,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
         },
         decoration: InputDecoration(
           hintText: 'Search help center & guides...',
-          hintStyle: TextStyle(color: textSecondary.withOpacity(0.7), fontSize: 14),
+          hintStyle: TextStyle(
+            color: textSecondary.withOpacity(0.7),
+            fontSize: 14,
+          ),
           prefixIcon: Icon(Icons.search, color: textSecondary.withOpacity(0.8)),
           suffixIcon: _searchQuery.isNotEmpty
               ? IconButton(
@@ -612,7 +653,12 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
     );
   }
 
-  Widget _buildTopicsList(Color primary, Color textPrimary, Color textSecondary, Color borderCol) {
+  Widget _buildTopicsList(
+    Color primary,
+    Color textPrimary,
+    Color textSecondary,
+    Color borderCol,
+  ) {
     final filtered = _getFilteredTopics();
 
     if (filtered.isEmpty) {
@@ -621,16 +667,26 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
           padding: const EdgeInsets.symmetric(vertical: 30),
           child: Column(
             children: [
-              Icon(Icons.search_off, color: textSecondary.withOpacity(0.5), size: 48),
+              Icon(
+                Icons.search_off,
+                color: textSecondary.withOpacity(0.5),
+                size: 48,
+              ),
               const SizedBox(height: 8),
               Text(
                 'No matching guide topics found',
-                style: TextStyle(color: textSecondary, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: textSecondary,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 'Try searching for keywords like "fuel", "card", "slot"',
-                style: TextStyle(color: textSecondary.withOpacity(0.7), fontSize: 12),
+                style: TextStyle(
+                  color: textSecondary.withOpacity(0.7),
+                  fontSize: 12,
+                ),
               ),
             ],
           ),
@@ -642,18 +698,24 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: filtered.length,
-      separatorBuilder: (_, __) => Divider(color: borderCol.withOpacity(0.5), height: 1),
+      separatorBuilder: (_, __) =>
+          Divider(color: borderCol.withOpacity(0.5), height: 1),
       itemBuilder: (context, index) {
         final topic = filtered[index];
         final isCompleted = widget.completedTopics.contains(topic.id);
 
         return ListTile(
           onTap: () => _startTutorial(topic),
-          contentPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 6,
+            horizontal: 8,
+          ),
           leading: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: isCompleted ? AppColors.success.withOpacity(0.12) : primary.withOpacity(0.1),
+              color: isCompleted
+                  ? AppColors.success.withOpacity(0.12)
+                  : primary.withOpacity(0.1),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
@@ -679,7 +741,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
           ),
           trailing: isCompleted
               ? Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.success.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(12),
@@ -687,7 +752,11 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.check_circle, color: AppColors.success, size: 12),
+                      Icon(
+                        Icons.check_circle,
+                        color: AppColors.success,
+                        size: 12,
+                      ),
                       SizedBox(width: 4),
                       Text(
                         'Completed',
@@ -710,7 +779,12 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
     );
   }
 
-  Widget _buildTutorialFlow(Color primary, Color textPrimary, Color textSecondary, Color borderCol) {
+  Widget _buildTutorialFlow(
+    Color primary,
+    Color textPrimary,
+    Color textSecondary,
+    Color borderCol,
+  ) {
     final topic = _selectedTopic!;
     final stepText = topic.steps[_currentStepIndex];
     final isLastStep = _currentStepIndex == topic.steps.length - 1;
@@ -745,7 +819,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: primary.withOpacity(0.12),
                   borderRadius: BorderRadius.circular(12),
@@ -804,11 +881,7 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
             ),
             child: Text(
               stepText,
-              style: TextStyle(
-                color: textPrimary,
-                fontSize: 14,
-                height: 1.5,
-              ),
+              style: TextStyle(color: textPrimary, fontSize: 14, height: 1.5),
             ),
           ),
           const SizedBox(height: 24),
@@ -827,7 +900,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                   style: OutlinedButton.styleFrom(
                     foregroundColor: primary,
                     side: BorderSide(color: primary),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -840,7 +916,10 @@ class _AiAssistantSheetState extends State<_AiAssistantSheet> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: isLastStep ? AppColors.success : primary,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),

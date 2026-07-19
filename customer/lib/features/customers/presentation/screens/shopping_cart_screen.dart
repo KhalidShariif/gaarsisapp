@@ -18,6 +18,20 @@ class ShoppingCartScreen extends StatefulWidget {
 }
 
 class _ShoppingCartScreenState extends State<ShoppingCartScreen> {
+  Map<String, dynamic> _routeArgs = {};
+  bool _argsLoaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_argsLoaded) return;
+    final rawArgs = ModalRoute.of(context)?.settings.arguments;
+    if (rawArgs is Map) {
+      _routeArgs = Map<String, dynamic>.from(rawArgs);
+    }
+    _argsLoaded = true;
+  }
+
   List<CartItemModel> get _items => CartService.items;
 
   double get _subtotal =>
@@ -70,7 +84,6 @@ class _ShoppingCartScreenState extends State<ShoppingCartScreen> {
   Widget build(BuildContext context) {
     Provider.of<ThemeProvider>(context); // listen for theme changes
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final cs = theme.colorScheme;
     final bgColor = theme.scaffoldBackgroundColor;
     return Scaffold(
@@ -571,7 +584,14 @@ class _ShoppingCartScreenState extends State<ShoppingCartScreen> {
               onPressed: _canCheckout
                   ? () {
                       print('DEBUG: Proceed to Checkout clicked');
-                      Navigator.pushNamed(context, AppRoutes.priceSummary);
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.priceSummary,
+                        arguments: {
+                          ..._routeArgs,
+                          'cart_items': _items,
+                        },
+                      );
                     }
                   : null,
               icon: const Icon(Icons.arrow_forward, color: Colors.white),

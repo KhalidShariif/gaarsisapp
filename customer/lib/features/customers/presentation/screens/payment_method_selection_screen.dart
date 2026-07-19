@@ -23,18 +23,14 @@ class _PaymentMethodSelectionScreenState
     extends State<PaymentMethodSelectionScreen> {
   int? _selectedMethodIndex;
   Map<String, dynamic>? _orderArgs;
+  bool _argsSynced = false;
 
   // Form keys
   final _phoneFormKey = GlobalKey<FormState>();
   final _cardFormKey = GlobalKey<FormState>();
 
-  // COD controllers
-  final _cashNameController = TextEditingController();
-  final _cashPhoneController = TextEditingController();
-
-  // Mobile money / wallet PIN controllers
+  // Wallet phone controller
   final _mobilePhoneController = TextEditingController();
-  final _pinController = TextEditingController();
 
   // Card controllers
   final _cardNameController = TextEditingController();
@@ -43,17 +39,9 @@ class _PaymentMethodSelectionScreenState
   final _cvvController = TextEditingController();
   String _selectedCardType = 'Visa';
 
-  static const Map<String, String> _merchantCodes = {
-    'EVC Plus': '0616667746',
-    'Zaad': '0616667746',
-    'Sahal': '0616667746',
-  };
+  static const Map<String, String> _merchantCodes = {};
 
-  static const Map<String, String> _ussdTemplates = {
-    'EVC Plus': '*712*{merchant}*{amount}#',
-    'Zaad': '*222*{merchant}*{amount}#',
-    'Sahal': '*223*{merchant}*{amount}#',
-  };
+  static const Map<String, String> _ussdTemplates = {};
 
   @override
   void didChangeDependencies() {
@@ -64,14 +52,47 @@ class _PaymentMethodSelectionScreenState
     } else {
       _orderArgs = <String, dynamic>{};
     }
+
+    if (_argsSynced) return;
+    _argsSynced = true;
+
+    final args = _resolvedOrderArgs();
+    final savedMethod = (args['payment_method_name'] ?? args['payment_method'])
+        ?.toString()
+        .trim()
+        .toLowerCase();
+    if (_selectedMethodIndex == null && savedMethod != null && savedMethod.isNotEmpty) {
+      final methodIndex = PaymentMethodModel.methods.indexWhere((method) {
+        final methodName = method.name.toLowerCase();
+        final apiKey = method.apiKey.toLowerCase();
+        return methodName == savedMethod || apiKey == savedMethod;
+      });
+      if (methodIndex != -1) {
+        _selectedMethodIndex = methodIndex;
+      }
+    }
+
+    final savedPhone = (args['payment_phone'] ?? args['delivery_phone'])
+        ?.toString()
+        .trim();
+    if (savedPhone != null && savedPhone.isNotEmpty) {
+      _mobilePhoneController.text = savedPhone;
+    }
+
+    final savedName = args['payment_name']?.toString().trim();
+    if (savedName != null && savedName.isNotEmpty) {
+      final currentMethod = _selectedMethodIndex != null
+          ? PaymentMethodModel.methods[_selectedMethodIndex!]
+          : null;
+      if (currentMethod == null || currentMethod.type == PaymentType.card) {
+        _cardNameController.text = savedName;
+      }
+    }
   }
 
   @override
   void dispose() {
-    _cashNameController.dispose();
-    _cashPhoneController.dispose();
     _mobilePhoneController.dispose();
-    _pinController.dispose();
     _cardNameController.dispose();
     _cardNumberController.dispose();
     _expiryDateController.dispose();
@@ -249,8 +270,9 @@ class _PaymentMethodSelectionScreenState
   }
 
   String _merchantDialCode(PaymentMethodModel method, double amount) {
-    final merchant = _merchantCodes[method.name]!;
-    final template = _ussdTemplates[method.name]!;
+    final merchant = _merchantCodes[method.name];
+    final template = _ussdTemplates[method.name];
+    if (merchant == null || template == null) return '';
     return template
         .replaceAll('{merchant}', merchant)
         .replaceAll('{amount}', amount.toStringAsFixed(2));
@@ -271,6 +293,14 @@ class _PaymentMethodSelectionScreenState
     if (!launched && mounted) {
       _showDialCodeDialog(method, dialCode);
     }
+  }
+
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
   }
 
   void _showDialCodeDialog(PaymentMethodModel method, String dialCode) {
@@ -305,11 +335,11 @@ class _PaymentMethodSelectionScreenState
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        title: const Text('Approve WAAFI Payment'),
+        title: const Text('Confirm Wallet Payment'),
         content: Text(
-          'WAAFI/EVC request ayaa loo dirayaa $phone.\n\n'
-          'Marka prompt-ku telefoonkaaga ka soo baxo, fadlan taabo Approve/OK si aad u bixiso USD ${amount.toStringAsFixed(2)}.\n\n'
-          'Haddii aad Cancel taabato ama prompt-ku kaa dhaco, payment-ku wuu fashilmayaa.',
+          'A payment request will be sent to $phone.\n\n'
+          'When the prompt appears on your phone, tap Approve/OK to pay USD ${amount.toStringAsFixed(2)}.\n\n'
+          'If you tap Cancel or the prompt expires, the payment will fail.',
         ),
         actions: [
           TextButton(
@@ -318,7 +348,7 @@ class _PaymentMethodSelectionScreenState
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('I am ready'),
+            child: const Text('Continue'),
           ),
         ],
       ),
@@ -344,13 +374,10 @@ class _PaymentMethodSelectionScreenState
     // Validate the correct form for the selected payment type
     if (_opensMerchantDialer(method)) {
       isValid = true;
-    } else if (method.type == PaymentType.cash) {
-      // COD – validate name + phone
-      isValid = _phoneFormKey.currentState?.validate() ?? false;
     } else if (method.type == PaymentType.card) {
       isValid = _cardFormKey.currentState?.validate() ?? false;
     } else {
-      // Wallet / mobile money – validate phone + PIN form
+      // Wallet: validate phone only.
       isValid = _phoneFormKey.currentState?.validate() ?? false;
     }
 
@@ -358,9 +385,10 @@ class _PaymentMethodSelectionScreenState
 
     // Build the full order details to pass to Order Review
     final args = _resolvedOrderArgs();
-    final paymentPhone = _cashPhoneController.text.isNotEmpty
-        ? _cashPhoneController.text
-        : _mobilePhoneController.text;
+    final paymentName = method.type == PaymentType.card
+        ? _cardNameController.text.trim()
+        : '';
+    final paymentPhone = _mobilePhoneController.text.trim();
     final amount = _grandTotal(args);
 
     final canContinue = await _confirmWaafiPrompt(method, paymentPhone, amount);
@@ -395,6 +423,7 @@ class _PaymentMethodSelectionScreenState
         'payment_method': method.apiKey,
         'payment_method_name': method.name,
         'external_merchant_payment': _opensMerchantDialer(method),
+        'payment_name': paymentName,
         'payment_phone': paymentPhone,
       },
     );
@@ -427,6 +456,13 @@ class _PaymentMethodSelectionScreenState
             fontSize: 18,
           ),
         ),
+        actions: [
+          IconButton(
+            onPressed: _goHome,
+            icon: const Icon(Icons.home_outlined, color: AppColors.primary),
+            tooltip: 'Home',
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Container(color: borderColor.withAlpha(76), height: 1),
@@ -587,34 +623,6 @@ class _PaymentMethodSelectionScreenState
   Widget _buildPaymentDetailsForm(int index) {
     final method = PaymentMethodModel.methods[index];
 
-    // COD: Name + Phone form
-    if (method.type == PaymentType.cash) {
-      return Form(
-        key: _phoneFormKey,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.m),
-          child: Column(
-            children: [
-              _buildTextField(
-                controller: _cashNameController,
-                hintText: 'Full Name',
-                icon: Icons.person_outline,
-                validator: (v) =>
-                    (v == null || v.isEmpty) ? 'Name is required' : null,
-              ),
-              const SizedBox(height: AppSpacing.m),
-              _buildTextField(
-                controller: _cashPhoneController,
-                hintText: 'Phone Number (optional)',
-                icon: Icons.phone_outlined,
-                keyboardType: TextInputType.phone,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     // Card form
     if (method.type == PaymentType.card) {
       return Form(
@@ -675,7 +683,7 @@ class _PaymentMethodSelectionScreenState
       );
     }
 
-    // Wallet / mobile money (Wallet, EVC Plus, Zaad, Sahal): Phone + PIN
+    // Wallet payment: phone only.
     if (_opensMerchantDialer(method)) {
       final dialCode = _merchantDialCode(
         method,
@@ -724,6 +732,7 @@ class _PaymentMethodSelectionScreenState
       child: Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.m),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildTextField(
               controller: _mobilePhoneController,
@@ -733,18 +742,14 @@ class _PaymentMethodSelectionScreenState
               validator: (v) =>
                   (v == null || v.isEmpty) ? 'Mobile number is required' : null,
             ),
-            const SizedBox(height: AppSpacing.m),
-            _buildTextField(
-              controller: _pinController,
-              hintText: 'Enter PIN',
-              icon: Icons.lock_outline,
-              isObscure: true,
-              keyboardType: TextInputType.number,
-              validator: (v) {
-                if (v == null || v.isEmpty) return 'PIN is required';
-                if (v.length < 4) return 'PIN must be at least 4 digits';
-                return null;
-              },
+            const SizedBox(height: AppSpacing.s),
+            Text(
+              'Enter your wallet number only. You will approve the payment from your phone after confirmation.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+                height: 1.35,
+              ),
             ),
           ],
         ),

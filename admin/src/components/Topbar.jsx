@@ -3,7 +3,7 @@ import { Search, Bell, Settings, Users, Store, ClipboardList, Moon, Sun, Menu, U
 import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 
-const Topbar = ({ title, onMenuClick }) => {
+const Topbar = ({ title, onMenuClick, collapsed = false }) => {
   const navigate = useNavigate();
   const [query, setQuery] = React.useState('');
   const [results, setResults] = React.useState([]);
@@ -15,7 +15,29 @@ const Topbar = ({ title, onMenuClick }) => {
   const [notifications, setNotifications] = React.useState([]);
   const [showNotifications, setShowNotifications] = React.useState(false);
   const [toast, setToast] = React.useState(null);
-  
+
+  const searchRef = React.useRef(null);
+  const notifRef = React.useRef(null);
+
+  const adminUser = React.useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('admin_user')) || null;
+    } catch {
+      return null;
+    }
+  }, []);
+  const adminName = adminUser?.username || adminUser?.name || 'Admin';
+
+  // Close dropdowns when clicking outside
+  React.useEffect(() => {
+    const handler = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) setShowResults(false);
+      if (notifRef.current && !notifRef.current.contains(e.target)) setShowNotifications(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
   const playAlarm = () => {
@@ -121,7 +143,7 @@ const Topbar = ({ title, onMenuClick }) => {
   }, [query]);
 
   return (
-    <header className="h-16 sm:h-20 fixed top-0 right-0 left-0 lg:left-64 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/40 z-40 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-3">
+    <header className={`h-16 sm:h-20 fixed top-0 right-0 left-0 ${collapsed ? 'lg:left-20' : 'lg:left-64'} bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/40 z-40 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-3 transition-all duration-300`}>
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
@@ -135,7 +157,7 @@ const Topbar = ({ title, onMenuClick }) => {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-4 lg:gap-6">
-        <div className="relative group w-[320px] hidden md:block">
+        <div ref={searchRef} className="relative group w-[320px] hidden md:block">
           <Search size={18} className={`absolute left-4 top-1/2 -translate-y-1/2 transition-colors ${searching ? 'text-primary-500 animate-pulse' : 'text-slate-500 dark:text-slate-400'}`} />
           <input 
             type="text" 
@@ -145,6 +167,12 @@ const Topbar = ({ title, onMenuClick }) => {
             placeholder="Quick search..." 
             className="w-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-2xl py-2 pl-12 pr-4 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-primary-500 transition-all"
           />
+
+          {showResults && results.length === 0 && !searching && query.length > 1 && (
+            <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 px-4 py-6 text-center text-xs text-slate-500">
+              No results for “{query}”
+            </div>
+          )}
 
           {showResults && results.length > 0 && (
             <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-50">
@@ -175,15 +203,16 @@ const Topbar = ({ title, onMenuClick }) => {
         </div>
 
         <div className="flex items-center gap-2">
-          <button 
+          <button
             onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             {isDark ? <Sun size={20} /> : <Moon size={20} />}
           </button>
           
-          <div className="relative">
-            <button onClick={() => setShowNotifications(!showNotifications)} className="relative w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <div ref={notifRef} className="relative">
+            <button aria-label="Notifications" onClick={() => setShowNotifications(!showNotifications)} className="relative w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
               <Bell size={20} />
               {unreadCount > 0 && (
                 <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white dark:border-slate-900" />
@@ -213,9 +242,9 @@ const Topbar = ({ title, onMenuClick }) => {
                         <p className={`text-xs ${!n.is_read ? 'font-bold text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}`}>
                           {n.message}
                         </p>
-                        <p className="text-[10px] text-slate-400 mt-1">
-                          {new Date(n.created_at).toLocaleTimeString()}
-                        </p>
+                        {/*
+                          Intentionally omit notification timestamps here to keep the admin header clean.
+                        */}
                       </div>
                     ))
                   )}
@@ -228,10 +257,10 @@ const Topbar = ({ title, onMenuClick }) => {
           
           <button onClick={() => navigate('/settings')} className="flex items-center gap-3 pl-2 pr-1 py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors group">
             <div className="w-8 h-8 rounded-lg bg-primary-600 flex items-center justify-center text-white font-bold text-xs">
-              A
+              {adminName.charAt(0).toUpperCase()}
             </div>
             <div className="hidden sm:block text-left">
-              <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">Admin</p>
+              <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">{adminName}</p>
               <p className="text-[10px] text-slate-500 uppercase leading-tight">Super User</p>
             </div>
             <Settings size={16} className="text-slate-400 group-hover:rotate-90 transition-transform" />

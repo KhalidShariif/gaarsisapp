@@ -17,6 +17,7 @@ import CommissionReportsPage from './pages/CommissionReports';
 import { Navigate, Outlet } from 'react-router-dom';
 
 import api from './utils/api';
+import { ToastProvider, ConfirmProvider, ErrorBoundary } from './components/ui';
 
 const ProtectedRoute = () => {
   const token = localStorage.getItem('admin_token');
@@ -44,15 +45,19 @@ const ProtectedRoute = () => {
 function App() {
   React.useEffect(() => {
     const savedTheme = localStorage.getItem('theme');
-    if (savedTheme === 'light') {
-      document.documentElement.classList.remove('dark');
-    } else {
+    if (savedTheme === 'dark') {
       document.documentElement.classList.add('dark');
+    } else {
+      // Default to light mode unless the user explicitly chose dark.
+      document.documentElement.classList.remove('dark');
     }
   }, []);
 
   return (
     <Router>
+      <ErrorBoundary>
+      <ToastProvider>
+      <ConfirmProvider>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<ProtectedRoute />}>
@@ -71,6 +76,9 @@ function App() {
           </Route>
         </Route>
       </Routes>
+      </ConfirmProvider>
+      </ToastProvider>
+      </ErrorBoundary>
     </Router>
   );
 }

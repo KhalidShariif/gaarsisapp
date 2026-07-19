@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const DriverModel = require('../models/driverModel');
-const jwtSecret = process.env.JWT_SECRET || 'your_jwt_secret_key_here';
+const jwtSecret = require('../config/jwt');
 
 const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -38,4 +38,11 @@ const authorizeAdmin = (req, res, next) => {
   next();
 };
 
-module.exports = { authenticateToken, authorizeAdmin };
+const authorizeRole = (...roles) => (req, res, next) => {
+  if (!req.user || !roles.includes(req.user.role)) {
+    return res.status(403).json({ message: 'Access denied.' });
+  }
+  next();
+};
+
+module.exports = { authenticateToken, authorizeAdmin, authorizeRole };

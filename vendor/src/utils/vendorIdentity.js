@@ -4,7 +4,12 @@ export const VENDOR_PROFILE_EVENT = 'vendor-profile-updated';
 
 export const readStoredVendor = () => {
   try {
-    return JSON.parse(localStorage.getItem('vendor_user') || 'null');
+    const stored = JSON.parse(localStorage.getItem('vendor_user') || 'null');
+    const sanitized = sanitizeVendorProfile(stored);
+    if (sanitized && sanitized !== stored) {
+      localStorage.setItem('vendor_user', JSON.stringify(sanitized));
+    }
+    return sanitized;
   } catch {
     return null;
   }
@@ -34,18 +39,25 @@ export const getVendorLogoUrl = (vendor) => {
   return resolveAssetUrl(vendor?.logo || vendor?.logo_url);
 };
 
+const sanitizeVendorProfile = (vendor) => {
+  if (!vendor) return vendor;
+  const next = { ...vendor };
+  delete next.waafi_api_key;
+  return next;
+};
+
 export const storeVendorProfile = (vendor) => {
   if (!vendor) return null;
   const previous = readStoredVendor() || {};
   const logo = vendor.logo || vendor.logo_url || previous.logo || previous.logo_url || '';
-  const next = {
+  const next = sanitizeVendorProfile({
     ...previous,
     ...vendor,
     name: vendor.name || vendor.business_name || previous.name,
     business_name: vendor.business_name || vendor.name || previous.business_name,
     logo,
     logo_url: logo,
-  };
+  });
   localStorage.setItem('vendor_user', JSON.stringify(next));
   window.dispatchEvent(new CustomEvent(VENDOR_PROFILE_EVENT, { detail: next }));
   return next;

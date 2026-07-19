@@ -12,14 +12,11 @@ class MapTileConfig {
     } else if (googleMapsApiKey.isNotEmpty) {
       return 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&key=$googleMapsApiKey';
     } else {
-      return 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+      return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     }
   }
 
   static List<String> get subdomains {
-    if (mapboxAccessToken.isEmpty && googleMapsApiKey.isEmpty) {
-      return const ['a', 'b', 'c', 'd'];
-    }
     return const [];
   }
 

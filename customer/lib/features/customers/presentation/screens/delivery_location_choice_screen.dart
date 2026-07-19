@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
@@ -82,6 +83,54 @@ class _DeliveryLocationChoiceScreenState
     return true;
   }
 
+  Future<Map<String, String>> _resolveLocationDetails(Position position) async {
+    final fallbackAddress =
+        'Lat ${position.latitude.toStringAsFixed(5)}, Lon ${position.longitude.toStringAsFixed(5)}';
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
+        'format': 'jsonv2',
+        'lat': position.latitude.toString(),
+        'lon': position.longitude.toString(),
+        'zoom': '18',
+        'addressdetails': '1',
+      });
+      final response = await http
+          .get(uri, headers: const {'User-Agent': 'GarsiisApp/1.0'})
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        return {'city': '', 'area': '', 'address': fallbackAddress};
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final addressData = Map<String, dynamic>.from(
+        (data['address'] as Map?) ?? const {},
+      );
+      final city =
+          (addressData['city'] ??
+                  addressData['town'] ??
+                  addressData['village'] ??
+                  addressData['state'] ??
+                  '')
+              .toString();
+      final area =
+          (addressData['suburb'] ??
+                  addressData['neighbourhood'] ??
+                  addressData['city_district'] ??
+                  addressData['hamlet'] ??
+                  city)
+              .toString();
+      final address = (data['display_name'] ?? '').toString();
+      return {
+        'city': city,
+        'area': area,
+        'address': address.isNotEmpty ? address : fallbackAddress,
+      };
+    } catch (e) {
+      debugPrint('Reverse geocode failed in current location choice: $e');
+      return {'city': '', 'area': '', 'address': fallbackAddress};
+    }
+  }
+
   Future<void> _useCurrentLocation() async {
     if (_isUsingCurrent) return;
     setState(() => _isUsingCurrent = true);
@@ -93,13 +142,13 @@ class _DeliveryLocationChoiceScreenState
         ),
       );
 
-      const address = 'Current Location';
+      final resolvedLocation = await _resolveLocationDetails(position);
       final response = await ApiService.put('/customer/location', {
         'latitude': position.latitude,
         'longitude': position.longitude,
-        'city': 'Mogadishu',
-        'area': address,
-        'address': address,
+        'city': resolvedLocation['city'],
+        'area': resolvedLocation['area'],
+        'address': resolvedLocation['address'],
       });
       if (!mounted) return;
       if (response.statusCode != 200 && response.statusCode != 201) {
@@ -112,15 +161,15 @@ class _DeliveryLocationChoiceScreenState
         AppRoutes.payment,
         arguments: {
           ..._args,
-          'delivery_address': address,
-          'delivery_city': 'Mogadishu',
-          'delivery_area': address,
+          'delivery_address': resolvedLocation['address'],
+          'delivery_city': resolvedLocation['city'],
+          'delivery_area': resolvedLocation['area'],
           'customer_latitude': position.latitude,
           'customer_longitude': position.longitude,
           'delivery_phone': _phone,
           'delivery_addresses': [
             {
-              'address_line': address,
+              'address_line': resolvedLocation['address'],
               'phone': _phone,
               'latitude': position.latitude,
               'longitude': position.longitude,
@@ -134,6 +183,14 @@ class _DeliveryLocationChoiceScreenState
     } finally {
       if (mounted) setState(() => _isUsingCurrent = false);
     }
+  }
+
+  void _goHome() {
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.home,
+      (route) => false,
+    );
   }
 
   void _chooseAnotherLocation() {
@@ -173,6 +230,13 @@ class _DeliveryLocationChoiceScreenState
           'Delivery Location',
           style: TextStyle(color: cs.onSurface, fontWeight: FontWeight.bold),
         ),
+        actions: [
+          IconButton(
+            onPressed: _goHome,
+            icon: Icon(Icons.home_outlined, color: cs.onSurface),
+            tooltip: 'Home',
+          ),
+        ],
       ),
       body: SafeArea(
         child: Padding(

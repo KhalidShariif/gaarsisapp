@@ -167,6 +167,9 @@ class SelectServiceScreen extends StatelessWidget {
               } else if (service.title.contains('Gas')) {
                 Navigator.pushNamed(context, AppRoutes.selectGasStation,
                     arguments: args);
+              } else if (service.title.contains('Car Wash')) {
+                Navigator.pushNamed(context, AppRoutes.carWashServices,
+                    arguments: args);
               }
             },
             height: 44,

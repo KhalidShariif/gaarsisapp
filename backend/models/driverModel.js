@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { computeCommission } = require('../config/commission');
 
 class DriverModel {
   static async ensurePresenceSchema() {
@@ -80,20 +81,55 @@ class DriverModel {
     try {
       await connection.beginTransaction();
 
-      // 1. Create User
-      const [uResult] = await connection.query(
-        'INSERT INTO users (username, email, phone, password_hash, role_id, status, must_change_password) VALUES (?, ?, ?, ?, 3, "active", 1)',
-        [username || email, email, phone, password_hash]
+      const [existingUsers] = await connection.query(
+        `SELECT u.id, u.email, u.role_id, r.name AS role_name, d.id AS driver_id, d.vendor_id
+         FROM users u
+         LEFT JOIN roles r ON r.id = u.role_id
+         LEFT JOIN drivers d ON d.user_id = u.id
+         WHERE LOWER(u.email) = LOWER(?)
+         LIMIT 1`,
+        [email]
       );
-      const userId = uResult.insertId;
+
+      let userId;
+      if (existingUsers.length > 0) {
+        const existingUser = existingUsers[0];
+        if (existingUser.role_name !== 'driver') {
+          const err = new Error(`Email ${email} is already registered as ${existingUser.role_name || 'another user type'}. Use a different email for this driver.`);
+          err.statusCode = 409;
+          throw err;
+        }
+        if (existingUser.driver_id) {
+          const err = new Error(
+            Number(existingUser.vendor_id) === Number(vendor_id)
+              ? `This driver is already onboarded for your vendor account.`
+              : `This driver email already belongs to another vendor.`
+          );
+          err.statusCode = 409;
+          throw err;
+        }
+        userId = existingUser.id;
+        await connection.query(
+          `UPDATE users
+           SET username = ?, phone = ?, password_hash = ?, status = 'active', must_change_password = 1
+           WHERE id = ?`,
+          [username || email, phone, password_hash, userId]
+        );
+      } else {
+        const [uResult] = await connection.query(
+          'INSERT INTO users (username, email, phone, password_hash, role_id, status, must_change_password) VALUES (?, ?, ?, ?, 3, "active", 1)',
+          [username || email, email, phone, password_hash]
+        );
+        userId = uResult.insertId;
+      }
 
       // 2. Create Driver
       const [dResult] = await connection.query(
         `INSERT INTO drivers (
           user_id, first_name, last_name, vehicle_type, license_number, vendor_id, 
           verification_status, is_online, address, dob, emergency_contact_name, 
-          emergency_contact_phone, guardian_name, guardian_phone, sponsor_name, 
-          sponsor_phone, sponsor_address
+          emergency_contact_phone, guardian_name, guardian_phone, guarantor_name, 
+          guarantor_phone, guarantor_address
         ) VALUES (?, ?, ?, ?, ?, ?, "verified", 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           userId, first_name, last_name, vehicle_type, plate_number, vendor_id,
@@ -105,6 +141,87 @@ class DriverModel {
 
       await connection.commit();
       return dResult.insertId;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  static async updateDriver(driverId, vendorId, driverData) {
+    const {
+      username, email, phone, first_name, last_name, vehicle_type, plate_number,
+      address, dob, emergency_contact_name, emergency_contact_phone, guardian_name, guardian_phone,
+      sponsor_name, sponsor_phone, sponsor_address, password_hash
+    } = driverData;
+
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [drivers] = await connection.query(
+        `SELECT d.id, d.user_id, d.vendor_id
+         FROM drivers d
+         WHERE d.id = ? AND (d.vendor_id = ? OR d.vendor_id IS NULL)
+         LIMIT 1`,
+        [driverId, vendorId]
+      );
+      if (drivers.length === 0) {
+        const err = new Error('Driver not found for this vendor.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const driver = drivers[0];
+      if (email) {
+        const [existingEmail] = await connection.query(
+          'SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ? LIMIT 1',
+          [email, driver.user_id]
+        );
+        if (existingEmail.length > 0) {
+          const err = new Error(`Email ${email} is already registered. Use a different email for this driver.`);
+          err.statusCode = 409;
+          throw err;
+        }
+      }
+
+      await connection.query(
+        `UPDATE users
+         SET username = ?, email = ?, phone = ?, updated_at = NOW()
+         WHERE id = ?`,
+        [username || email, email, phone, driver.user_id]
+      );
+
+      if (password_hash) {
+        await connection.query(
+          `UPDATE users
+           SET password_hash = ?, must_change_password = 1, updated_at = NOW()
+           WHERE id = ?`,
+          [password_hash, driver.user_id]
+        );
+      }
+
+      await connection.query(
+        `UPDATE drivers
+         SET first_name = ?, last_name = ?, vehicle_type = ?, license_number = ?,
+             plate_number = ?, vendor_id = ?, address = ?, dob = ?,
+             emergency_contact_name = ?, emergency_contact_phone = ?,
+             guardian_name = ?, guardian_phone = ?,
+             guarantor_name = ?, guarantor_phone = ?, guarantor_address = ?
+         WHERE id = ?`,
+        [
+          first_name, last_name, vehicle_type, plate_number,
+          plate_number, vendorId, address || null, dob || null,
+          emergency_contact_name || null, emergency_contact_phone || null,
+          guardian_name || null, guardian_phone || null,
+          sponsor_name || null, sponsor_phone || null, sponsor_address || null,
+          driverId
+        ]
+      );
+
+      await connection.commit();
+      return true;
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -161,9 +278,9 @@ class DriverModel {
               COALESCE(c.first_name, u.username, 'Unknown Customer') as customer_first_name, 
               COALESCE(c.last_name, '') as customer_last_name,
               COALESCE(a.phone, u.phone, 'No phone') as customer_phone, u.email as customer_email,
-              COALESCE(a.address_line, cl.address, 'No address') as address_line,
-              COALESCE(a.latitude, cl.latitude) as customer_latitude,
-              COALESCE(a.longitude, cl.longitude) as customer_longitude,
+              COALESCE(a.address_line, od.address_line, o.delivery_address, cl.address, 'No address') as address_line,
+              COALESCE(a.latitude, od.latitude, cl.latitude) as customer_latitude,
+              COALESCE(a.longitude, od.longitude, cl.longitude) as customer_longitude,
               a.label as address_label, o.distance_km, o.delivery_fee,
               d.assigned_at, d.responded_at, d.rejection_reason,
               COALESCE(v.business_name, v.name, 'Unknown Vendor') as vendor_name, 
@@ -179,6 +296,7 @@ class DriverModel {
        JOIN customers c ON o.customer_id = c.id
        JOIN users u ON c.user_id = u.id
        LEFT JOIN addresses a ON o.address_id = a.id
+       LEFT JOIN order_destinations od ON od.order_id = o.id AND od.sequence_no = 1
        LEFT JOIN customer_locations cl ON cl.customer_id = c.id AND cl.is_default = 1
        JOIN vendors v ON o.vendor_id = v.id
        LEFT JOIN drivers dr ON d.driver_id = dr.id
@@ -297,9 +415,8 @@ class DriverModel {
         if (orderData[0]) {
           const totalAmount = parseFloat(orderData[0].total_amount);
           const vendorId = orderData[0].vendor_id;
-          const commission = totalAmount * 0.02;
-          const netAmount = totalAmount - commission;
-          
+          const { commission, netAmount, percent } = computeCommission(totalAmount);
+
           // Update Order
           await db.query(
             'UPDATE orders SET status = ?, admin_commission = ?, vendor_net_amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -308,15 +425,15 @@ class DriverModel {
 
           // Insert into Commissions table
           const [commissionUpdate] = await db.query(
-            `UPDATE commissions SET total_amount = ?, commission_rate = 2,
+            `UPDATE commissions SET total_amount = ?, commission_rate = ?,
              commission_amount = ?, vendor_net_amount = ? WHERE order_id = ?`,
-            [totalAmount, commission, netAmount, orderId]
+            [totalAmount, percent, commission, netAmount, orderId]
           );
           if (commissionUpdate.affectedRows === 0) {
             await db.query(
               `INSERT INTO commissions (order_id, vendor_id, total_amount, commission_rate, commission_amount, vendor_net_amount)
-               VALUES (?, ?, ?, 2, ?, ?)`,
-              [orderId, vendorId, totalAmount, commission, netAmount]
+               VALUES (?, ?, ?, ?, ?, ?)`,
+              [orderId, vendorId, totalAmount, percent, commission, netAmount]
             );
           }
           

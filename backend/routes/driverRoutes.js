@@ -3,7 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const DriverController = require('../controllers/driverController');
-const { authenticateToken } = require('../middlewares/authMiddleware');
+const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 
 // Multer Config
 const storage = multer.diskStorage({
@@ -23,28 +23,31 @@ const upload = multer({
 // Public routes
 router.post('/login', DriverController.login);
 
-// Protected routes
-router.post('/upload-profile-image', authenticateToken, upload.single('image'), DriverController.uploadProfileImage);
-router.get('/profile', authenticateToken, DriverController.getProfile);
-router.get('/stats', authenticateToken, DriverController.getDashboardStats);
-router.get('/deliveries', authenticateToken, DriverController.getDeliveries);
-router.get('/deliveries/:id', authenticateToken, DriverController.getDeliveryDetails);
-router.get('/earnings', authenticateToken, DriverController.getEarnings);
-router.get('/transactions', authenticateToken, DriverController.getTransactions);
-router.patch('/deliveries/:id/status', authenticateToken, DriverController.updateDeliveryStatus);
-router.patch('/deliveries/:id/accept', authenticateToken, DriverController.acceptDelivery);
-router.patch('/deliveries/:id/reject', authenticateToken, DriverController.rejectDelivery);
-router.patch('/deliveries/:id/pickup', authenticateToken, DriverController.pickupDelivery);
-router.patch('/delivery/:id/pickup', authenticateToken, DriverController.pickupDelivery);
-router.patch('/deliveries/:id/on-the-way', authenticateToken, DriverController.onTheWayDelivery);
-router.patch('/deliveries/:id/delivered', authenticateToken, DriverController.deliveredDelivery);
-router.patch('/deliveries/:id/failed', authenticateToken, DriverController.failedDelivery);
-router.patch('/deliveries/:id/location', authenticateToken, DriverController.updateLiveLocation);
-router.patch('/location', authenticateToken, DriverController.updateLiveLocationGlobal);
-router.put('/location', authenticateToken, DriverController.updateLiveLocationGlobal);
-router.patch('/deliveries/:id/arrived', authenticateToken, DriverController.markArrived);
-router.post('/deliveries/:id/verify-code', authenticateToken, DriverController.verifyCode);
-router.post('/deliveries/:id/upload-proof', authenticateToken, DriverController.uploadProof);
-router.patch('/online-status', authenticateToken, DriverController.toggleOnlineStatus);
+// Protected routes — driver role only
+router.use(authenticateToken);
+router.use(authorizeRole('driver'));
+
+router.post('/upload-profile-image', upload.single('image'), DriverController.uploadProfileImage);
+router.get('/profile', DriverController.getProfile);
+router.get('/stats', DriverController.getDashboardStats);
+router.get('/deliveries', DriverController.getDeliveries);
+router.get('/deliveries/:id', DriverController.getDeliveryDetails);
+router.get('/earnings', DriverController.getEarnings);
+router.get('/transactions', DriverController.getTransactions);
+router.patch('/deliveries/:id/status', DriverController.updateDeliveryStatus);
+router.patch('/deliveries/:id/accept', DriverController.acceptDelivery);
+router.patch('/deliveries/:id/reject', DriverController.rejectDelivery);
+router.patch('/deliveries/:id/pickup', DriverController.pickupDelivery);
+router.patch('/delivery/:id/pickup', DriverController.pickupDelivery);
+router.patch('/deliveries/:id/on-the-way', DriverController.onTheWayDelivery);
+router.patch('/deliveries/:id/delivered', DriverController.deliveredDelivery);
+router.patch('/deliveries/:id/failed', DriverController.failedDelivery);
+router.patch('/deliveries/:id/location', DriverController.updateLiveLocation);
+router.patch('/location', DriverController.updateLiveLocationGlobal);
+router.put('/location', DriverController.updateLiveLocationGlobal);
+router.patch('/deliveries/:id/arrived', DriverController.markArrived);
+router.post('/deliveries/:id/verify-code', DriverController.verifyCode);
+router.post('/deliveries/:id/upload-proof', DriverController.uploadProof);
+router.patch('/online-status', DriverController.toggleOnlineStatus);
 
 module.exports = router;

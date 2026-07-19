@@ -1,26 +1,20 @@
 import React from 'react';
 import api from '../utils/api';
-import { 
-  Truck, 
-  UserPlus, 
-  Search, 
-  Filter, 
-  Edit2, 
+import {
+  Truck,
+  UserPlus,
+  Search,
+  Edit2,
   Trash2,
-  CheckCircle,
-  XCircle,
-  MapPin,
-  Star,
-  Package,
-  Phone,
-  Mail,
-  ShieldCheck,
+  Eye,
   TrendingUp,
   ArrowUpRight,
   Download,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { filterMockData } from '../utils/filterMockData';
+import { useToast, useConfirm, PageLoader, EmptyState, usePagination, Pagination, FormError } from '../components/ui';
 
 const DriverStatCard = ({ title, value, icon: Icon, trend, trendValue, colorClass }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
@@ -42,6 +36,8 @@ const DriverStatCard = ({ title, value, icon: Icon, trend, trendValue, colorClas
 );
 
 const DriversPage = () => {
+  const toast = useToast();
+  const confirm = useConfirm();
   const [drivers, setDrivers] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [searchTerm, setSearchTerm] = React.useState('');
@@ -51,6 +47,7 @@ const DriversPage = () => {
   const [showModal, setShowModal] = React.useState(false);
   const [showEditModal, setShowEditModal] = React.useState(false);
   const [editingDriver, setEditingDriver] = React.useState(null);
+  const [formError, setFormError] = React.useState('');
 
   const filteredDrivers = React.useMemo(() => {
     let filtered = drivers || [];
@@ -73,6 +70,8 @@ const DriversPage = () => {
     return filtered;
   }, [drivers, searchTerm, activeTab]);
 
+  const { pageItems, page, setPage, totalPages } = usePagination(filteredDrivers, 10);
+
   const [formData, setFormData] = React.useState({
     full_name: '',
     username: '',
@@ -91,36 +90,43 @@ const DriversPage = () => {
 
   const handleExport = () => {
     if (drivers.length === 0) {
-      alert('No data to export');
+      toast.info('No data to export.');
       return;
     }
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const headers = ['ID', 'Name', 'Email', 'Phone', 'Vehicle', 'Plate', 'Status'];
     const csvRows = drivers.map(d => [
       d.id,
-      d.first_name + ' ' + d.last_name,
+      `${d.first_name || ''} ${d.last_name || ''}`.trim(),
       d.email,
       d.phone,
       d.vehicle_type,
       d.plate_number,
       d.status
-    ].join(','));
+    ].map(esc).join(','));
     const csvContent = [headers.join(','), ...csvRows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `drivers_export_${new Date().getTime()}.csv`;
-    document.body.appendChild(a);
+    a.download = `drivers_export_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
-    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${drivers.length} drivers.`);
   };
 
   const handleOnboard = async (e) => {
     e.preventDefault();
+    setFormError('');
     try {
       const response = await api.post('/admin/drivers', formData);
       if (response.status === 200 || response.status === 201) {
-        alert('Driver onboarded successfully!');
+        const temporaryPassword = response.data?.initialPassword;
+        if (temporaryPassword) {
+          toast.success(`Driver onboarded successfully.\nTemporary password: ${temporaryPassword}`, 15000);
+        } else {
+          toast.success(response.data?.message || 'Driver onboarded successfully.');
+        }
         setShowModal(false);
         setFormData({ 
           full_name: '', username: '', email: '', phone: '',
@@ -132,7 +138,7 @@ const DriversPage = () => {
       }
     } catch (err) {
       console.error('Failed to onboard driver', err);
-      alert('Network error while onboarding driver.');
+      setFormError(err.response?.data?.message || 'Failed to onboard driver. Please check inputs.');
     }
   };
 
@@ -162,6 +168,7 @@ const DriversPage = () => {
   };
 
   const handleEditDriver = (driver) => {
+    setFormError('');
     setEditingDriver(driver);
     setFormData({
       full_name: `${driver.first_name} ${driver.last_name}`,
@@ -176,41 +183,46 @@ const DriversPage = () => {
       vendor_id: driver.vendor_id || '',
       emergency_contact_name: driver.emergency_contact_name || '', emergency_contact_phone: driver.emergency_contact_phone || '',
       guardian_name: driver.guardian_name || '', guardian_phone: driver.guardian_phone || '',
-      sponsor_name: driver.sponsor_name || '', sponsor_phone: driver.sponsor_phone || '', sponsor_address: driver.sponsor_address || ''
+      sponsor_name: driver.guarantor_name || driver.sponsor_name || '',
+      sponsor_phone: driver.guarantor_phone || driver.sponsor_phone || '',
+      sponsor_address: driver.guarantor_address || driver.sponsor_address || ''
     });
     setShowEditModal(true);
   };
 
   const handleUpdateDriver = async (e) => {
     e.preventDefault();
+    setFormError('');
     try {
       await api.put(`/admin/drivers/${editingDriver.id}`, formData);
-      alert('Driver updated successfully!');
+      toast.success('Driver updated successfully.');
       setShowEditModal(false);
       fetchDrivers();
     } catch (err) {
       console.error('Update driver error', err);
+      setFormError(err.response?.data?.message || 'Failed to update driver.');
     }
   };
 
-  const handleDeleteDriver = async (driverId) => {
-    if (!window.confirm("Are you sure?")) return;
+  const handleDeleteDriver = async (driver) => {
+    const ok = await confirm({
+      title: 'Remove this driver?',
+      message: `${driver.first_name || ''} ${driver.last_name || ''}`.trim() + ' will be permanently removed from the fleet. This cannot be undone.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await api.delete(`/admin/drivers/${driverId}`);
-      alert('Driver removed.');
+      await api.delete(`/admin/drivers/${driver.id}`);
+      toast.success('Driver removed.');
       fetchDrivers();
     } catch (err) {
       console.error('Delete driver error', err);
+      toast.error(err.response?.data?.message || 'Failed to remove driver.');
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading drivers..." />;
 
   const getStatusStyle = (status) => {
     switch (status?.toLowerCase()) {
@@ -227,9 +239,10 @@ const DriversPage = () => {
       {/* Onboard Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-2xl rounded-[40px] p-10 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Register New Driver</h3>
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-2xl rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Register New Driver</h3>
               <form onSubmit={handleOnboard} className="space-y-5">
+                 <FormError message={formError} />
                  <div className="grid grid-cols-2 gap-4">
                    <div className="space-y-2">
                       <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Full Name</label>
@@ -368,9 +381,9 @@ const DriversPage = () => {
       {/* Driver Details Modal */}
       {selectedDriver && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-[40px] p-10 shadow-2xl relative">
-              <button onClick={() => setSelectedDriver(null)} className="absolute top-6 right-6 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:text-white">✕</button>
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Driver Details</h3>
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+              <button onClick={() => setSelectedDriver(null)} aria-label="Close" className="absolute top-6 right-6 p-2 -m-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={18} /></button>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Driver Details</h3>
               <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300">
                 <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Full Name:</strong> <span className="text-slate-900 dark:text-white text-base">{selectedDriver.first_name} {selectedDriver.last_name}</span></p>
                 <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Username:</strong> {selectedDriver.username || 'N/A'}</p>
@@ -392,8 +405,7 @@ const DriversPage = () => {
       )}
 
       {/* Header */}
-      {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Drivers</h2>
           <p className="text-slate-500 text-sm">Manage your delivery personnel.</p>
@@ -402,7 +414,7 @@ const DriversPage = () => {
           <button onClick={handleExport} className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-lg flex items-center gap-2 text-sm font-medium hover:bg-slate-50 transition-colors">
             <Download size={16} /> Export
           </button>
-          <button onClick={() => setShowModal(true)} className="px-4 py-2 bg-primary-600 text-white rounded-lg flex items-center gap-2 text-sm font-bold hover:bg-primary-700 transition-colors">
+          <button onClick={() => { setFormError(''); setShowModal(true); }} className="px-4 py-2 bg-primary-600 text-white rounded-lg flex items-center gap-2 text-sm font-bold hover:bg-primary-700 transition-colors">
             <UserPlus size={16} /> Add Driver
           </button>
         </div>
@@ -415,7 +427,6 @@ const DriversPage = () => {
         <DriverStatCard title="Busy Deliveries" value={(drivers?.filter(d => d.status === 'busy').length || 0).toString()} icon={TrendingUp} trend="up" trendValue="In transit" colorClass="bg-indigo-600" />
       </div>
 
-      {/* List Container */}
       {/* List Container */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
@@ -456,8 +467,8 @@ const DriversPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-              {filteredDrivers.length > 0 ? (
-                filteredDrivers.map((d) => (
+              {pageItems.length > 0 ? (
+                pageItems.map((d) => (
                   <tr key={d.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
@@ -487,13 +498,13 @@ const DriversPage = () => {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => setSelectedDriver(d)} className="p-2 text-slate-400 hover:text-primary-600">
-                          <Star size={14} />
+                        <button onClick={() => setSelectedDriver(d)} className="p-2 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors" title="View Details">
+                          <Eye size={14} />
                         </button>
-                        <button onClick={() => handleEditDriver(d)} className="p-2 text-slate-400 hover:text-primary-600">
+                        <button onClick={() => handleEditDriver(d)} className="p-2 rounded-lg text-slate-400 hover:text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors" title="Edit Driver">
                           <Edit2 size={14} />
                         </button>
-                        <button onClick={() => handleDeleteDriver(d.id)} className="p-2 text-slate-400 hover:text-red-600">
+                        <button onClick={() => handleDeleteDriver(d)} className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors" title="Remove Driver">
                            <Trash2 size={14} />
                         </button>
                       </div>
@@ -502,8 +513,12 @@ const DriversPage = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="5" className="px-10 py-20 text-center text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest">
-                    No Data Available
+                  <td colSpan="5">
+                    <EmptyState
+                      icon={Truck}
+                      title="No drivers found"
+                      subtitle={searchTerm ? 'Try adjusting your search or filter.' : 'Register your first driver to build the fleet.'}
+                    />
                   </td>
                 </tr>
               )}
@@ -511,19 +526,15 @@ const DriversPage = () => {
           </table>
         </div>
 
-        <div className="px-10 py-6 flex items-center justify-between bg-slate-50 dark:bg-slate-900/20 border-t border-slate-200 dark:border-slate-800/40">
-           <p className="text-xs font-bold text-slate-600 uppercase tracking-widest">
-             Showing <span className="text-slate-600 dark:text-slate-400">{filteredDrivers.length}</span> of <span className="text-slate-600 dark:text-slate-400">{drivers.length}</span> drivers
-           </p>
-           <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">All records loaded</p>
-        </div>
+        <Pagination page={page} totalPages={totalPages} total={filteredDrivers.length} shown={pageItems.length} onChange={setPage} />
       </div>
       {/* Edit Modal */}
       {showEditModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-2xl rounded-[40px] p-10 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-6 font-manrope">Update Driver Profile</h3>
+           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-2xl rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Update Driver Profile</h3>
               <form onSubmit={handleUpdateDriver} className="space-y-5">
+                 <FormError message={formError} />
                  <div className="grid grid-cols-2 gap-4">
                    <div className="space-y-2">
                       <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Full Name</label>

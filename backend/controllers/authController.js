@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { OAuth2Client } = require('google-auth-library');
+const jwtSecret = require('../config/jwt');
 
 const googleOAuthClient = new OAuth2Client();
 
@@ -46,7 +47,7 @@ class AuthController {
 
     const token = jwt.sign(
       tokenPayload,
-      process.env.JWT_SECRET || 'your_jwt_secret_key_here',
+      jwtSecret,
       { expiresIn: '24h' }
     );
 

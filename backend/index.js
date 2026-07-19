@@ -12,9 +12,12 @@ const authRoutes = require('./routes/authRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const db = require('./config/db');
+const jwtSecret = require('./config/jwt');
 const DriverModel = require('./models/driverModel');
+const CustomerModel = require('./models/customerModel');
 const NotificationModel = require('./models/notificationModel');
 const DriverController = require('./controllers/driverController');
+const { authenticateToken, authorizeRole } = require('./middlewares/authMiddleware');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -22,10 +25,30 @@ const PORT = process.env.PORT || 5000;
 // ─── CORS ────────────────────────────────────────────────────────────────────
 const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174')
   .split(',').map((origin) => origin.trim()).filter(Boolean);
+const isPrivateNetworkHostname = (hostname = '') => (
+  /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  || /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+);
+const isAllowedOrigin = (origin) => {
+  if (configuredOrigins.includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? (
+        parsed.hostname === 'localhost'
+        || parsed.hostname === '127.0.0.1'
+        || isPrivateNetworkHostname(parsed.hostname)
+      )
+      : false;
+  } catch (error) {
+    return false;
+  }
+};
 const corsOptions = {
   origin(origin, callback) {
     // Native mobile clients do not send an Origin header.
-    if (!origin || configuredOrigins.includes(origin)) return callback(null, true);
+    if (!origin || isAllowedOrigin(origin)) return callback(null, true);
     if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
       return callback(null, true);
     }
@@ -75,11 +98,26 @@ const loginRateLimiter = (req, res, next) => {
 // ─── Body Parsers ─────────────────────────────────────────────────────────────
 app.use(bodyParser.json({ limit: '1mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '1mb' }));
+// Vendor KYC documents (NIRA ID, passport, business patent) contain sensitive personal
+// data — gate them behind auth before the general public static mount below.
+app.use(
+  '/uploads/vendor-documents',
+  authenticateToken,
+  authorizeRole('admin', 'vendor'),
+  express.static('uploads/vendor-documents')
+);
 app.use('/uploads', express.static('uploads'));
 
 app.use('/api/delivery-fee', lightweightRateLimiter);
 app.use('/api/delivery-zones', lightweightRateLimiter);
-app.use(['/api/auth/login', '/api/driver/login', '/api/vendor/login', '/api/admin/login'], loginRateLimiter);
+app.use([
+  '/api/auth/login',
+  '/api/auth/staff/login',
+  '/api/driver/login',
+  '/api/vendor/login',
+  '/api/admin/login',
+  '/api/customer/login',
+], loginRateLimiter);
 
 // ─── Public Checkout Delivery Fee Route ──────────────────────────────────────
 app.get('/api/delivery-fee', async (req, res) => {
@@ -170,7 +208,8 @@ app.use((req, res, next) => {
 app.use((err, req, res, next) => {
   console.error('[Server Error]', err.stack);
   const status = err.statusCode || 500;
-  res.status(status).json({ message: err.message || 'Internal Server Error', detail: err.message });
+  const message = status < 500 ? (err.message || 'Request failed') : 'Internal Server Error';
+  res.status(status).json({ message });
 });
 
 const server = app.listen(PORT, '0.0.0.0', () => {
@@ -182,6 +221,22 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 NotificationModel.ensureSchema()
   .then(() => console.log('[NOTIFICATIONS] Schema ready'))
   .catch((err) => console.error('[NOTIFICATIONS] Schema setup failed:', err.message));
+
+// Seed + load the centralized admin commission rate from the settings table.
+const { refreshCommissionRate, getCommissionPercent } = require('./config/commission');
+db.query(
+  `INSERT INTO settings (setting_key, setting_value)
+   VALUES ('commission_rate', ?)
+   ON DUPLICATE KEY UPDATE setting_key = setting_key`,
+  [String(getCommissionPercent())]
+)
+  .then(() => refreshCommissionRate(db))
+  .then((pct) => console.log(`[COMMISSION] Active admin commission rate: ${pct}%`))
+  .catch((err) => console.error('[COMMISSION] Rate init failed:', err.message));
+
+CustomerModel.ensureOrderSchema()
+  .then(() => console.log('[ORDERS] Schema ready'))
+  .catch((err) => console.error('[ORDERS] Schema setup failed:', err.message));
 
 // Ensure driver location columns exist on startup
 DriverController.ensureDriverLocationSchema(db)
@@ -238,13 +293,13 @@ io.use((socket, next) => {
     return next(new Error('Authentication error: Token missing'));
   }
   try {
-    const decoded = jwt.verify(token.replace('Bearer ', ''), process.env.JWT_SECRET || 'your_jwt_secret_key_here');
+    const decoded = jwt.verify(token.replace('Bearer ', ''), jwtSecret);
     socket.user = decoded;
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
       try {
-        const decoded = jwt.verify(token.replace('Bearer ', ''), process.env.JWT_SECRET || 'your_jwt_secret_key_here', { ignoreExpiration: true });
+        const decoded = jwt.verify(token.replace('Bearer ', ''), jwtSecret, { ignoreExpiration: true });
         const driverId = decoded?.driver_id || (decoded?.role === 'driver' ? decoded?.id : null);
         if (driverId) {
           DriverModel.markOffline(driverId)

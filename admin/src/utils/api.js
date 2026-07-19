@@ -1,9 +1,18 @@
 import axios from 'axios';
 
-const API_URL = 'http://localhost:5001/api';
+const resolveDefaultApiUrl = () => {
+  if (typeof window === 'undefined' || !window.location?.hostname) {
+    return 'http://localhost:5001/api';
+  }
+
+  return 'http://' + window.location.hostname + ':5001/api';
+};
+
+const API_URL = resolveDefaultApiUrl();
 
 const api = axios.create({
-  baseURL: API_URL,
+  baseURL: import.meta.env.VITE_API_URL || API_URL,
+  timeout: 20000,
 });
 
 api.interceptors.request.use((config) => {

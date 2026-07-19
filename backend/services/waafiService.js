@@ -1,27 +1,56 @@
 const crypto = require('crypto');
 const db = require('../config/db');
+const { ensureVendorSchema } = require('../utils/vendorSchema');
+const { decryptCredential } = require('../utils/credentialVault');
+const { getWaafiApiUrl, getWaafiTimeoutMs } = require('../config/waafi');
+const { maskSensitiveValue, redactSensitiveData } = require('../utils/sensitiveLog');
 
 const SUCCESS_CODE = '2001';
 
-function requiredConfig(vendorId) {
-  const merchantVendorId = Number(process.env.HURMOOD_VENDOR_ID || 1);
-  if (Number(vendorId) !== merchantVendorId) {
-    throw Object.assign(
-      new Error(`Hurmood merchant API is configured for vendor ${merchantVendorId}. This order belongs to vendor ${vendorId}.`),
-      { statusCode: 503 }
-    );
+async function ensureVendorWaafiSchema() {
+  // The shared schema guard also widens legacy VARCHAR API-key columns to TEXT,
+  // which is required for authenticated AES-GCM ciphertext.
+  await ensureVendorSchema();
+}
+
+async function requiredConfig(vendorId) {
+  await ensureVendorWaafiSchema();
+
+  const [vendors] = await db.query(
+    `SELECT id, business_name, name, waafi_merchant_uid, waafi_api_user_id, waafi_api_key, waafi_enabled
+     FROM vendors
+     WHERE id = ?`,
+    [vendorId]
+  );
+  const vendor = vendors[0];
+  if (!vendor) {
+    throw Object.assign(new Error('Vendor not found.'), { statusCode: 404 });
+  }
+
+  let decryptedApiKey = '';
+  try {
+    decryptedApiKey = decryptCredential(vendor.waafi_api_key);
+  } catch (error) {
+    const configurationError = new Error(`WAAFI credentials cannot be read for vendor ${vendor.id}.`);
+    configurationError.statusCode = 503;
+    configurationError.code = error.code;
+    throw configurationError;
   }
 
   const config = {
-    url: process.env.HURMOOD_API_URL || 'https://api.waafipay.net/asm',
-    merchantUid: process.env.HURMOOD_MERCHANT_UID,
-    apiUserId: process.env.HURMOOD_API_USER_ID,
-    apiKey: process.env.HURMOOD_API_KEY,
-    merchantVendorId,
+    url: getWaafiApiUrl(),
+    merchantUid: vendor.waafi_merchant_uid,
+    apiUserId: vendor.waafi_api_user_id,
+    apiKey: decryptedApiKey,
+    merchantVendorId: Number(vendor.id),
+    merchantName: vendor.business_name || vendor.name || `Vendor ${vendor.id}`,
   };
 
-  if (!config.merchantUid || !config.apiUserId || !config.apiKey) {
-    throw Object.assign(new Error('Hurmood merchant credentials are not configured properly.'), { statusCode: 503 });
+  if (!vendor.waafi_enabled || !config.merchantUid || !config.apiUserId || !config.apiKey) {
+    throw Object.assign(
+      new Error(`WAAFI credentials are not configured for vendor ${vendor.id} (${config.merchantName}).`),
+      { statusCode: 503 }
+    );
   }
   return config;
 }
@@ -62,18 +91,62 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
   if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
     throw Object.assign(new Error('Payment amount is invalid.'), { statusCode: 400 });
   }
-  const config = requiredConfig(vendorId);
+  const roundedAmount = Number(numericAmount.toFixed(2));
+  const normalizedCurrency = String(currency || 'USD').trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(normalizedCurrency)) {
+    throw Object.assign(new Error('Payment currency is invalid.'), { statusCode: 400 });
+  }
+  const config = await requiredConfig(vendorId);
   const accountNo = normalizeAccount(payerAccount);
   const safeIdempotencyKey = String(idempotencyKey || '').trim();
-  if (!safeIdempotencyKey || safeIdempotencyKey.length > 120) {
+  if (!safeIdempotencyKey || safeIdempotencyKey.length > 100) {
     throw Object.assign(new Error('A valid checkout request id is required.'), { statusCode: 400 });
   }
+
+  // Idempotency keys are globally unique in the database. Refuse to reuse one
+  // for a different customer, vendor, amount, or currency instead of treating
+  // an unrelated successful charge as payment for this checkout.
+  const [keyOwners] = await db.query(
+    `SELECT customer_id, vendor_id, amount, currency
+     FROM payment_attempts
+     WHERE idempotency_key = ?
+     LIMIT 1`,
+    [safeIdempotencyKey]
+  );
+  const keyOwner = keyOwners[0];
+  if (keyOwner && (
+    Number(keyOwner.customer_id) !== Number(customerId)
+    || Number(keyOwner.vendor_id) !== Number(vendorId)
+    || Number(keyOwner.amount) !== roundedAmount
+    || String(keyOwner.currency || '').toUpperCase() !== normalizedCurrency
+  )) {
+    throw Object.assign(
+      new Error('This checkout request id belongs to a different payment. Start a new checkout.'),
+      { statusCode: 409 }
+    );
+  }
+
   const [existingAttempts] = await db.query(
     `SELECT * FROM payment_attempts
-     WHERE customer_id = ? AND (idempotency_key = ? OR idempotency_key LIKE ?)
+     WHERE customer_id = ?
+       AND vendor_id = ?
+       AND (
+         idempotency_key = ?
+         OR LEFT(idempotency_key, CHAR_LENGTH(?) + 7) = CONCAT(?, ':retry-')
+       )
      ORDER BY id DESC`,
-    [customerId, safeIdempotencyKey, `${safeIdempotencyKey}:retry-%`]
+    [customerId, vendorId, safeIdempotencyKey, safeIdempotencyKey, safeIdempotencyKey]
   );
+  const mismatchedAttempt = existingAttempts.find((attempt) => (
+    Number(attempt.amount) !== roundedAmount
+    || String(attempt.currency || '').toUpperCase() !== normalizedCurrency
+  ));
+  if (mismatchedAttempt) {
+    throw Object.assign(
+      new Error('This checkout request id belongs to a different payment amount. Start a new checkout.'),
+      { statusCode: 409 }
+    );
+  }
   if (existingAttempts.length > 0) {
     const successfulAttempt = existingAttempts.find((attempt) => attempt.status === 'successful');
     if (successfulAttempt) {
@@ -85,23 +158,33 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
         invoiceId: successfulAttempt.invoice_id,
         transactionId: successfulAttempt.provider_transaction_id,
         responseCode: successfulAttempt.response_code,
-        status: 'successful'
+        status: 'successful',
+        cached: true,
+        existingOrderId: successfulAttempt.order_id || null,
       };
     }
     const pendingAttempt = existingAttempts.find((attempt) => attempt.status === 'initiated' || attempt.status === 'unknown');
     if (pendingAttempt) {
       console.log(`[HURMOOD] Existing unresolved payment attempt: attemptId=${pendingAttempt.id}`);
-      throw Object.assign(
-        new Error('The previous payment result is still unknown. Please wait a moment before retrying.'),
-        { statusCode: 409, responseCode: pendingAttempt.response_code }
-      );
+      const error = new Error('The previous payment result is still unknown. Please wait a moment before retrying.');
+      error.statusCode = 409;
+      error.responseCode = pendingAttempt.response_code;
+      error.pendingAttempt = {
+        id: pendingAttempt.id,
+        requestId: pendingAttempt.request_id,
+        referenceId: pendingAttempt.reference_id,
+        invoiceId: pendingAttempt.invoice_id,
+        transactionId: pendingAttempt.provider_transaction_id,
+        responseCode: pendingAttempt.response_code,
+        status: pendingAttempt.status,
+      };
+      throw error;
     }
   }
   const suffix = `${Date.now()}${crypto.randomInt(1000, 9999)}`;
   const requestId = suffix;
   const referenceId = `LPG-${customerId}-${suffix}`;
   const invoiceId = `INV-${vendorId}-${suffix}`;
-  const roundedAmount = Number(numericAmount.toFixed(2));
   const attemptIdempotencyKey = existingAttempts.length > 0
     ? `${safeIdempotencyKey}:retry-${existingAttempts.length + 1}`.slice(0, 120)
     : safeIdempotencyKey;
@@ -111,7 +194,7 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
       (customer_id, vendor_id, provider, idempotency_key, request_id, reference_id, invoice_id, payer_account, amount, currency, status)
      VALUES (?, ?, 'waafi', ?, ?, ?, ?, ?, ?, ?, 'initiated')`,
     [customerId, vendorId, attemptIdempotencyKey, requestId, referenceId, invoiceId,
-     `${'*'.repeat(Math.max(0, accountNo.length - 4))}${accountNo.slice(-4)}`, roundedAmount, currency]
+     `${'*'.repeat(Math.max(0, accountNo.length - 4))}${accountNo.slice(-4)}`, roundedAmount, normalizedCurrency]
   );
 
   const payload = {
@@ -130,13 +213,13 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
         referenceId,
         invoiceId,
         amount: roundedAmount,
-        currency,
+        currency: normalizedCurrency,
         description: String(description || 'LPG delivery payment').slice(0, 120),
       },
     },
   };
 
-  console.log(`[HURMOOD] Initiating payment: vendor=${config.merchantVendorId}, merchant=${config.merchantUid}, attemptId=${attempt.insertId}, referenceId=${referenceId}, account=${accountNo}, amount=${roundedAmount} ${currency}`);
+  console.log(`[HURMOOD] Initiating payment: vendor=${config.merchantVendorId}, merchant=${maskSensitiveValue(config.merchantUid)}, attemptId=${attempt.insertId}, referenceId=${referenceId}, account=${maskSensitiveValue(accountNo)}, amount=${roundedAmount} ${normalizedCurrency}`);
 
   let responseBody;
   try {
@@ -144,7 +227,7 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(Number(process.env.HURMOOD_TIMEOUT_MS || 30000)),
+      signal: AbortSignal.timeout(getWaafiTimeoutMs()),
     });
     const text = await response.text();
     try { responseBody = JSON.parse(text); } catch (_) { responseBody = { responseCode: String(response.status), responseMsg: text.slice(0, 200) }; }
@@ -165,18 +248,18 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
   const responseMessage = clarifyDeclineMessage(
     responseBody?.responseMsg || responseBody?.responseMessage || 'Payment response received',
     roundedAmount,
-    currency,
+    normalizedCurrency,
     responseCode
   );
   const transactionId = providerTransactionId(responseBody);
   const successful = responseCode === SUCCESS_CODE;
   
-  console.log(`[HURMOOD] Response: code=${responseCode}, transactionId=${transactionId}, successful=${successful}, message=${responseMessage}`);
+  console.log(`[HURMOOD] Response: code=${responseCode}, transactionId=${transactionId}, successful=${successful}`);
   
   await db.query(
     `UPDATE payment_attempts SET response_code = ?, response_message = ?, provider_transaction_id = ?,
      status = ?, raw_response = ? WHERE id = ?`,
-    [responseCode, responseMessage.slice(0, 255), transactionId, successful ? 'successful' : 'failed', JSON.stringify(responseBody), attempt.insertId]
+    [responseCode, responseMessage.slice(0, 255), transactionId, successful ? 'successful' : 'failed', JSON.stringify(redactSensitiveData(responseBody)), attempt.insertId]
   );
 
   if (!successful) {
@@ -199,7 +282,21 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
 
 async function attachOrder(attemptId, orderId) {
   if (!attemptId) return;
-  await db.query('UPDATE payment_attempts SET order_id = ? WHERE id = ?', [orderId, attemptId]);
+  const [result] = await db.query(
+    `UPDATE payment_attempts
+     SET order_id = ?
+     WHERE id = ? AND (order_id IS NULL OR order_id = ?)`,
+    [orderId, attemptId, orderId]
+  );
+  if (result.affectedRows > 0) return;
+
+  const [attempts] = await db.query('SELECT order_id FROM payment_attempts WHERE id = ?', [attemptId]);
+  if (attempts.length === 0) {
+    throw Object.assign(new Error('Payment attempt not found.'), { statusCode: 404 });
+  }
+  if (Number(attempts[0].order_id) !== Number(orderId)) {
+    throw Object.assign(new Error('Payment attempt is already attached to another order.'), { statusCode: 409 });
+  }
 }
 
 module.exports = { purchase, attachOrder, normalizeAccount };

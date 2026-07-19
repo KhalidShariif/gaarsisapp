@@ -1,18 +1,17 @@
 import React from 'react';
 import api from '../utils/api';
-import { 
-  Save, 
-  RefreshCw, 
-  Shield, 
-  Bell, 
-  Smartphone, 
-  Globe, 
+import {
+  Save,
+  RefreshCw,
+  Shield,
+  Bell,
+  Percent,
+  Globe,
   CreditCard,
   Mail,
-  Lock,
-  Eye,
-  EyeOff
+  Lock
 } from 'lucide-react';
+import { useToast, Toggle, PageLoader } from '../components/ui';
 
 const SettingGroup = ({ title, description, children }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
@@ -46,9 +45,10 @@ const SettingItem = ({ label, description, children, icon: Icon }) => (
 );
 
 const SettingsPage = () => {
+  const toast = useToast();
   const [settings, setSettings] = React.useState({
-    app_name: 'SwiftFuel',
-    support_email: 'support@swiftfuel.com',
+    app_name: 'FuelDirect',
+    support_email: 'support@fueldirect.com',
     payout_frequency: 'weekly',
     min_payout_amount: '50',
     tax_rate: '10',
@@ -85,11 +85,11 @@ const SettingsPage = () => {
     setSaving(true);
     try {
       await api.post('/admin/settings', { settings });
-      alert('Settings synchronized with production database successfully!');
+      toast.success('Settings saved successfully.');
       fetchSettings();
     } catch (err) {
       console.error('Save error', err);
-      alert(err.response?.data?.message || 'Network error during synchronization.');
+      toast.error(err.response?.data?.message || 'Failed to save settings.');
     } finally {
       setSaving(false);
     }
@@ -99,14 +99,7 @@ const SettingsPage = () => {
     setSettings(prev => ({ ...prev, [key]: value }));
   };
 
-  if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
-        <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"></div>
-        <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Loading Configuration...</p>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading configuration..." />;
 
   const tabs = [
     { id: 'general', label: 'General', icon: Globe },
@@ -205,10 +198,10 @@ const SettingsPage = () => {
                 />
               </div>
             </SettingItem>
-            <SettingItem 
-              label="Platform Tax Rate (%)" 
+            <SettingItem
+              label="Platform Tax Rate (%)"
               description="Percentage taken from each transaction as platform service fee."
-              icon={Smartphone}
+              icon={Percent}
             >
               <input 
                 type="number" 
@@ -244,17 +237,11 @@ const SettingsPage = () => {
               description="Require an additional verification step for all administrative logins."
               icon={Shield}
             >
-              <div className="flex items-center gap-3">
-                <div 
-                  onClick={() => updateSetting('two_factor_auth', settings.two_factor_auth === 'true' ? 'false' : 'true')}
-                  className={`w-12 h-6 rounded-full relative cursor-pointer border transition-all ${settings.two_factor_auth === 'true' ? 'bg-primary-600/20 border-primary-500/30' : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700'}`}
-                >
-                  <div className={`absolute top-1 w-4 h-4 rounded-full transition-all ${settings.two_factor_auth === 'true' ? 'right-1 bg-primary-500' : 'left-1 bg-slate-500'}`} />
-                </div>
-                <span className={`text-[10px] font-bold uppercase tracking-widest ${settings.two_factor_auth === 'true' ? 'text-primary-500' : 'text-slate-500'}`}>
-                  {settings.two_factor_auth === 'true' ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
+              <Toggle
+                label="Two-Factor Authentication"
+                checked={settings.two_factor_auth === 'true'}
+                onChange={(v) => updateSetting('two_factor_auth', String(v))}
+              />
             </SettingItem>
           </SettingGroup>
         )}
@@ -266,34 +253,22 @@ const SettingsPage = () => {
               description="Send automated emails for orders, payouts, and system alerts."
               icon={Mail}
             >
-              <div className="flex items-center gap-3">
-                <div 
-                   onClick={() => updateSetting('email_notifications', settings.email_notifications === 'true' ? 'false' : 'true')}
-                   className={`w-12 h-6 rounded-full relative cursor-pointer border transition-all ${settings.email_notifications === 'true' ? 'bg-primary-600/20 border-primary-500/30' : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700'}`}
-                >
-                  <div className={`absolute top-1 w-4 h-4 rounded-full transition-all ${settings.email_notifications === 'true' ? 'right-1 bg-primary-500' : 'left-1 bg-slate-500'}`} />
-                </div>
-                <span className={`text-[10px] font-bold uppercase tracking-widest ${settings.email_notifications === 'true' ? 'text-primary-500' : 'text-slate-500'}`}>
-                   {settings.email_notifications === 'true' ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
+              <Toggle
+                label="Email Notifications"
+                checked={settings.email_notifications === 'true'}
+                onChange={(v) => updateSetting('email_notifications', String(v))}
+              />
             </SettingItem>
             <SettingItem 
               label="Browser Push Alerts" 
               description="Show real-time notifications even when the dashboard is in the background."
               icon={Bell}
             >
-               <div className="flex items-center gap-3">
-                <div 
-                   onClick={() => updateSetting('browser_push', settings.browser_push === 'true' ? 'false' : 'true')}
-                   className={`w-12 h-6 rounded-full relative cursor-pointer border transition-all ${settings.browser_push === 'true' ? 'bg-primary-600/20 border-primary-500/30' : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700'}`}
-                >
-                  <div className={`absolute top-1 w-4 h-4 rounded-full transition-all ${settings.browser_push === 'true' ? 'right-1 bg-primary-500' : 'left-1 bg-slate-500'}`} />
-                </div>
-                <span className={`text-[10px] font-bold uppercase tracking-widest ${settings.browser_push === 'true' ? 'text-primary-500' : 'text-slate-500'}`}>
-                   {settings.browser_push === 'true' ? 'Enabled' : 'Disabled'}
-                </span>
-              </div>
+              <Toggle
+                label="Browser Push Alerts"
+                checked={settings.browser_push === 'true'}
+                onChange={(v) => updateSetting('browser_push', String(v))}
+              />
             </SettingItem>
           </SettingGroup>
         )}

@@ -1,59 +1,55 @@
 import axios from 'axios';
+import { getToken, clearSession } from './auth';
 
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001/api';
+const resolveDefaultApiUrl = () => {
+  if (typeof window === 'undefined' || !window.location?.hostname) {
+    return 'http://localhost:5001/api';
+  }
+  return 'http://' + window.location.hostname + ':5001/api';
+};
+
+// Centralized, environment-configurable API base URL.
+export const API_URL = import.meta.env.VITE_API_URL || resolveDefaultApiUrl();
 export const SOCKET_URL = API_URL.replace(/\/api\/?$/, '');
 
 const api = axios.create({
   baseURL: API_URL,
+  timeout: 20000,
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('vendor_token');
-  const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
-  const vendorId = user?.id || 'UNAUTHENTICATED';
-  
+  const token = getToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
-  
-  console.log(`[DEBUG] API Request - VendorID: ${vendorId} | Method: ${config.method?.toUpperCase()} | URL: ${config.url}`);
   return config;
 });
 
 api.interceptors.response.use(
-  (response) => {
-    const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
-    const vendorId = user?.id || 'UNAUTHENTICATED';
-    
-    console.log(`[DEBUG] API Response Success - VendorID: ${vendorId} | URL: ${response.config.url} | Status: ${response.status}`);
-    return response;
-  },
+  (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
-    const vendorId = user?.id || 'UNAUTHENTICATED';
-    
-    console.error(`[DEBUG] API Response Error - VendorID: ${vendorId} | URL: ${originalRequest?.url} | Status: ${error.response?.status} | Error:`, error.response?.data || error.message);
+    const status = error.response?.status;
 
-    if (error.response && (error.response.status === 401 || error.response.status === 403)) {
-      localStorage.removeItem('vendor_token');
-      localStorage.removeItem('vendor_user');
-      window.location.href = '/login';
+    // Unauthorized / forbidden → clear session and bounce to the unified login.
+    if (status === 401 || status === 403) {
+      clearSession();
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
       return Promise.reject(error);
     }
-    
-    // Retry failed API calls once
-    if (originalRequest && !originalRequest._retry) {
+
+    // Retry a failed request once (network blips), but never retry auth failures.
+    if (originalRequest && !originalRequest._retry && !status) {
       originalRequest._retry = true;
-      console.warn(`[RETRY] Retrying API request once for URL: ${originalRequest.url}`);
       try {
         return await api(originalRequest);
       } catch (retryErr) {
-        console.error(`[RETRY FAILED] Retry failed for URL: ${originalRequest.url}`, retryErr.response?.data || retryErr.message);
         return Promise.reject(retryErr);
       }
     }
-    
+
     return Promise.reject(error);
   }
 );
