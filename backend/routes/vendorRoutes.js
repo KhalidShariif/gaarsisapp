@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const VendorController = require('../controllers/vendorController');
 const CarWashController = require('../controllers/carWashController');
+const ReportController = require('../controllers/reportController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 const multer = require('multer');
 const path = require('path');
@@ -113,6 +114,10 @@ router.get('/purchases', VendorController.getPurchases);
 router.get('/inventory', VendorController.getInventory);
 router.get('/deliveries/tracking', VendorController.getDeliveriesTracking);
 router.get('/deliveries', VendorController.getDeliveries);
+// Report generator (must be declared before the fixed-period report routes)
+router.get('/reports/types', ReportController.listTypes);
+router.get('/reports/generate', ReportController.vendorGenerate);
+
 router.get('/reports/daily', VendorController.getDailyReport);
 router.get('/reports/weekly', VendorController.getWeeklyReport);
 router.get('/reports/monthly', VendorController.getMonthlyReport);

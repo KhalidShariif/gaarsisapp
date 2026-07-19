@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const AdminController = require('../controllers/adminController');
+const ReportController = require('../controllers/reportController');
 const { authenticateToken, authorizeAdmin } = require('../middlewares/authMiddleware');
 
 // Public Routes
@@ -67,5 +68,9 @@ router.post('/notifications/mark-all-read', AdminController.markAllNotifications
 router.get('/delivery-zones', AdminController.getAllDeliveryZones);
 router.put('/delivery-zones/:id', AdminController.updateDeliveryZone);
 router.delete('/delivery-zones/:id', AdminController.deleteDeliveryZone);
+
+// Report generator — admin may report on any vendor via ?vendorId=
+router.get('/reports/types', ReportController.listTypes);
+router.get('/reports/generate', ReportController.adminGenerate);
 
 module.exports = router;

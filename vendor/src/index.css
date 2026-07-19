@@ -48,6 +48,41 @@
   }
 }
 
+/* ─── Report printing (Print / Save-as-PDF) ─────────────────────────────────
+   Hides app chrome so only the generated report is printed. */
+@media print {
+  .no-print,
+  aside,
+  header {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  #report-output {
+    margin: 0 !important;
+  }
+  #report-output table {
+    page-break-inside: auto;
+  }
+  #report-output tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  #report-output thead {
+    display: table-header-group;
+  }
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+}
+
+@keyframes reportLoading {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
 @layer components {
   @media (max-width: 767px) {
     table {

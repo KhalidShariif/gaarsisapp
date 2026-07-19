@@ -37,7 +37,8 @@ import VendorOrders from './pages/vendor/OrdersList';
 import VendorDeliveries from './pages/vendor/DeliveryTracking';
 import VendorDrivers from './pages/vendor/DriversFleetManagement';
 import VendorSuppliers from './pages/vendor/SuppliersDirectory';
-import VendorReports from './pages/vendor/ReportsAnalytics';
+import VendorReports from './pages/vendor/ReportGenerator';
+import VendorAnalytics from './pages/vendor/ReportsAnalytics';
 import VendorReviews from './pages/vendor/CustomerReviews';
 import VendorZones from './pages/vendor/DeliveryZones';
 import VendorOffers from './pages/vendor/OffersPromotions';
@@ -101,6 +102,7 @@ function App() {
                     <Route path="drivers_fleet_management" element={<VendorDrivers />} />
                     <Route path="suppliers_directory" element={<VendorSuppliers />} />
                     <Route path="reports_analytics" element={<VendorReports />} />
+                    <Route path="analytics" element={<VendorAnalytics />} />
                     <Route path="customer_reviews" element={<VendorReviews />} />
                     <Route path="delivery_zones" element={<VendorZones />} />
                     <Route path="offers_promotions" element={<VendorOffers />} />
