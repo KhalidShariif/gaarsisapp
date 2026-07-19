@@ -28,8 +28,8 @@ const TONES = {
   slate: 'bg-slate-100 text-slate-600',
 };
 
-export const StatCard = ({ icon: Icon, label, value, sub, tone = 'blue' }) => (
-  <div className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/20 shadow-sm flex flex-col justify-between min-h-[104px] transition-shadow hover:shadow-md">
+export const StatCard = ({ icon: Icon, label, value, sub, tone = 'blue', className = '' }) => (
+  <div className={`bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/20 shadow-sm flex flex-col justify-between min-h-[104px] transition-shadow hover:shadow-md ${className}`}>
     <div className={`w-8 h-8 rounded-full flex items-center justify-center ${TONES[tone] || TONES.blue}`}>
       {Icon && <Icon size={16} />}
     </div>

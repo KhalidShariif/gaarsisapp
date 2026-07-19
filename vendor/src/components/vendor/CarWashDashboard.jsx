@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   CalendarClock, ClipboardList, Clock3, CheckCircle2, XCircle, Loader2, Users,
-  UserCheck, Banknote, Timer, Star, Sparkles, Droplets
+  UserCheck, Banknote, Droplets
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
@@ -66,8 +66,10 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
         accent="bg-blue-600 shadow-blue-600/20"
       />
 
-      {/* Booking stat cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+      {/* Stat cards — 11 cards laid out so every row fills completely.
+          The last card spans 2 columns, giving 12 units, which divides evenly
+          at 2 / 3 / 4 / 6 columns, so there are no empty cells on any screen. */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         <StatCard icon={ClipboardList} tone="slate" label="Total Bookings" value={num(stats.total_bookings)} />
         <StatCard icon={CalendarClock} tone="blue" label="Today" value={num(stats.today_bookings)} sub="Created today" />
         <StatCard icon={Clock3} tone="amber" label="Pending" value={num(stats.pending_bookings)} />
@@ -75,22 +77,16 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
         <StatCard icon={Loader2} tone="sky" label="In Progress" value={num(stats.in_progress_jobs)} sub="Assigned / washing" />
         <StatCard icon={CheckCircle2} tone="green" label="Completed" value={num(stats.completed_jobs)} />
         <StatCard icon={XCircle} tone="red" label="Cancelled" value={num(stats.cancelled_jobs)} />
-      </div>
-
-      {/* Workers + revenue + service quality */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
         <StatCard icon={Users} tone="indigo" label="Active Workers" value={num(stats.active_workers)} />
         <StatCard icon={UserCheck} tone="green" label="Available" value={num(stats.available_workers)} />
         <StatCard icon={Loader2} tone="amber" label="Busy" value={num(stats.busy_workers)} />
-        <StatCard icon={Banknote} tone="green" label="Revenue Today" value={money(stats.revenue_today)} />
-        <StatCard icon={Banknote} tone="blue" label="Weekly Revenue" value={money(stats.revenue_week)} />
-        <StatCard icon={Banknote} tone="indigo" label="Monthly Revenue" value={money(stats.revenue_month)} />
-        <StatCard icon={Timer} tone="sky" label="Avg Service Time" value={`${stats.avg_service_minutes}m`} />
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard icon={Star} tone="amber" label="Satisfaction" value={`${stats.satisfaction_rating || 0} / 5`} sub="Avg rating" />
-        <StatCard icon={Sparkles} tone="blue" label="Services" value={num(stats.total_services)} sub="In catalog" />
+        <StatCard
+          icon={Banknote}
+          tone="green"
+          label="Revenue Today"
+          value={money(stats.revenue_today)}
+          className="col-span-2"
+        />
       </div>
 
       {/* Charts */}
