@@ -28,24 +28,12 @@ class CarWashController {
   static async getDashboard(req, res) {
     try {
       const vendorId = await resolveVendor(req);
-      const [stats, charts, recent, services, addons, vehicleTypes] = await Promise.all([
+      const [stats, charts, recent] = await Promise.all([
         CarWashModel.getDashboardStats(vendorId),
         CarWashModel.getCharts(vendorId),
         CarWashModel.recentBookings(vendorId),
-        CarWashModel.listServices(vendorId),
-        CarWashModel.listAddons(vendorId),
-        CarWashModel.listVehicleTypes(vendorId),
       ]);
-      // Car wash has no physical stock — its "inventory" is the sellable catalog.
-      res.json({
-        success: true,
-        data: {
-          stats,
-          charts,
-          recent_bookings: recent,
-          inventory: { services, addons, vehicle_types: vehicleTypes },
-        },
-      });
+      res.json({ success: true, data: { stats, charts, recent_bookings: recent } });
     } catch (err) { fail(res, err); }
   }
 

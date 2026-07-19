@@ -117,18 +117,6 @@ export const StockStatusBadge = ({ status }) => {
   );
 };
 
-export const AvailabilityBadge = ({ available }) => (
-  <span
-    className="px-2.5 py-1 font-semibold text-[10px] rounded-full uppercase tracking-wide whitespace-nowrap"
-    style={{
-      backgroundColor: `${available ? GREEN : RED}1a`,
-      color: available ? GREEN : RED,
-    }}
-  >
-    {available ? 'Available' : 'Unavailable'}
-  </span>
-);
-
 export const DashboardLoading = ({ label = 'Loading dashboard…' }) => (
   <div className="flex items-center justify-center py-20 text-on-surface-variant font-bold uppercase tracking-widest gap-2">
     <Loader2 className="animate-spin" size={18} /> {label}

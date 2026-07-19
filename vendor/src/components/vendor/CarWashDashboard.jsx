@@ -10,7 +10,7 @@ import {
 import api from '../../utils/api';
 import {
   StatCard, ChartCard, TableCard, DashboardLoading, DashboardError,
-  ModuleHeader, AvailabilityBadge, money, num, dayLabel, BLUE, GREEN,
+  ModuleHeader, money, num, dayLabel, BLUE, GREEN,
 } from './dashboardUi';
 
 const STATUS_COLORS = {
@@ -55,7 +55,6 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
   if (error) return <DashboardError message={error} onRetry={load} />;
 
   const { stats, charts, recent_bookings: recent } = data;
-  const inventory = data.inventory || { services: [], addons: [], vehicle_types: [] };
 
   return (
     <section className="space-y-6">
@@ -90,7 +89,6 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard icon={Banknote} tone="green" label="Total Revenue" value={money(stats.revenue_total)} sub="All completed" />
         <StatCard icon={Star} tone="amber" label="Satisfaction" value={`${stats.satisfaction_rating || 0} / 5`} sub="Avg rating" />
         <StatCard icon={Sparkles} tone="blue" label="Services" value={num(stats.total_services)} sub="In catalog" />
       </div>
@@ -163,67 +161,6 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
-      </div>
-
-      {/* Car Wash inventory — the sellable catalog (no physical stock for this module) */}
-      <div className="space-y-4">
-        <h3 className="text-sm font-bold font-headline text-on-surface uppercase tracking-wider">
-          Car Wash Inventory
-        </h3>
-
-        <TableCard
-          title="Services"
-          headers={['Service', 'Price', 'Duration', 'Availability', 'Status']}
-          emptyLabel="No services in your catalog yet"
-          rows={inventory.services.map((s) => (
-            <tr key={s.id} className="hover:bg-surface-container-low/30 transition-colors">
-              <td className="py-3 px-5 font-medium">
-                {s.name}
-                {s.description && (
-                  <span className="block text-[11px] text-on-surface-variant/70 font-normal">{s.description}</span>
-                )}
-              </td>
-              <td className="py-3 px-5 font-bold">{money(s.base_price)}</td>
-              <td className="py-3 px-5">{num(s.estimated_minutes)} min</td>
-              <td className="py-3 px-5"><AvailabilityBadge available={Boolean(s.is_available)} /></td>
-              <td className="py-3 px-5">
-                <span className={`px-2.5 py-1 font-semibold text-[10px] rounded-full uppercase tracking-wide ${
-                  s.status === 'active' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'
-                }`}>
-                  {s.status}
-                </span>
-              </td>
-            </tr>
-          ))}
-        />
-
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <TableCard
-            title="Add-ons"
-            headers={['Add-on', 'Price', 'Duration', 'Availability']}
-            emptyLabel="No add-ons yet"
-            rows={inventory.addons.map((a) => (
-              <tr key={a.id} className="hover:bg-surface-container-low/30 transition-colors">
-                <td className="py-3 px-5 font-medium">{a.name}</td>
-                <td className="py-3 px-5 font-bold">{money(a.price)}</td>
-                <td className="py-3 px-5">{num(a.duration_minutes)} min</td>
-                <td className="py-3 px-5"><AvailabilityBadge available={Boolean(a.is_available)} /></td>
-              </tr>
-            ))}
-          />
-
-          <TableCard
-            title="Vehicle Type Pricing"
-            headers={['Vehicle Type', 'Extra Price']}
-            emptyLabel="No vehicle types configured"
-            rows={inventory.vehicle_types.map((v) => (
-              <tr key={v.id} className="hover:bg-surface-container-low/30 transition-colors">
-                <td className="py-3 px-5 font-medium">{v.name}</td>
-                <td className="py-3 px-5 font-bold">+{money(v.extra_price)}</td>
-              </tr>
-            ))}
-          />
-        </div>
       </div>
 
       {/* Tables */}
