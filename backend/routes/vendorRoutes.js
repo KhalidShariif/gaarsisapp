@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const VendorController = require('../controllers/vendorController');
+const CarWashController = require('../controllers/carWashController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 const multer = require('multer');
 const path = require('path');
@@ -147,5 +148,35 @@ router.post('/delivery-zones', VendorController.createDeliveryZone);
 router.get('/delivery-zones', VendorController.getDeliveryZones);
 router.put('/delivery-zones/:id', VendorController.updateDeliveryZone);
 router.delete('/delivery-zones/:id', VendorController.deleteDeliveryZone);
+
+// ─── Per-business-module dashboard stats (gas / petrol / spare_parts) ─────────
+router.get('/module-stats', CarWashController.getModuleStats);
+
+// ─── Car Wash module (separate booking system for Car Wash vendors) ───────────
+router.get('/car-wash/dashboard', CarWashController.getDashboard);
+
+router.get('/car-wash/services', CarWashController.listServices);
+router.post('/car-wash/services', CarWashController.createService);
+router.put('/car-wash/services/:id', CarWashController.updateService);
+router.delete('/car-wash/services/:id', CarWashController.deleteService);
+
+router.get('/car-wash/addons', CarWashController.listAddons);
+router.post('/car-wash/addons', CarWashController.createAddon);
+router.put('/car-wash/addons/:id', CarWashController.updateAddon);
+router.delete('/car-wash/addons/:id', CarWashController.deleteAddon);
+
+router.get('/car-wash/vehicle-types', CarWashController.listVehicleTypes);
+router.post('/car-wash/vehicle-types', CarWashController.createVehicleType);
+router.put('/car-wash/vehicle-types/:id', CarWashController.updateVehicleType);
+router.delete('/car-wash/vehicle-types/:id', CarWashController.deleteVehicleType);
+
+router.get('/car-wash/workers', CarWashController.listWorkers);
+router.post('/car-wash/workers', CarWashController.createWorker);
+router.put('/car-wash/workers/:id', CarWashController.updateWorker);
+router.delete('/car-wash/workers/:id', CarWashController.deleteWorker);
+
+router.get('/car-wash/bookings', CarWashController.listBookings);
+router.post('/car-wash/bookings', CarWashController.createBooking);
+router.patch('/car-wash/bookings/:id/status', CarWashController.updateBookingStatus);
 
 module.exports = router;
