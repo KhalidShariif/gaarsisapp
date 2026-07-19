@@ -373,7 +373,6 @@ const Settings = () => {
                     <Field id="contact_name" label="Contact Name" value={formData.contact_name} onChange={handleChange} placeholder="Enter contact person name" />
                     <Field id="phone" label="Phone" value={formData.phone} onChange={handleChange} placeholder="Business phone number" />
                     <Field id="logo_url" label="Logo URL" value={formData.logo_url} onChange={handleChange} placeholder="/uploads/vendor-logos/logo.png" />
-                    <Field id="business_type" label="Business Type" value={formData.business_type} onChange={handleChange} placeholder="Fuel, Gas, Spare Parts..." />
                   </div>
                 </section>
               )}

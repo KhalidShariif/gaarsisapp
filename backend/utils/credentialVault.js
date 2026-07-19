@@ -23,7 +23,15 @@ function getEncryptionKey() {
 }
 
 function getDecryptionKeys() {
-  const secrets = [process.env.SETTINGS_ENCRYPTION_KEY, process.env.JWT_SECRET]
+  const previousSecrets = String(process.env.SETTINGS_ENCRYPTION_KEY_PREVIOUS || '')
+    .split(',')
+    .map((secret) => secret.trim())
+    .filter(Boolean);
+  const secrets = [
+    process.env.SETTINGS_ENCRYPTION_KEY,
+    ...previousSecrets,
+    process.env.JWT_SECRET,
+  ]
     .map((secret) => String(secret || ''))
     .filter(Boolean);
 

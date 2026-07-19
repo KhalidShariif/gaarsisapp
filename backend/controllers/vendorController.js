@@ -34,13 +34,12 @@ const getUploadedDocumentPath = (file) => {
   return `/uploads/vendor-documents/${file.filename}`;
 };
 
-const formatList = (items = []) => {
-  const filtered = items.filter(Boolean);
-  if (filtered.length === 0) return '';
-  if (filtered.length === 1) return filtered[0];
-  if (filtered.length === 2) return `${filtered[0]} and ${filtered[1]}`;
-  return `${filtered.slice(0, -1).join(', ')}, and ${filtered[filtered.length - 1]}`;
-};
+const ALLOWED_VENDOR_BUSINESS_TYPES = new Set([
+  'Petrol Station',
+  'Gas Depot',
+  'Spare Parts Shop',
+  'Car Wash',
+]);
 
 class VendorController {
 
@@ -1707,10 +1706,10 @@ class VendorController {
       contact_name,
       address,
       business_types,
+      identity_document_type,
       waafi_merchant_uid,
       waafi_api_user_id,
       waafi_api_key,
-      waafi_enabled,
     } = req.body;
 
     const files = req.files || {};
@@ -1718,54 +1717,88 @@ class VendorController {
     const patentDocument = files.government_patent_document?.[0];
     const passportDocument = files.passport_document?.[0];
     const selectedBusinessTypes = parseBusinessTypes(business_types);
-    const nira_id = getUploadedDocumentPath(niraDocument);
+    const normalizedIdentityDocumentType = String(identity_document_type || '').trim().toLowerCase();
+    const hasValidIdentityDocumentType = ['nira', 'passport'].includes(normalizedIdentityDocumentType);
+    const nira_id = normalizedIdentityDocumentType === 'nira'
+      ? getUploadedDocumentPath(niraDocument)
+      : null;
     const government_patent = getUploadedDocumentPath(patentDocument);
-    const passport_number = getUploadedDocumentPath(passportDocument);
+    const passport_number = normalizedIdentityDocumentType === 'passport'
+      ? getUploadedDocumentPath(passportDocument)
+      : null;
     const normalizedMerchantUid = String(waafi_merchant_uid || '').trim();
     const normalizedApiUserId = String(waafi_api_user_id || '').trim();
     const normalizedApiKey = String(waafi_api_key || '').trim();
+    const normalizedName = String(name || '').trim();
+    const normalizedOwnerName = String(contact_name || '').trim();
+    const normalizedAddress = String(address || '').trim();
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const normalizedPhone = String(phone || '').trim();
+    const rawPassword = String(password || '');
     const hasAnyWaafiField = Boolean(normalizedMerchantUid || normalizedApiUserId || normalizedApiKey);
     const hasAllWaafiFields = Boolean(normalizedMerchantUid && normalizedApiUserId && normalizedApiKey);
-    const isWaafiEnabled = waafi_enabled === true || waafi_enabled === 'true' || waafi_enabled === '1' || waafi_enabled === 1 || hasAllWaafiFields;
+    const isWaafiEnabled = hasAllWaafiFields;
+    const hasValidBusinessTypes = selectedBusinessTypes.length > 0
+      && selectedBusinessTypes.length <= ALLOWED_VENDOR_BUSINESS_TYPES.size
+      && selectedBusinessTypes.every((type) => ALLOWED_VENDOR_BUSINESS_TYPES.has(type));
+    const hasValidPassword = rawPassword.length >= 10
+      && rawPassword.length <= 72
+      && /[A-Za-z]/.test(rawPassword)
+      && /\d/.test(rawPassword);
+    const hasSafeMerchantUid = !normalizedMerchantUid.includes('\n') && normalizedMerchantUid.length <= 120;
+    const hasSafeApiUserId = !normalizedApiUserId.includes('\n') && normalizedApiUserId.length <= 120;
+    const hasSafeApiKey = !normalizedApiKey.includes('\n') && normalizedApiKey.length <= 1024;
 
-    const missingFields = [];
-    if (!name) missingFields.push('Vendor Name');
-    if (!contact_name) missingFields.push('Owner Name');
-    if (!address) missingFields.push('Location');
-    if (!email) missingFields.push('Email Address');
-    if (!phone) missingFields.push('Phone Number');
-    if (!password) missingFields.push('Password');
-    if (!niraDocument) missingFields.push('NIRA ID Document');
-    if (!patentDocument) missingFields.push('Government Patent Document');
-    if (!passportDocument) missingFields.push('Passport Document');
-    if (selectedBusinessTypes.length === 0) missingFields.push('at least one business type');
-    if (hasAnyWaafiField && !hasAllWaafiFields) {
-      const waafiMissing = [];
-      if (!normalizedMerchantUid) waafiMissing.push('Merchant UID');
-      if (!normalizedApiUserId) waafiMissing.push('API User ID');
-      if (!normalizedApiKey) waafiMissing.push('API Key');
-      missingFields.push(`Hurmood credentials (${formatList(waafiMissing)})`);
-    }
+    const validationErrors = collect({
+      name: !isName(normalizedName) ? 'Vendor name must be 2–80 valid characters.' : null,
+      contact_name: !isName(normalizedOwnerName) ? 'Owner name must be 2–80 valid characters.' : null,
+      address: !lenBetween(normalizedAddress, 5, 255) ? 'Location must be 5–255 characters.' : null,
+      email: !isEmail(normalizedEmail) ? 'Enter a valid email address.' : null,
+      phone: !isPhone(normalizedPhone) ? 'Enter a valid phone number.' : null,
+      password: !hasValidPassword ? 'Password must be 10–72 characters and include a letter and a number.' : null,
+      identity_document_type: !hasValidIdentityDocumentType ? 'Choose NIRA ID or Owner Passport.' : null,
+      nira_id_document: normalizedIdentityDocumentType === 'nira' && !niraDocument
+        ? 'NIRA ID Document is required.'
+        : null,
+      passport_document: normalizedIdentityDocumentType === 'passport' && !passportDocument
+        ? 'Owner Passport Document is required.'
+        : null,
+      government_patent_document: !patentDocument ? 'Government Patent Document is required.' : null,
+      business_types: !hasValidBusinessTypes ? 'Select at least one valid business type.' : null,
+      waafi_merchant_uid: hasAnyWaafiField && !normalizedMerchantUid
+        ? 'Merchant UID is required when adding WaafiPay credentials.'
+        : (!hasSafeMerchantUid ? 'Merchant UID must be 120 characters or fewer and use one line.' : null),
+      waafi_api_user_id: hasAnyWaafiField && !normalizedApiUserId
+        ? 'API User ID is required when adding WaafiPay credentials.'
+        : (!hasSafeApiUserId ? 'API User ID must be 120 characters or fewer and use one line.' : null),
+      waafi_api_key: hasAnyWaafiField && !normalizedApiKey
+        ? 'API Key is required when adding WaafiPay credentials.'
+        : (!hasSafeApiKey ? 'API Key must be 1024 characters or fewer and use one line.' : null),
+    });
 
-    if (missingFields.length > 0) {
+    if (validationErrors) {
       return res.status(400).json({
-        message: `Please complete the following: ${formatList(missingFields)}.`
+        message: 'Please correct the highlighted registration fields.',
+        errors: validationErrors,
       });
     }
     try {
       await ensureVendorSchema();
-      const existingVendor = await VendorModel.findByEmail(email);
+      const existingVendor = await VendorModel.findByEmail(normalizedEmail);
       if (existingVendor) {
-        return res.status(400).json({ message: 'Email already exists' });
+        return res.status(409).json({
+          message: 'This email is already registered.',
+          errors: { email: 'Email address is already in use.' },
+        });
       }
-      const hashedPassword = await bcrypt.hash(password, 10);
+      const hashedPassword = await bcrypt.hash(rawPassword, 10);
       const vendorId = await VendorModel.registerVendor({
-        name,
-        email,
+        name: normalizedName,
+        email: normalizedEmail,
         password: hashedPassword,
-        phone,
-        contact_name,
-        address,
+        phone: normalizedPhone,
+        contact_name: normalizedOwnerName,
+        address: normalizedAddress,
         business_types: selectedBusinessTypes,
         nira_id,
         government_patent,

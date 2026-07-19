@@ -9,7 +9,6 @@ const PAGE_TITLES = {
   '/admin/vendors': 'Vendor Network',
   '/admin/drivers': 'Fleet Management',
   '/admin/products': 'Products',
-  '/admin/categories': 'Categories',
   '/admin/operations': 'Live Dispatch',
   '/admin/payments': 'Financials',
   '/admin/reports': 'Analytics',

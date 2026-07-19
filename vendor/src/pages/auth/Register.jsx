@@ -14,14 +14,18 @@ import {
 } from 'lucide-react';
 import api from '../../utils/api';
 
-const DocumentPicker = ({ id, label, file, onChange, hint }) => (
+const FieldError = ({ id, message }) => (
+  message ? <p id={`${id}-error`} className="px-1 text-xs font-semibold text-rose-600">{message}</p> : null
+);
+
+const DocumentPicker = ({ id, label, file, onChange, hint, error }) => (
   <div className="space-y-2">
     <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1" htmlFor={id}>
       {label}
     </label>
     <label
       htmlFor={id}
-      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-outline-variant/10 bg-surface-container-low px-4 py-4 transition-all hover:border-primary/30 hover:bg-surface-container-low/80"
+      className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border bg-surface-container-low px-4 py-4 transition-all hover:bg-surface-container-low/80 ${error ? 'border-rose-400 hover:border-rose-500' : 'border-outline-variant/10 hover:border-primary/30'}`}
     >
       <div className="flex min-w-0 items-center gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -44,16 +48,77 @@ const DocumentPicker = ({ id, label, file, onChange, hint }) => (
       id={id}
       onChange={onChange}
       type="file"
+      aria-invalid={Boolean(error)}
+      aria-describedby={error ? `${id}-error` : undefined}
     />
+    <FieldError id={id} message={error} />
   </div>
 );
 
-const formatList = (items = []) => {
-  const filtered = items.filter(Boolean);
-  if (filtered.length === 0) return '';
-  if (filtered.length === 1) return filtered[0];
-  if (filtered.length === 2) return `${filtered[0]} and ${filtered[1]}`;
-  return `${filtered.slice(0, -1).join(', ')}, and ${filtered[filtered.length - 1]}`;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PATTERN = /^\+?[0-9][0-9\s()-]{6,19}$/;
+const NAME_PATTERN = /^[\p{L}0-9 .,'&-]{2,80}$/u;
+const ACCEPTED_DOCUMENT_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg']);
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+const documentError = (file, label) => {
+  if (!file) return `${label} is required.`;
+  const extension = String(file.name || '').toLowerCase().split('.').pop();
+  const hasAcceptedExtension = ['pdf', 'png', 'jpg', 'jpeg'].includes(extension);
+  if (!ACCEPTED_DOCUMENT_TYPES.has(file.type) && !hasAcceptedExtension) {
+    return `${label} must be PDF, PNG, JPG, or JPEG.`;
+  }
+  if (file.size > MAX_DOCUMENT_BYTES) return `${label} must be 10MB or smaller.`;
+  return '';
+};
+
+const validateRegistration = (data) => {
+  const errors = {};
+  const name = String(data.name || '').trim();
+  const ownerName = String(data.contact_name || '').trim();
+  const address = String(data.address || '').trim();
+  const email = String(data.email || '').trim();
+  const phone = String(data.phone || '').trim();
+  const password = String(data.password || '');
+
+  if (!NAME_PATTERN.test(name)) errors.name = 'Vendor name must be 2–80 valid characters.';
+  if (!NAME_PATTERN.test(ownerName)) errors.contact_name = 'Owner name must be 2–80 valid characters.';
+  if (address.length < 5 || address.length > 255) errors.address = 'Location must be 5–255 characters.';
+  if (!EMAIL_PATTERN.test(email)) errors.email = 'Enter a valid email address.';
+  if (!PHONE_PATTERN.test(phone)) errors.phone = 'Enter a valid phone number.';
+  if (password.length < 10 || password.length > 72 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    errors.password = 'Password must be 10–72 characters and include a letter and a number.';
+  }
+
+  if (!['nira', 'passport'].includes(data.identity_document_type)) {
+    errors.identity_document_type = 'Choose NIRA ID or Owner Passport.';
+  } else {
+    const field = data.identity_document_type === 'nira' ? 'nira_id_document' : 'passport_document';
+    const label = data.identity_document_type === 'nira' ? 'NIRA ID Document' : 'Owner Passport Document';
+    const error = documentError(data[field], label);
+    if (error) errors[field] = error;
+  }
+
+  const patentError = documentError(data.government_patent_document, 'Government Patent Document');
+  if (patentError) errors.government_patent_document = patentError;
+  if (!Array.isArray(data.business_types) || data.business_types.length === 0) {
+    errors.business_types = 'Select at least one business type.';
+  }
+
+  const waafiFields = [
+    ['waafi_merchant_uid', 'Merchant UID'],
+    ['waafi_api_user_id', 'API User ID'],
+    ['waafi_api_key', 'API Key'],
+  ];
+  const hasAnyWaafiValue = waafiFields.some(([field]) => String(data[field] || '').trim());
+  if (hasAnyWaafiValue) {
+    for (const [field, label] of waafiFields) {
+      const value = String(data[field] || '').trim();
+      if (!value) errors[field] = `${label} is required when adding WaafiPay credentials.`;
+    }
+  }
+
+  return errors;
 };
 
 const Register = () => {
@@ -65,6 +130,7 @@ const Register = () => {
     phone: '',
     contact_name: '',
     address: '',
+    identity_document_type: '',
     nira_id_document: null,
     government_patent_document: null,
     passport_document: null,
@@ -74,49 +140,61 @@ const Register = () => {
     business_types: []
   });
   const [error, setError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.id]: e.target.value });
+    const { id, value } = e.target;
+    setFormData((prev) => ({ ...prev, [id]: value }));
+    setFieldErrors((prev) => ({ ...prev, [id]: '' }));
+    setSubmitError('');
   };
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0] || null;
     setFormData((prev) => ({ ...prev, [e.target.id]: file }));
+    setFieldErrors((prev) => ({ ...prev, [e.target.id]: '' }));
+    setSubmitError('');
+  };
+
+  const handleIdentityDocumentTypeChange = (e) => {
+    const identityDocumentType = e.target.value;
+    setFormData((prev) => ({
+      ...prev,
+      identity_document_type: identityDocumentType,
+      nira_id_document: null,
+      passport_document: null,
+    }));
+    setFieldErrors((prev) => ({
+      ...prev,
+      identity_document_type: '',
+      nira_id_document: '',
+      passport_document: '',
+    }));
+    setSubmitError('');
   };
 
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
+    setSubmitError('');
     const waafiMerchantUid = String(formData.waafi_merchant_uid || '').trim();
     const waafiApiUserId = String(formData.waafi_api_user_id || '').trim();
     const waafiApiKey = String(formData.waafi_api_key || '').trim();
-    const hasAnyWaafiField = Boolean(waafiMerchantUid || waafiApiUserId || waafiApiKey);
     const hasAllWaafiFields = Boolean(waafiMerchantUid && waafiApiUserId && waafiApiKey);
+    const identityDocumentType = formData.identity_document_type;
 
-    const missingFields = [];
-    if (!formData.name) missingFields.push('Vendor Name');
-    if (!formData.contact_name) missingFields.push('Owner Name');
-    if (!formData.address) missingFields.push('Location');
-    if (!formData.email) missingFields.push('Email Address');
-    if (!formData.phone) missingFields.push('Phone Number');
-    if (!formData.password) missingFields.push('Password');
-    if (!formData.nira_id_document) missingFields.push('NIRA ID Document');
-    if (!formData.government_patent_document) missingFields.push('Government Patent Document');
-    if (!formData.passport_document) missingFields.push('Passport Document');
-    if (formData.business_types.length === 0) missingFields.push('at least one business type');
-    if (hasAnyWaafiField && !hasAllWaafiFields) {
-      const waafiMissing = [];
-      if (!waafiMerchantUid) waafiMissing.push('Merchant UID');
-      if (!waafiApiUserId) waafiMissing.push('API User ID');
-      if (!waafiApiKey) waafiMissing.push('API Key');
-      missingFields.push(`Hurmood credentials (${formatList(waafiMissing)})`);
-    }
-
-    if (missingFields.length > 0) {
-      setError(`Please complete the following: ${formatList(missingFields)}.`);
+    const validationErrors = validateRegistration(formData);
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
+      setSubmitError('Please correct the highlighted registration fields.');
+      const firstField = Object.keys(validationErrors)[0];
+      window.setTimeout(() => document.getElementById(firstField)?.focus(), 0);
       return;
     }
+
+    setFieldErrors({});
 
     setLoading(true);
 
@@ -129,9 +207,13 @@ const Register = () => {
       payload.append('contact_name', formData.contact_name);
       payload.append('address', formData.address);
       payload.append('business_types', JSON.stringify(formData.business_types));
-      payload.append('nira_id_document', formData.nira_id_document);
+      payload.append('identity_document_type', identityDocumentType);
+      if (identityDocumentType === 'nira') {
+        payload.append('nira_id_document', formData.nira_id_document);
+      } else {
+        payload.append('passport_document', formData.passport_document);
+      }
       payload.append('government_patent_document', formData.government_patent_document);
-      payload.append('passport_document', formData.passport_document);
       if (hasAllWaafiFields) {
         payload.append('waafi_merchant_uid', waafiMerchantUid);
         payload.append('waafi_api_user_id', waafiApiUserId);
@@ -145,7 +227,15 @@ const Register = () => {
       navigate('/login');
     } catch (err) {
       console.error(err);
-      setError(err.response?.data?.message || 'Registration failed');
+      const serverErrors = err.response?.data?.errors;
+      if (serverErrors && typeof serverErrors === 'object') {
+        setFieldErrors(serverErrors);
+        setSubmitError(err.response?.data?.message || 'Please correct the highlighted registration fields.');
+        const firstField = Object.keys(serverErrors)[0];
+        window.setTimeout(() => document.getElementById(firstField)?.focus(), 0);
+      } else {
+        setError(err.response?.data?.message || 'Registration failed');
+      }
     } finally {
       setLoading(false);
     }
@@ -208,7 +298,12 @@ const Register = () => {
             <p className="text-on-surface-variant font-medium text-sm">Join the vendor network.</p>
           </header>
 
-          <form onSubmit={handleRegister} className="relative z-10">
+          <form onSubmit={handleRegister} className="relative z-10" noValidate>
+            {submitError && (
+              <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700" role="alert">
+                {submitError}
+              </div>
+            )}
             <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr]">
               <div className="space-y-5">
                 <div className="space-y-2">
@@ -223,10 +318,13 @@ const Register = () => {
                       placeholder="Global Fuels"
                       value={formData.name}
                       onChange={handleChange}
-                      required
+                      minLength={2}
+                      maxLength={80}
+                      aria-invalid={Boolean(fieldErrors.name)}
                       type="text"
                     />
                   </div>
+                  <FieldError id="name" message={fieldErrors.name} />
                 </div>
 
                 <div className="space-y-2">
@@ -241,10 +339,13 @@ const Register = () => {
                       placeholder="Abdirahman Ali"
                       value={formData.contact_name}
                       onChange={handleChange}
-                      required
+                      minLength={2}
+                      maxLength={80}
+                      aria-invalid={Boolean(fieldErrors.contact_name)}
                       type="text"
                     />
                   </div>
+                  <FieldError id="contact_name" message={fieldErrors.contact_name} />
                 </div>
 
                 <div className="space-y-2">
@@ -259,10 +360,13 @@ const Register = () => {
                       placeholder="Mogadishu, Somalia"
                       value={formData.address}
                       onChange={handleChange}
-                      required
+                      minLength={5}
+                      maxLength={255}
+                      aria-invalid={Boolean(fieldErrors.address)}
                       type="text"
                     />
                   </div>
+                  <FieldError id="address" message={fieldErrors.address} />
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -279,10 +383,12 @@ const Register = () => {
                         placeholder="admin@vendor.com"
                         value={formData.email}
                         onChange={handleChange}
-                        required
+                        maxLength={254}
+                        aria-invalid={Boolean(fieldErrors.email)}
                         type="email"
                       />
                     </div>
+                    <FieldError id="email" message={fieldErrors.email} />
                   </div>
 
                   <div className="space-y-2">
@@ -297,10 +403,14 @@ const Register = () => {
                         placeholder="+252 610 000 000"
                         value={formData.phone}
                         onChange={handleChange}
-                        required
-                        type="text"
+                        maxLength={20}
+                        inputMode="tel"
+                        autoComplete="tel"
+                        aria-invalid={Boolean(fieldErrors.phone)}
+                        type="tel"
                       />
                     </div>
+                    <FieldError id="phone" message={fieldErrors.phone} />
                   </div>
                 </div>
 
@@ -316,21 +426,58 @@ const Register = () => {
                       placeholder="••••••••"
                       value={formData.password}
                       onChange={handleChange}
-                      required
+                      minLength={10}
+                      maxLength={72}
+                      autoComplete="new-password"
+                      aria-invalid={Boolean(fieldErrors.password)}
                       type="password"
                     />
                   </div>
+                  <FieldError id="password" message={fieldErrors.password} />
                 </div>
               </div>
 
               <div className="space-y-5">
-                <DocumentPicker
-                  id="nira_id_document"
-                  label="NIRA ID Document"
-                  file={formData.nira_id_document}
-                  onChange={handleFileChange}
-                  hint="Upload a clear photo or PDF of the NIRA ID."
-                />
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1" htmlFor="identity_document_type">
+                    Owner Identity Document
+                  </label>
+                  <select
+                    id="identity_document_type"
+                    value={formData.identity_document_type}
+                    onChange={handleIdentityDocumentTypeChange}
+                    aria-invalid={Boolean(fieldErrors.identity_document_type)}
+                    className="block w-full cursor-pointer appearance-none rounded-2xl border border-outline-variant/10 bg-surface-container-low px-4 py-3.5 font-medium text-on-surface transition-all focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="" disabled>Select document type</option>
+                    <option value="nira">NIRA ID Document</option>
+                    <option value="passport">Owner Passport Document</option>
+                  </select>
+                  <p className="px-1 text-[11px] text-on-surface-variant">Choose one identity document to upload.</p>
+                  <FieldError id="identity_document_type" message={fieldErrors.identity_document_type} />
+                </div>
+
+                {formData.identity_document_type === 'nira' && (
+                  <DocumentPicker
+                    id="nira_id_document"
+                    label="NIRA ID Document"
+                    file={formData.nira_id_document}
+                    onChange={handleFileChange}
+                    hint="Upload a clear photo or PDF of the NIRA ID."
+                    error={fieldErrors.nira_id_document}
+                  />
+                )}
+
+                {formData.identity_document_type === 'passport' && (
+                  <DocumentPicker
+                    id="passport_document"
+                    label="Owner Passport Document"
+                    file={formData.passport_document}
+                    onChange={handleFileChange}
+                    hint="Upload a clear photo or PDF of the owner passport."
+                    error={fieldErrors.passport_document}
+                  />
+                )}
 
                 <DocumentPicker
                   id="government_patent_document"
@@ -338,14 +485,7 @@ const Register = () => {
                   file={formData.government_patent_document}
                   onChange={handleFileChange}
                   hint="Upload the business license or patent document."
-                />
-
-                <DocumentPicker
-                  id="passport_document"
-                  label="Owner Passport Document"
-                  file={formData.passport_document}
-                  onChange={handleFileChange}
-                  hint="Upload a clear photo or PDF of the owner passport."
+                  error={fieldErrors.government_patent_document}
                 />
 
                 <div className="space-y-4 rounded-2xl border border-outline-variant/10 bg-surface-container-low p-4">
@@ -367,8 +507,11 @@ const Register = () => {
                         placeholder="HURMOOD_MERCHANT_UID"
                         value={formData.waafi_merchant_uid}
                         onChange={handleChange}
+                        maxLength={120}
+                        aria-invalid={Boolean(fieldErrors.waafi_merchant_uid)}
                         type="text"
                       />
+                      <FieldError id="waafi_merchant_uid" message={fieldErrors.waafi_merchant_uid} />
                     </div>
 
                     <div className="space-y-2">
@@ -381,8 +524,11 @@ const Register = () => {
                         placeholder="HURMOOD_API_USER_ID"
                         value={formData.waafi_api_user_id}
                         onChange={handleChange}
+                        maxLength={120}
+                        aria-invalid={Boolean(fieldErrors.waafi_api_user_id)}
                         type="text"
                       />
+                      <FieldError id="waafi_api_user_id" message={fieldErrors.waafi_api_user_id} />
                     </div>
                   </div>
 
@@ -396,25 +542,32 @@ const Register = () => {
                       placeholder="HURMOOD_API_KEY"
                       value={formData.waafi_api_key}
                       onChange={handleChange}
+                      maxLength={1024}
+                      autoComplete="new-password"
+                      aria-invalid={Boolean(fieldErrors.waafi_api_key)}
                       type="password"
                     />
+                    <FieldError id="waafi_api_key" message={fieldErrors.waafi_api_key} />
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1">Business Types</label>
-                  <div className="grid gap-2 p-4 bg-surface-container-low border border-outline-variant/10 rounded-2xl">
+                  <div id="business_types" className={`grid gap-2 p-4 bg-surface-container-low border rounded-2xl ${fieldErrors.business_types ? 'border-rose-400' : 'border-outline-variant/10'}`}>
                     {['Petrol Station', 'Gas Depot', 'Spare Parts Shop', 'Car Wash'].map(type => (
                       <label key={type} className="flex items-center gap-2 text-sm text-on-surface cursor-pointer font-medium">
                         <input
                           type="checkbox"
                           checked={formData.business_types.includes(type)}
                           onChange={(e) => {
-                            if (e.target.checked) {
-                              setFormData({...formData, business_types: [...formData.business_types, type]});
-                            } else {
-                              setFormData({...formData, business_types: formData.business_types.filter(t => t !== type)});
-                            }
+                            setFormData((prev) => ({
+                              ...prev,
+                              business_types: e.target.checked
+                                ? [...prev.business_types, type]
+                                : prev.business_types.filter((item) => item !== type),
+                            }));
+                            setFieldErrors((prev) => ({ ...prev, business_types: '' }));
+                            setSubmitError('');
                           }}
                           className="rounded border-outline-variant/30 text-primary focus:ring-primary focus:ring-offset-surface bg-surface-container-high"
                         />
@@ -422,6 +575,7 @@ const Register = () => {
                       </label>
                     ))}
                   </div>
+                  <FieldError id="business_types" message={fieldErrors.business_types} />
                 </div>
 
                 <div className="rounded-2xl border border-primary/15 bg-primary/5 p-4">

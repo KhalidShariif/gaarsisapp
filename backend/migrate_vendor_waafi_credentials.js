@@ -1,5 +1,5 @@
 const db = require('./config/db');
-const { encryptCredential, isEncryptedCredential } = require('./utils/credentialVault');
+const { decryptCredential, encryptCredential, isEncryptedCredential } = require('./utils/credentialVault');
 
 async function ensureColumn(table, column, definition) {
   const [columns] = await db.query(`SHOW COLUMNS FROM ${table} LIKE ?`, [column]);
@@ -21,14 +21,20 @@ async function migrate() {
   const [storedCredentials] = await db.query(
     "SELECT id, waafi_api_key FROM vendors WHERE waafi_api_key IS NOT NULL AND waafi_api_key <> ''"
   );
+  const rotateToDedicatedKey = Boolean(String(process.env.SETTINGS_ENCRYPTION_KEY || '').trim());
+  let encryptedCount = 0;
   for (const vendor of storedCredentials) {
-    if (!isEncryptedCredential(String(vendor.waafi_api_key))) {
+    const storedValue = String(vendor.waafi_api_key);
+    if (!isEncryptedCredential(storedValue) || rotateToDedicatedKey) {
+      const plaintext = decryptCredential(storedValue);
       await db.query(
         'UPDATE vendors SET waafi_api_key = ? WHERE id = ?',
-        [encryptCredential(vendor.waafi_api_key), vendor.id]
+        [encryptCredential(plaintext), vendor.id]
       );
+      encryptedCount += 1;
     }
   }
+  console.log(`Encrypted or rotated ${encryptedCount} stored WAAFI API key(s).`);
 
   const defaultVendorId = Number(process.env.HURMOOD_VENDOR_ID || 0);
   if (

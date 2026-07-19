@@ -662,10 +662,12 @@ const VendorsPage = () => {
                 <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Type:</strong> {selectedVendor.business_types && selectedVendor.business_types.length > 0 ? selectedVendor.business_types.join(', ') : (selectedVendor.business_type || 'N/A')}</p>
                 <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Verification Status:</strong> <span className={`inline-flex px-2 py-1 rounded-full text-[10px] font-bold uppercase ${getStatusStyle(selectedVendor.verification_status || selectedVendor.status || 'pending')}`}>{selectedVendor.verification_status || selectedVendor.status || 'pending'}</span></p>
                 <div className="md:col-span-2">
-                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">NIRA ID Document:</strong>
-                  {getDocumentLink(selectedVendor.nira_id) ? (
-                    <a href={getDocumentLink(selectedVendor.nira_id).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.nira_id).fileName}
+                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">
+                    Owner Identity Document ({selectedVendor.nira_id ? 'NIRA ID' : (selectedVendor.passport_number ? 'Passport' : 'N/A')}):
+                  </strong>
+                  {getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number) ? (
+                    <a href={getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
+                      View {getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number).fileName}
                     </a>
                   ) : (
                     <span>N/A</span>
@@ -676,16 +678,6 @@ const VendorsPage = () => {
                   {getDocumentLink(selectedVendor.government_patent) ? (
                     <a href={getDocumentLink(selectedVendor.government_patent).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
                       View {getDocumentLink(selectedVendor.government_patent).fileName}
-                    </a>
-                  ) : (
-                    <span>N/A</span>
-                  )}
-                </div>
-                <div className="md:col-span-2">
-                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Passport Document:</strong>
-                  {getDocumentLink(selectedVendor.passport_number) ? (
-                    <a href={getDocumentLink(selectedVendor.passport_number).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.passport_number).fileName}
                     </a>
                   ) : (
                     <span>N/A</span>

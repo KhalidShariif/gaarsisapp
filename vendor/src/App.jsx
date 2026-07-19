@@ -19,7 +19,6 @@ import AdminUsers from './pages/admin/Users';
 import AdminVendors from './pages/admin/Vendors';
 import AdminDrivers from './pages/admin/Drivers';
 import AdminProducts from './pages/admin/Products';
-import AdminCategories from './pages/admin/Categories';
 import AdminOperations from './pages/admin/Operations';
 import AdminPayments from './pages/admin/Payments';
 import AdminReports from './pages/admin/Reports';
@@ -80,7 +79,7 @@ function App() {
                     <Route path="vendors" element={<AdminVendors />} />
                     <Route path="drivers" element={<AdminDrivers />} />
                     <Route path="products" element={<AdminProducts />} />
-                    <Route path="categories" element={<AdminCategories />} />
+                    <Route path="categories" element={<Navigate to="/admin/products" replace />} />
                     <Route path="operations" element={<AdminOperations />} />
                     <Route path="payments" element={<AdminPayments />} />
                     <Route path="reports" element={<AdminReports />} />
