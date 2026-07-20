@@ -460,7 +460,9 @@ class CustomerModel {
   }
 
   static async getCategories() {
-    const [rows] = await db.query('SELECT * FROM categories');
+    // Only active categories are shown to customers — a retired category must
+    // not keep rendering an empty card on the home screen.
+    const [rows] = await db.query('SELECT * FROM categories WHERE is_active = 1 ORDER BY id ASC');
     return rows;
   }
 

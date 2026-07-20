@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const CustomerController = require('../controllers/customerController');
+const CustomerCarWashController = require('../controllers/customerCarWashController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 
 router.post('/register', CustomerController.register);
@@ -49,6 +50,14 @@ router.post('/orders', CustomerController.createOrder);
 router.post('/orders/:id/review', CustomerController.createOrderReview);
 router.get('/deliveries/:id/tracking', CustomerController.getDeliveryTracking);
 router.get('/orders/:id/tracking', CustomerController.getOrderTracking);
+
+// ─── Car Wash (customer) ─────────────────────────────────────────────────────
+router.get('/car-wash/vendors', CustomerCarWashController.listVendors);
+router.get('/car-wash/vendors/:vendorId/catalog', CustomerCarWashController.getVendorCatalog);
+router.post('/car-wash/bookings', CustomerCarWashController.createBooking);
+router.get('/car-wash/bookings', CustomerCarWashController.listBookings);
+router.get('/car-wash/bookings/:id', CustomerCarWashController.getBooking);
+router.patch('/car-wash/bookings/:id/cancel', CustomerCarWashController.cancelBooking);
 
 router.get('/notifications', CustomerController.getNotifications);
 router.get('/notifications/unread-count', CustomerController.getUnreadNotificationsCount);

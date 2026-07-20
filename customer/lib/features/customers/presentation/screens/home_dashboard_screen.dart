@@ -1676,14 +1676,19 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         itemCount: _categories.length,
         itemBuilder: (context, index) {
           final category = _categories[index];
-          String route = AppRoutes.selectStation;
           final name = category['name']?.toString().toLowerCase() ?? '';
-          if (name.contains('gas')) {
+          // Car wash is matched first and by several spellings ("Car service",
+          // "Car Wash", "carwash") — otherwise it fell through to the fuel
+          // station route and opened the Petrol page by mistake.
+          String route;
+          if (_isCarWashCategory(name)) {
+            route = AppRoutes.carWashServices;
+          } else if (name.contains('gas')) {
             route = AppRoutes.selectGasStation;
           } else if (name.contains('spare')) {
             route = AppRoutes.spareParts;
-          } else if (name.contains('wash')) {
-            route = AppRoutes.carWashServices;
+          } else {
+            route = AppRoutes.selectStation;
           }
           return GestureDetector(
             onTap: () => Navigator.pushNamed(
@@ -1706,7 +1711,11 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                         topLeft: Radius.circular(20),
                         topRight: Radius.circular(20),
                       ),
-                      child: _serviceCardImage(name, borderColor),
+                      child: _serviceCardImage(
+                        name,
+                        borderColor,
+                        remoteImageUrl: category['image_url']?.toString(),
+                      ),
                     ),
                   ),
                   Padding(
@@ -1724,7 +1733,11 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          category['description'] ?? 'Select to view options',
+                          category['description']?.toString().trim().isNotEmpty == true
+                              ? category['description'].toString()
+                              : _isCarWashCategory(name)
+                                  ? 'Book a car wash service'
+                                  : 'Select to view options',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
@@ -1741,10 +1754,50 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 
-  /// Returns the correct asset image for a service category name.
-  Widget _serviceCardImage(String categoryName, Color borderColor) {
+  /// True for any spelling of the car wash category ("Car service", "Car Wash",
+  /// "carwash"). Used for both routing and card artwork.
+  bool _isCarWashCategory(String name) {
+    final n = name.toLowerCase();
+    return n.contains('wash') || n.contains('car service') || n.contains('carwash');
+  }
+
+  /// Card artwork for a service category.
+  /// Order of preference: vendor/admin-uploaded image → bundled asset →
+  /// designed illustration. Never leaves a flat colour block.
+  Widget _serviceCardImage(
+    String categoryName,
+    Color borderColor, {
+    String? remoteImageUrl,
+  }) {
+    // 1. An image uploaded via the admin Categories page always wins.
+    final raw = (remoteImageUrl ?? '').trim();
+    if (raw.isNotEmpty) {
+      final url = raw.startsWith('http')
+          ? raw
+          : '${ApiService.baseUrl.replaceAll('/api', '')}$raw';
+      return Image.network(
+        url,
+        width: double.infinity,
+        height: double.infinity,
+        fit: BoxFit.cover,
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+          return _serviceImageLoading(borderColor);
+        },
+        errorBuilder: (_, __, ___) =>
+            _serviceAssetImage(categoryName, borderColor),
+      );
+    }
+    // 2. Fall back to the bundled asset for this category.
+    return _serviceAssetImage(categoryName, borderColor);
+  }
+
+  Widget _serviceAssetImage(String categoryName, Color borderColor) {
     String? assetPath;
-    if (categoryName.contains('gas') || categoryName.contains('cylinder')) {
+    if (_isCarWashCategory(categoryName)) {
+      assetPath = 'assets/images/car_wash.png';
+    } else if (categoryName.contains('gas') ||
+        categoryName.contains('cylinder')) {
       assetPath = 'assets/images/gas.png';
     } else if (categoryName.contains('spare') ||
         categoryName.contains('part')) {
@@ -1753,8 +1806,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         categoryName.contains('petrol') ||
         categoryName.contains('diesel')) {
       assetPath = 'assets/images/diesel.png';
-    } else if (categoryName.contains('wash')) {
-      assetPath = 'assets/images/station_logo.png';
     }
 
     if (assetPath != null) {
@@ -1763,29 +1814,70 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         width: double.infinity,
         height: double.infinity,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _fallbackServiceIcon(borderColor),
+        errorBuilder: (_, __, ___) =>
+            _serviceIllustration(categoryName, borderColor),
       );
     }
+    return _serviceIllustration(categoryName, borderColor);
+  }
 
-    // Default fallback: use a neutral service illustration.
-    return Image.asset(
-      'assets/images/station_logo.png',
-      width: double.infinity,
-      height: double.infinity,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => _fallbackServiceIcon(borderColor),
+  Widget _serviceImageLoading(Color borderColor) {
+    return Container(
+      color: borderColor.withValues(alpha: 0.15),
+      child: const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
     );
   }
 
-  Widget _fallbackServiceIcon(Color borderColor) {
+  /// Designed gradient illustration used when no photo is available — far more
+  /// presentable than the flat placeholder block it replaces.
+  Widget _serviceIllustration(String categoryName, Color borderColor) {
+    late final List<Color> colors;
+    late final IconData icon;
+    if (_isCarWashCategory(categoryName)) {
+      colors = const [Color(0xFF2563EB), Color(0xFF0EA5E9)];
+      icon = Icons.local_car_wash;
+    } else if (categoryName.contains('gas') ||
+        categoryName.contains('cylinder')) {
+      colors = const [Color(0xFFF97316), Color(0xFFFBBF24)];
+      icon = Icons.propane_tank;
+    } else if (categoryName.contains('spare') ||
+        categoryName.contains('part')) {
+      colors = const [Color(0xFF6366F1), Color(0xFF8B5CF6)];
+      icon = Icons.build;
+    } else {
+      colors = const [Color(0xFF0F766E), Color(0xFF14B8A6)];
+      icon = Icons.local_gas_station;
+    }
+
     return Container(
-      color: borderColor.withValues(alpha: 0.3),
-      child: Center(
-        child: Icon(
-          Icons.local_shipping,
-          size: 48,
-          color: AppColors.primary.withValues(alpha: 0.5),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: colors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            right: -18,
+            bottom: -18,
+            child: Icon(
+              icon,
+              size: 96,
+              color: Colors.white.withValues(alpha: 0.18),
+            ),
+          ),
+          Center(
+            child: Icon(icon, size: 40, color: Colors.white.withValues(alpha: 0.95)),
+          ),
+        ],
       ),
     );
   }
