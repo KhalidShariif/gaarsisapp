@@ -57,6 +57,7 @@ router.get('/car-wash/vendors/:vendorId/catalog', CustomerCarWashController.getV
 router.post('/car-wash/bookings', CustomerCarWashController.createBooking);
 router.get('/car-wash/bookings', CustomerCarWashController.listBookings);
 router.get('/car-wash/bookings/:id', CustomerCarWashController.getBooking);
+router.post('/car-wash/bookings/:id/pay', CustomerCarWashController.payBooking);
 router.patch('/car-wash/bookings/:id/cancel', CustomerCarWashController.cancelBooking);
 
 router.get('/notifications', CustomerController.getNotifications);

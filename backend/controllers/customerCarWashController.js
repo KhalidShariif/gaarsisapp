@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
+const WaafiService = require('../services/waafiService');
 const { ensureCarWashSchema } = require('../utils/carWashSchema');
 
 // ─── Customer-facing Car Wash module ──────────────────────────────────────────
@@ -30,6 +31,68 @@ const resolveCustomerId = async (req) => {
     throw Object.assign(new Error('Customer profile not found.'), { statusCode: 404 });
   }
   return customer.id;
+};
+
+// Notify the vendor a paid booking is in their queue (DB + socket, best-effort).
+const notifyVendorOfBooking = async (io, booking) => {
+  try {
+    await db.query(
+      `INSERT INTO vendor_notifications (vendor_id, title, message, type)
+       VALUES (?, 'New car wash booking', ?, 'car_wash_booking')`,
+      [
+        booking.vendor_id,
+        `Booking ${booking.booking_code} for ${booking.service_name} on ${booking.scheduled_date} at ${booking.scheduled_time} — PAID.`,
+      ]
+    );
+    if (io) {
+      io.to(`vendor-${booking.vendor_id}`).emit('car-wash-booking-created', {
+        vendor_id: Number(booking.vendor_id),
+        booking_id: booking.id,
+        booking_code: booking.booking_code,
+      });
+    }
+  } catch (notifyErr) {
+    console.error('[CUSTOMER CAR WASH] vendor notify failed:', notifyErr.message);
+  }
+};
+
+// Charge the booking through the EXISTING Waafi integration (waafiService.purchase,
+// idempotent per booking_code) and, on success, mark the booking paid + confirmed
+// and hand it to the vendor. Never throws — returns a payment result object.
+const attemptBookingPayment = async ({ booking, customerId, payerPhone, io }) => {
+  try {
+    const providerPayment = await WaafiService.purchase({
+      customerId,
+      vendorId: booking.vendor_id,
+      payerAccount: payerPhone,
+      amount: Number(booking.total_price),
+      description: `Car wash: ${booking.service_name} (${booking.booking_code})`,
+      idempotencyKey: booking.booking_code,
+    });
+
+    const transactionRef =
+      providerPayment.transactionId || providerPayment.referenceId || null;
+
+    // Paid → auto-confirm (only from pending; never resurrect a cancelled booking).
+    await db.query(
+      `UPDATE car_wash_bookings
+       SET payment_status = 'paid', payment_ref = ?, paid_at = NOW(),
+           status = IF(status = 'pending', 'confirmed', status)
+       WHERE id = ? AND vendor_id = ?`,
+      [transactionRef, booking.id, booking.vendor_id]
+    );
+
+    await notifyVendorOfBooking(io, booking);
+
+    return { status: 'paid', transaction_ref: transactionRef };
+  } catch (err) {
+    // Declined / timeout / vendor not configured — booking stays unpaid; the
+    // customer can retry from the booking details page.
+    return {
+      status: 'failed',
+      message: err.message || 'Waafi payment failed. Please try again.',
+    };
+  }
 };
 
 class CustomerCarWashController {
@@ -161,11 +224,15 @@ class CustomerCarWashController {
       const {
         vendor_id, service_id, addon_ids = [], vehicle_type_id,
         vehicle_type_name, vehicle_brand, vehicle_model, vehicle_plate, vehicle_color,
-        scheduled_date, scheduled_time, service_address, notes, payment_method,
+        scheduled_date, scheduled_time, service_address, notes, payment_phone,
       } = req.body;
 
       // ── Validation ───────────────────────────────────────────────────────
       const errors = {};
+      const phoneDigits = String(payment_phone || '').replace(/\D/g, '');
+      if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+        errors.payment_phone = 'Enter a valid Waafi/EVC Plus number.';
+      }
       if (!Number.isInteger(Number(vendor_id))) errors.vendor_id = 'Select a car wash vendor.';
       if (!Number.isInteger(Number(service_id))) errors.service_id = 'Select a service.';
       if (!String(vehicle_plate || '').trim()) errors.vehicle_plate = 'Plate number is required.';
@@ -275,7 +342,6 @@ class CustomerCarWashController {
         vehicleDetails ? `Vehicle: ${vehicleDetails}` : null,
         service_address ? `Location: ${String(service_address).trim()}` : null,
         String(notes || '').trim() || null,
-        payment_method ? `Payment: ${String(payment_method).trim()}` : null,
       ].filter(Boolean);
 
       const [result] = await conn.query(
@@ -306,29 +372,33 @@ class CustomerCarWashController {
 
       await conn.commit();
 
-      // Notify the vendor (best-effort — never fails the booking).
+      // ── Charge via the existing Waafi integration, right after creation ──
+      // Paid → booking auto-confirms and the vendor is notified.
+      // Failed → booking stays pending/unpaid and the customer can retry.
       const io = req.app.get('io');
-      try {
-        await db.query(
-          `INSERT INTO vendor_notifications (vendor_id, title, message, type)
-           VALUES (?, 'New car wash booking', ?, 'car_wash_booking')`,
-          [vendor_id, `Booking ${bookingCode} for ${service.name} on ${scheduled_date} at ${scheduled_time}.`]
-        );
-        if (io) {
-          io.to(`vendor-${vendor_id}`).emit('car-wash-booking-created', {
-            vendor_id: Number(vendor_id), booking_id: bookingId, booking_code: bookingCode,
-          });
-        }
-      } catch (notifyErr) {
-        console.error('[CUSTOMER CAR WASH] vendor notify failed:', notifyErr.message);
-      }
+      const payment = await attemptBookingPayment({
+        booking: {
+          id: bookingId,
+          vendor_id,
+          booking_code: bookingCode,
+          service_name: service.name,
+          scheduled_date,
+          scheduled_time,
+          total_price: total,
+        },
+        customerId,
+        payerPhone: phoneDigits,
+        io,
+      });
 
       res.status(201).json({
         success: true,
         data: {
           id: bookingId,
           booking_code: bookingCode,
-          status: 'pending',
+          status: payment.status === 'paid' ? 'confirmed' : 'pending',
+          payment_status: payment.status === 'paid' ? 'paid' : 'unpaid',
+          payment,
           total_price: total,
           estimated_minutes: duration,
           scheduled_date,
@@ -414,6 +484,57 @@ class CustomerCarWashController {
     } catch (err) { fail(res, err); }
   }
 
+  // ── Retry a Waafi payment on an unpaid booking ─────────────────────────────
+  static async payBooking(req, res) {
+    try {
+      await ensureCarWashSchema();
+      const customerId = await resolveCustomerId(req);
+      const bookingId = Number.parseInt(req.params.id, 10);
+      if (!Number.isInteger(bookingId)) throw badRequest('Invalid booking.');
+
+      const phoneDigits = String(req.body.payment_phone || '').replace(/\D/g, '');
+      if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please correct the highlighted fields.',
+          errors: { payment_phone: 'Enter a valid Waafi/EVC Plus number.' },
+        });
+      }
+
+      const [[booking]] = await db.query(
+        'SELECT * FROM car_wash_bookings WHERE id = ? AND customer_id = ?',
+        [bookingId, customerId]
+      );
+      if (!booking) {
+        return res.status(404).json({ success: false, message: 'Booking not found.' });
+      }
+      // Double-payment guard (waafiService is also idempotent per booking_code).
+      if (booking.payment_status === 'paid') {
+        return res.status(400).json({ success: false, message: 'This booking is already paid.' });
+      }
+      if (!['pending', 'confirmed'].includes(booking.status)) {
+        throw badRequest(`A "${booking.status}" booking can no longer be paid.`);
+      }
+
+      const payment = await attemptBookingPayment({
+        booking: {
+          id: booking.id,
+          vendor_id: booking.vendor_id,
+          booking_code: booking.booking_code,
+          service_name: booking.service_name,
+          scheduled_date: String(booking.scheduled_date).split('T')[0],
+          scheduled_time: booking.scheduled_time,
+          total_price: booking.total_price,
+        },
+        customerId,
+        payerPhone: phoneDigits,
+        io: req.app.get('io'),
+      });
+
+      res.json({ success: true, data: { id: booking.id, payment } });
+    } catch (err) { fail(res, err); }
+  }
+
   // ── Customer cancellation (only while still cancellable) ───────────────────
   static async cancelBooking(req, res) {
     try {
@@ -442,3 +563,5 @@ class CustomerCarWashController {
 }
 
 module.exports = CustomerCarWashController;
+// Exposed for targeted tests of the payment-success path.
+module.exports.attemptBookingPayment = attemptBookingPayment;

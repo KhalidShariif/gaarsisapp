@@ -109,6 +109,13 @@ const STATEMENTS = [
      CONSTRAINT fk_cwb_service FOREIGN KEY (service_id) REFERENCES car_wash_services(id) ON DELETE SET NULL
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 
+  // Waafi payment tracking on bookings (method is always waafi; ref/time come
+  // from the provider on success). ADD COLUMN IF NOT EXISTS upgrades existing
+  // installations in place.
+  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS payment_method VARCHAR(40) NOT NULL DEFAULT 'waafi'`,
+  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS payment_ref VARCHAR(120) DEFAULT NULL`,
+  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP NULL DEFAULT NULL`,
+
   // Add-ons chosen on a booking (price/name snapshotted so later edits don't rewrite history)
   `CREATE TABLE IF NOT EXISTS car_wash_booking_addons (
      id INT AUTO_INCREMENT PRIMARY KEY,

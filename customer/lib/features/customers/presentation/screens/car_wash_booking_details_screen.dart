@@ -17,6 +17,7 @@ class _CarWashBookingDetailsScreenState
   Map<String, dynamic>? _booking;
   bool _isLoading = true;
   bool _cancelling = false;
+  bool _paying = false;
   String _errorMessage = '';
   int? _bookingId;
 
@@ -197,6 +198,8 @@ class _CarWashBookingDetailsScreenState
                         const SizedBox(height: 14),
                       ],
                       _buildDetailsCard(),
+                      const SizedBox(height: 14),
+                      _buildPaymentCard(status),
                       const SizedBox(height: 14),
                       _buildPriceCard(),
                       if (cancellable) ...[
@@ -414,11 +417,6 @@ class _CarWashBookingDetailsScreenState
         'Date & time',
         '${(b['scheduled_date'] ?? '').toString().split('T').first} at ${b['scheduled_time'] ?? ''}'
       ),
-      (
-        Icons.payments_outlined,
-        'Payment',
-        (b['payment_status'] ?? 'unpaid').toString().toUpperCase()
-      ),
     ];
     final addons = List<Map<String, dynamic>>.from(b['addons'] ?? []);
 
@@ -483,6 +481,257 @@ class _CarWashBookingDetailsScreenState
         ],
       ),
     );
+  }
+
+  /// Waafi payment section: method, status, transaction ref, payment time,
+  /// and a retry button while the booking is still payable.
+  Widget _buildPaymentCard(String status) {
+    final b = _booking!;
+    final paymentStatus = (b['payment_status'] ?? 'unpaid').toString();
+    final isPaid = paymentStatus == 'paid';
+    final statusLabel = isPaid
+        ? 'Paid'
+        : paymentStatus == 'refunded'
+            ? 'Refunded'
+            : 'Pending Payment';
+    final statusColor = isPaid
+        ? AppColors.success
+        : paymentStatus == 'refunded'
+            ? const Color(0xFF64748B)
+            : AppColors.warning;
+    final canPay =
+        !isPaid && ['pending', 'confirmed'].contains(status);
+    final paidAt = (b['paid_at'] ?? '').toString();
+
+    Widget row(String label, Widget value) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 120,
+                child: Text(label,
+                    style: const TextStyle(
+                        fontSize: 12, color: Color(0xFF94A3B8))),
+              ),
+              Expanded(child: value),
+            ],
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('PAYMENT',
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF94A3B8),
+                  letterSpacing: 1)),
+          const SizedBox(height: 10),
+          row(
+            'Payment Method',
+            const Row(
+              children: [
+                Icon(Icons.account_balance_wallet,
+                    size: 16, color: Color(0xFF10B981)),
+                SizedBox(width: 6),
+                Text('Waafi (EVC Plus)',
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+          row(
+            'Payment Status',
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(statusLabel,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: statusColor)),
+              ),
+            ),
+          ),
+          if ((b['payment_ref'] ?? '').toString().isNotEmpty)
+            row(
+              'Transaction Ref',
+              Text('${b['payment_ref']}',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600)),
+            ),
+          if (isPaid && paidAt.isNotEmpty)
+            row(
+              'Payment Time',
+              Text(
+                paidAt.replaceFirst('T', ' ').split('.').first,
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          if (canPay) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton.icon(
+                onPressed: _paying ? null : _showPaySheet,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.success,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: _paying
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.account_balance_wallet, size: 18),
+                label: Text(
+                    _paying ? 'Sending request…' : 'Pay Now with Waafi',
+                    style:
+                        const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _showPaySheet() {
+    final phoneCtrl = TextEditingController();
+    String? sheetError;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 20, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Pay with Waafi',
+                  style: TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text(
+                'Enter your EVC Plus number. Approve the prompt on your phone to complete payment.',
+                style:
+                    TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Waafi / EVC Plus number',
+                  hintText: '61xxxxxxx',
+                  errorText: sheetError,
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.phone_android, size: 18),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: () {
+                    final digits =
+                        phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+                    if (digits.length < 7 || digits.length > 15) {
+                      setSheet(() => sheetError =
+                          'Enter a valid Waafi/EVC Plus number.');
+                      return;
+                    }
+                    Navigator.pop(ctx);
+                    _payNow(phoneCtrl.text.trim());
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Send Payment Request',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _payNow(String phone) async {
+    if (_paying) return; // double-payment guard on the client
+    setState(() => _paying = true);
+    try {
+      final response = await ApiService.post(
+          '/customer/car-wash/bookings/$_bookingId/pay',
+          {'payment_phone': phone});
+      final body = jsonDecode(response.body);
+      if (!mounted) return;
+      final payment =
+          body['data']?['payment'] is Map ? body['data']['payment'] : {};
+      if (response.statusCode == 200 &&
+          body['success'] == true &&
+          payment['status'] == 'paid') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Payment confirmed — booking confirmed!'),
+              backgroundColor: Color(0xFF10B981)),
+        );
+      } else {
+        final message = payment['message'] ??
+            body['message'] ??
+            'Payment failed. Please try again.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(message.toString()),
+              backgroundColor: AppColors.error,
+              duration: const Duration(seconds: 5)),
+        );
+      }
+      _fetchBooking();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(ApiService.connectionErrorMessage),
+              backgroundColor: AppColors.error),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _paying = false);
+    }
   }
 
   Widget _buildPriceCard() {

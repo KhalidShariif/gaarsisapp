@@ -49,7 +49,8 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   DateTime? _selectedDate;
   String? _selectedTime;
   String _locationMode = 'at_vendor'; // at_vendor | my_address
-  String _paymentMethod = 'Cash';
+  // Payment is always Waafi (EVC Plus) — reuses the app's existing integration.
+  final _paymentPhoneCtrl = TextEditingController();
 
   // Validation + submission
   final Map<String, String> _fieldErrors = {};
@@ -76,6 +77,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
     _colorCtrl.dispose();
     _notesCtrl.dispose();
     _addressCtrl.dispose();
+    _paymentPhoneCtrl.dispose();
     super.dispose();
   }
 
@@ -203,6 +205,12 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
             _addressCtrl.text.trim().isEmpty) {
           _fieldErrors['address'] = 'Enter your address for mobile service.';
         }
+        final phoneDigits =
+            _paymentPhoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+        if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+          _fieldErrors['payment_phone'] =
+              'Enter a valid Waafi/EVC Plus number.';
+        }
         break;
     }
     setState(() {});
@@ -248,18 +256,25 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               ? _addressCtrl.text.trim()
               : 'At car wash location',
           'notes': _notesCtrl.text.trim(),
-          'payment_method': _paymentMethod,
+          'payment_phone': _paymentPhoneCtrl.text.trim(),
         },
       );
       final body = jsonDecode(response.body);
       if (!mounted) return;
       if (response.statusCode == 201 && body['success'] == true) {
         final booking = body['data'];
+        final payment = booking['payment'] is Map ? booking['payment'] : {};
+        final paid = payment['status'] == 'paid';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-                'Booking ${booking['booking_code']} confirmed!'),
-            backgroundColor: AppColors.success,
+              paid
+                  ? 'Payment confirmed — booking ${booking['booking_code']} is confirmed!'
+                  : 'Booking created. Payment pending: ${payment['message'] ?? 'approve the Waafi prompt or retry from the booking page.'}',
+            ),
+            backgroundColor:
+                paid ? AppColors.success : AppColors.warning,
+            duration: const Duration(seconds: 5),
           ),
         );
         Navigator.pushReplacementNamed(
@@ -287,7 +302,8 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               _fieldErrors.containsKey('vehicle_type')) {
             _step = 2;
           } else if (_fieldErrors.containsKey('date') ||
-              _fieldErrors.containsKey('time')) {
+              _fieldErrors.containsKey('time') ||
+              _fieldErrors.containsKey('payment_phone')) {
             _step = 3;
           }
           setState(() {});
@@ -771,40 +787,70 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
           _textField('Your address *', _addressCtrl, errorKey: 'address'),
         ],
         const SizedBox(height: 18),
-        const Text('Payment method',
+        const Text('Payment',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          children: ['Cash', 'EVC Plus', 'Pay at location'].map((m) {
-            final selected = _paymentMethod == m;
-            return GestureDetector(
-              onTap: () => setState(() => _paymentMethod = m),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? AppColors.success.withValues(alpha: 0.1)
-                      : AppColors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color:
-                          selected ? AppColors.success : AppColors.border),
-                ),
-                child: Text(
-                  m,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? AppColors.success
-                        : const Color(0xFF334155),
+        // Waafi is the app's payment provider — no generic methods.
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.success.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: AppColors.success.withValues(alpha: 0.4)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.account_balance_wallet,
+                      size: 20, color: Color(0xFF10B981)),
+                  SizedBox(width: 8),
+                  Text('Waafi (EVC Plus)',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'When you confirm, a payment request is sent to your phone. '
+                'Approve the EVC prompt to complete your booking.',
+                style:
+                    TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _paymentPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                onChanged: (v) {
+                  if (_fieldErrors.containsKey('payment_phone')) {
+                    setState(
+                        () => _fieldErrors.remove('payment_phone'));
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Waafi / EVC Plus number *',
+                  labelStyle: const TextStyle(fontSize: 13),
+                  hintText: '61xxxxxxx',
+                  errorText: _fieldErrors['payment_phone'],
+                  isDense: true,
+                  filled: true,
+                  fillColor: AppColors.surface,
+                  prefixIcon:
+                      const Icon(Icons.phone_android, size: 18),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppColors.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppColors.border),
                   ),
                 ),
               ),
-            );
-          }).toList(),
+            ],
+          ),
         ),
       ],
     );
@@ -854,7 +900,8 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               _locationMode == 'my_address'
                   ? 'Mobile wash: ${_addressCtrl.text.trim()}'
                   : 'At the car wash location'),
-          _reviewRow(Icons.payments_outlined, _paymentMethod),
+          _reviewRow(Icons.account_balance_wallet_outlined,
+              'Waafi (EVC Plus) — ${_paymentPhoneCtrl.text.trim()}'),
         ]),
         _priceBreakdown(),
       ],
@@ -965,7 +1012,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                             strokeWidth: 2, color: Colors.white),
                       )
                     : Text(
-                        isReview ? 'Confirm Booking' : 'Continue',
+                        isReview ? 'Confirm & Pay with Waafi' : 'Continue',
                         style: const TextStyle(
                             fontSize: 15, fontWeight: FontWeight.bold),
                       ),
