@@ -192,6 +192,8 @@ class CustomerNotificationService extends ChangeNotifier {
     _socket!
       ..onConnect((_) => debugPrint('Notification socket connected'))
       ..on('notification-created', _handleSocketNotification)
+      ..on('car-wash-booking-updated', _handleCarWashBookingUpdate)
+      ..on('car-wash-booking-status-updated', _handleCarWashBookingUpdate)
       ..onDisconnect((_) => debugPrint('Notification socket disconnected'))
       ..onConnectError(
         (error) => debugPrint('Notification socket error: $error'),
@@ -216,6 +218,13 @@ class CustomerNotificationService extends ChangeNotifier {
       debugPrint('Could not parse socket notification: $e');
       unawaited(refresh());
     }
+  }
+
+  void _handleCarWashBookingUpdate(dynamic _) {
+    // Wake any open booking/list screens immediately, then reconcile the
+    // Alerts list with the source of truth. Screens also retain safe polling.
+    notifyListeners();
+    unawaited(refresh());
   }
 
   Future<void> _initializePushNotifications() async {

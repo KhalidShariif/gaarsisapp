@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
+import '../models/car_wash_view_data.dart';
 
 /// Car Wash booking flow:
 ///   1. Select service  2. Add-ons  3. Vehicle details
@@ -26,6 +27,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   bool _isLoading = true;
   String _errorMessage = '';
   int? _vendorId;
+  int? _requestedServiceId;
 
   // Wizard state
   int _step = 0;
@@ -65,6 +67,9 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       _vendorId = args?['vendorId'] is int
           ? args!['vendorId'] as int
           : int.tryParse('${args?['vendorId']}');
+      _requestedServiceId = args?['serviceId'] is int
+          ? args!['serviceId'] as int
+          : int.tryParse('${args?['serviceId']}');
       _fetchCatalog();
     }
   }
@@ -99,9 +104,20 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       final body = jsonDecode(response.body);
       if (response.statusCode == 200 && body['success'] == true) {
         final data = body['data'];
+        final services = List<Map<String, dynamic>>.from(data['services'] ?? []);
+        Map<String, dynamic>? requestedService;
+        if (_requestedServiceId != null) {
+          for (final service in services) {
+            if (int.tryParse('${service['id']}') == _requestedServiceId) {
+              requestedService = service;
+              break;
+            }
+          }
+        }
         setState(() {
           _vendor = Map<String, dynamic>.from(data['vendor'] ?? {});
-          _services = List<Map<String, dynamic>>.from(data['services'] ?? []);
+          _services = services;
+          _selectedService ??= requestedService;
           _addons = List<Map<String, dynamic>>.from(data['addons'] ?? []);
           _vehicleTypes =
               List<Map<String, dynamic>>.from(data['vehicle_types'] ?? []);
@@ -451,8 +467,34 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   Widget _buildServiceStep() {
     if (_services.isEmpty) {
       return const Center(
-        child: Text('This vendor has not published any services yet.',
-            style: TextStyle(color: Color(0xFF64748B))),
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.local_car_wash, size: 52, color: Color(0xFF94A3B8)),
+              SizedBox(height: 14),
+              Text(
+                'This Vendor has not added any Car Wash services yet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              SizedBox(height: 8),
+              Text(
+                'No Car Wash services are available from this Vendor yet.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
     return ListView(
@@ -461,79 +503,230 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         if (_fieldErrors['service'] != null) _errorBanner(_fieldErrors['service']!),
         ..._services.map((s) {
           final selected = _selectedService?['id'] == s['id'];
-          return GestureDetector(
-            onTap: () => setState(() {
-              _selectedService = s;
-              _fieldErrors.remove('service');
-            }),
+          final selectService = () => setState(() {
+                _selectedService = s;
+                _fieldErrors.remove('service');
+              });
+          return Semantics(
+            button: true,
+            selected: selected,
+            label: '${s['name'] ?? 'Car wash service'}, '
+                '\$${_asDouble(s['base_price']).toStringAsFixed(2)}',
+            child: GestureDetector(
+            onTap: selectService,
             child: Container(
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(20),
                 border: Border.all(
                   color: selected ? AppColors.primary : AppColors.border,
                   width: selected ? 2 : 1,
                 ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      selected
-                          ? Icons.check_circle
-                          : Icons.local_car_wash_outlined,
-                      color: AppColors.primary,
-                    ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.035),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(s['name'] ?? '',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 15)),
-                        if ((s['description'] ?? '').toString().isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              s['description'],
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildServiceArtwork(s, selected: selected),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    s['name']?.toString() ?? 'Car Wash',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0F172A),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                                if (selected)
+                                  const Icon(
+                                    Icons.check_circle,
+                                    color: AppColors.primary,
+                                    size: 21,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              (s['description'] ?? '').toString().trim().isEmpty
+                                  ? 'Professional vehicle care by this vendor.'
+                                  : s['description'].toString(),
                               style: const TextStyle(
-                                  fontSize: 12, color: Color(0xFF64748B)),
+                                fontSize: 12,
+                                height: 1.35,
+                                color: Color(0xFF64748B),
+                              ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '~${s['estimated_minutes']} min',
-                          style: const TextStyle(
-                              fontSize: 12, color: Color(0xFF94A3B8)),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                _serviceMetaChip(
+                                  Icons.schedule_outlined,
+                                  '~${s['estimated_minutes'] ?? 0} min',
+                                ),
+                                _serviceMetaChip(
+                                  Icons.check_circle_outline,
+                                  'Available',
+                                  color: const Color(0xFF047857),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    '\$${_asDouble(s['base_price']).toStringAsFixed(2)}',
-                    style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF16A34A)),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'SERVICE PRICE',
+                              style: TextStyle(
+                                fontSize: 9,
+                                letterSpacing: 1,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF94A3B8),
+                              ),
+                            ),
+                            Text(
+                              '\$${_asDouble(s['base_price']).toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF047857),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        height: 38,
+                        child: ElevatedButton.icon(
+                          onPressed: selectService,
+                          style: ElevatedButton.styleFrom(
+                            elevation: 0,
+                            backgroundColor: selected
+                                ? const Color(0xFF0F766E)
+                                : AppColors.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: Icon(
+                            selected ? Icons.check : Icons.add,
+                            size: 16,
+                          ),
+                          label: Text(
+                            selected ? 'Selected' : 'Select service',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
+          ),
           );
         }),
       ],
+    );
+  }
+
+  Widget _buildServiceArtwork(
+    Map<String, dynamic> service, {
+    required bool selected,
+  }) {
+    final imageUrl = CarWashViewData.serviceImage(service);
+    final fallback = Container(
+      color: selected
+          ? AppColors.primary.withValues(alpha: 0.12)
+          : const Color(0xFFEFF6FF),
+      alignment: Alignment.center,
+      child: Icon(
+        CarWashViewData.serviceIcon(service['name']),
+        color: AppColors.primary,
+        size: 34,
+      ),
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(15),
+      child: SizedBox(
+        width: 82,
+        height: 82,
+        child: imageUrl.isEmpty
+            ? fallback
+            : Image.network(
+                imageUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => fallback,
+                loadingBuilder: (_, child, progress) =>
+                    progress == null ? child : fallback,
+              ),
+      ),
+    );
+  }
+
+  Widget _serviceMetaChip(
+    IconData icon,
+    String label, {
+    Color color = const Color(0xFF475569),
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

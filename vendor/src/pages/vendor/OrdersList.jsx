@@ -1,14 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import { io } from 'socket.io-client';
 import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
+import CarWashBookings from './CarWashBookings';
 
 const OrdersList = () => {
   const navigate = useNavigate();
-  const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
+  const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
   const businessTypes = resolveBusinessTypes(null, user);
   const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
+  const isCarWashOnly =
+    isCarWashVendor &&
+    businessTypes.every((type) => String(type || '').trim().toLowerCase() === 'car wash');
   const [orders, setOrders] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -18,7 +22,7 @@ const OrdersList = () => {
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [selectedDriverId, setSelectedDriverId] = useState('');
 
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -30,27 +34,32 @@ const OrdersList = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user?.id]);
 
-  const fetchDrivers = async () => {
+  const fetchDrivers = useCallback(async () => {
     try {
       const response = await api.get(`/vendor/drivers?vendorId=${user?.id}`);
       setDrivers(response.data || []);
     } catch (err) {
       console.error('Failed to fetch drivers', err);
     }
-  };
+  }, [user?.id]);
 
   useEffect(() => {
+    if (isCarWashOnly) {
+      setLoading(false);
+      return;
+    }
     if (user && user.id) {
       fetchOrders();
       fetchDrivers();
     } else {
       setLoading(false);
     }
-  }, []);
+  }, [fetchDrivers, fetchOrders, isCarWashOnly, user]);
 
   useEffect(() => {
+    if (isCarWashOnly) return undefined;
     if (!user?.id) return undefined;
     const token = localStorage.getItem('vendor_token');
     const socketUrl = String(api.defaults.baseURL || '').replace(/\/api\/?$/, '');
@@ -62,7 +71,7 @@ const OrdersList = () => {
     socket.on('order-assignment-created', refreshAssignment);
     socket.on('order-assignment-overdue', refreshAssignment);
     return () => socket.disconnect();
-  }, [user?.id]);
+  }, [fetchOrders, isCarWashOnly, user?.id]);
 
   const handleAcceptOrder = async (orderId) => {
     try {
@@ -128,6 +137,11 @@ const OrdersList = () => {
       </div>
     );
   }
+
+  // Car Wash-only vendors must always use the dedicated booking state machine.
+  // Mixed-business vendors retain the generic Orders page and get Wash Bookings
+  // as a separate sidebar destination.
+  if (isCarWashOnly) return <CarWashBookings />;
 
   if (error) {
     return (

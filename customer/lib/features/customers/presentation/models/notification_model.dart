@@ -6,6 +6,7 @@ class NotificationModel {
   final int customerId;
   final int? vendorId;
   final int? orderId;
+  final int? carWashBookingId;
   final int? offerId;
   final String title;
   final String message;
@@ -18,6 +19,7 @@ class NotificationModel {
     required this.customerId,
     required this.vendorId,
     required this.orderId,
+    required this.carWashBookingId,
     required this.offerId,
     required this.title,
     required this.message,
@@ -28,6 +30,8 @@ class NotificationModel {
 
   factory NotificationModel.fromJson(Map<String, dynamic> json) {
     final orderId = _parseInt(json['order_id']);
+    final carWashBookingId = _parseInt(json['car_wash_booking_id']) ??
+        _parseInt(json['booking_id']);
     final offerId = _parseInt(json['offer_id']);
     final vendorId = _parseInt(json['vendor_id']);
     final legacyReferenceId = _parseInt(json['reference_id']);
@@ -40,6 +44,8 @@ class NotificationModel {
       vendorId:
           vendorId ?? (type.startsWith('offer_') ? legacyReferenceId : null),
       orderId: orderId ?? (_isOrderRelated(type) ? legacyReferenceId : null),
+      carWashBookingId: carWashBookingId ??
+          (_isCarWashRelated(type) ? legacyReferenceId : null),
       offerId: offerId,
       title: json['title']?.toString() ?? 'Notification',
       message: json['message']?.toString() ?? '',
@@ -58,6 +64,7 @@ class NotificationModel {
       customerId: customerId,
       vendorId: vendorId,
       orderId: orderId,
+      carWashBookingId: carWashBookingId,
       offerId: offerId,
       title: title,
       message: message,
@@ -68,6 +75,8 @@ class NotificationModel {
   }
 
   bool get isPromo => type == 'offer_created' || type == 'offer_updated';
+
+  bool get isCarWash => _isCarWashRelated(type);
 
   String get description => message;
 
@@ -119,6 +128,20 @@ class NotificationModel {
       case 'payment_failed':
         return Icons.error_outline;
       default:
+        if (_isCarWashRelated(type)) {
+          if (type.contains('completed')) return Icons.task_alt;
+          if (type.contains('ready')) return Icons.directions_car_filled;
+          if (type.contains('worker') || type.contains('assigned')) {
+            return Icons.engineering_outlined;
+          }
+          if (type.contains('washing') || type.contains('started')) {
+            return Icons.local_car_wash_outlined;
+          }
+          if (type.contains('cancel') || type.contains('reject')) {
+            return Icons.cancel_outlined;
+          }
+          return Icons.local_car_wash;
+        }
         return Icons.notifications_active;
     }
   }
@@ -127,6 +150,10 @@ class NotificationModel {
     return type.startsWith('order_') ||
         type.startsWith('payment_') ||
         type == 'driver_assigned';
+  }
+
+  static bool _isCarWashRelated(String type) {
+    return type.startsWith('car_wash_') || type == 'car_wash_booking';
   }
 
   static int? _parseInt(dynamic value) {

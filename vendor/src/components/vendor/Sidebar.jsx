@@ -36,24 +36,44 @@ const Sidebar = ({ isMobile = false, onClose }) => {
     businessTypes.every((type) => String(type || '').trim().toLowerCase() === 'car wash');
   const navItems = [
     { name: 'Dashboard', path: '/vendor', icon: LayoutDashboard, end: true },
-    { name: isCarWashVendor ? 'Services' : 'Products', path: '/vendor/products_management', icon: Package },
-    // Real car wash booking queue (customer bookings), car-wash vendors only.
     ...(isCarWashVendor
-      ? [{ name: 'Wash Bookings', path: '/vendor/car_wash_bookings', icon: Droplets }]
+      ? [
+          { name: 'Car Wash Services', path: '/vendor/car_wash_services', icon: Package },
+          { name: 'Car Wash Bookings', path: '/vendor/car_wash_bookings', icon: Droplets },
+        ]
       : []),
-    { name: 'Purchases', path: '/vendor/purchases_history', icon: ShoppingCart },
-    { name: 'Inventory', path: '/vendor/inventory_management', icon: Boxes },
-    { name: 'Orders', path: '/vendor/orders_list', icon: ClipboardList },
-    { name: 'Deliveries', path: '/vendor/delivery_tracking', icon: Truck },
-    { name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users },
-    { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
+    ...(!isCarWashVendor || !isCarWashOnly
+      ? [
+          { name: 'Products', path: '/vendor/products_management', icon: Package },
+          { name: 'Purchases', path: '/vendor/purchases_history', icon: ShoppingCart },
+          { name: 'Inventory', path: '/vendor/inventory_management', icon: Boxes },
+          { name: 'Orders', path: '/vendor/orders_list', icon: ClipboardList },
+          { name: 'Deliveries', path: '/vendor/delivery_tracking', icon: Truck },
+          { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
+        ]
+      : []),
+    // All vendors with personnel (drivers or car wash workers) get this entry.
+    // For Car Wash vendors it shows the Personnel Management page (both tabs).
+    { name: isCarWashVendor ? 'Personnel' : 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users },
     { name: 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
     { name: 'Reviews', path: '/vendor/customer_reviews', icon: MessageSquare },
-    { name: 'Zones', path: '/vendor/delivery_zones', icon: MapPin },
-    { name: 'Offers', path: '/vendor/offers_promotions', icon: Tag },
+    ...(!isCarWashVendor || !isCarWashOnly
+      ? [
+          { name: 'Zones', path: '/vendor/delivery_zones', icon: MapPin },
+          { name: 'Offers', path: '/vendor/offers_promotions', icon: Tag },
+        ]
+      : []),
     { name: 'Settings', path: '/vendor/settings', icon: Settings },
   ];
-  const carWashOnlyNavNames = new Set(['Dashboard', 'Services', 'Wash Bookings', 'Reports', 'Reviews', 'Settings']);
+  const carWashOnlyNavNames = new Set([
+    'Dashboard',
+    'Car Wash Services',
+    'Car Wash Bookings',
+    'Personnel',
+    'Reports',
+    'Reviews',
+    'Settings',
+  ]);
   const visibleNavItems = isCarWashOnly
     ? navItems.filter((item) => carWashOnlyNavNames.has(item.name))
     : navItems;

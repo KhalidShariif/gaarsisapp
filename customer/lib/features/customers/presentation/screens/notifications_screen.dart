@@ -209,14 +209,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     width: 48,
                     height: 48,
                     decoration: BoxDecoration(
-                      color: notification.isPromo
+                      color: (notification.isPromo || notification.isCarWash)
                           ? AppColors.primary.withValues(alpha: 0.1)
                           : surfaceColor,
                       borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
                     ),
                     child: Icon(
                       notification.icon,
-                      color: notification.isPromo
+                      color: (notification.isPromo || notification.isCarWash)
                           ? AppColors.primary
                           : textSecondary,
                       size: 24,
@@ -297,8 +297,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     if (!context.mounted) return;
     final orderId = notification.orderId;
+    final carWashBookingId = notification.carWashBookingId;
     final vendorId = notification.vendorId;
     final offerId = notification.offerId;
+    if (notification.isCarWash && carWashBookingId != null) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.carWashBookingDetails,
+        arguments: {'bookingId': carWashBookingId},
+      );
+      return;
+    }
     switch (notification.type) {
       case 'driver_assigned':
       case 'order_on_the_way':

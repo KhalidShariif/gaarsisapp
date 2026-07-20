@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   CalendarClock, ClipboardList, Clock3, CheckCircle2, XCircle, Loader2, Users,
   UserCheck, Banknote, Droplets
@@ -15,12 +16,21 @@ import {
 
 const STATUS_COLORS = {
   pending: '#F59E0B', confirmed: '#2563EB', worker_assigned: '#6366F1',
-  washing: '#0EA5E9', ready: '#14B8A6', completed: '#16A34A', cancelled: '#EF4444',
+  washing: '#0EA5E9', ready: '#14B8A6', completed: '#166534', cancelled: '#EF4444',
+  rejected: '#BE123C', payment_failed: '#EA580C',
 };
 const STATUS_LABELS = {
   pending: 'Pending', confirmed: 'Confirmed', worker_assigned: 'Worker Assigned',
-  washing: 'Washing', ready: 'Ready', completed: 'Completed', cancelled: 'Cancelled',
+  washing: 'Washing', ready: 'Vehicle Ready', completed: 'Completed', cancelled: 'Cancelled',
+  rejected: 'Rejected', payment_failed: 'Payment Failed',
 };
+
+const bookingReference = (booking) =>
+  booking?.booking_reference || booking?.booking_code || 'Reference pending';
+
+const paymentLabel = (value) => String(value || 'unpaid')
+  .replaceAll('_', ' ')
+  .replace(/\b\w/g, (character) => character.toUpperCase());
 
 const StatusBadge = ({ status }) => (
   <span
@@ -31,7 +41,7 @@ const StatusBadge = ({ status }) => (
   </span>
 );
 
-const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
+const CarWashDashboard = () => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -49,12 +59,29 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    const interval = window.setInterval(refreshWhenVisible, 30000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [load]);
 
   if (loading) return <DashboardLoading label="Loading Car Wash dashboard…" />;
   if (error) return <DashboardError message={error} onRetry={load} />;
 
-  const { stats, charts, recent_bookings: recent } = data;
+  const stats = data?.stats || {};
+  const charts = data?.charts || {};
+  const daily = Array.isArray(charts.daily) ? charts.daily : [];
+  const servicePopularity = Array.isArray(charts.service_popularity) ? charts.service_popularity : [];
+  const statusDistribution = Array.isArray(charts.status_distribution) ? charts.status_distribution : [];
+  const workerPerformance = Array.isArray(charts.worker_performance) ? charts.worker_performance : [];
+  const recent = Array.isArray(data?.recent_bookings) ? data.recent_bookings : [];
 
   return (
     <section className="space-y-6">
@@ -91,9 +118,9 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ChartCard title="Daily Bookings (last 7 days)" empty={!charts.daily.length}>
+        <ChartCard title="Daily Bookings (last 7 days)" empty={!daily.length}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={charts.daily}>
+            <BarChart data={daily}>
               <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
               <XAxis dataKey="day" tickFormatter={dayLabel} tick={{ fontSize: 11 }} stroke="#94a3b8" />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="#94a3b8" />
@@ -103,9 +130,9 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Weekly Revenue (completed)" empty={!charts.daily.length}>
+        <ChartCard title="Weekly Revenue (completed)" empty={!daily.length}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={charts.daily}>
+            <LineChart data={daily}>
               <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
               <XAxis dataKey="day" tickFormatter={dayLabel} tick={{ fontSize: 11 }} stroke="#94a3b8" />
               <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" />
@@ -115,9 +142,9 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Service Popularity" empty={!charts.service_popularity.length}>
+        <ChartCard title="Service Popularity" empty={!servicePopularity.length}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={charts.service_popularity} layout="vertical" margin={{ left: 20 }}>
+            <BarChart data={servicePopularity} layout="vertical" margin={{ left: 20 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" horizontal={false} />
               <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} stroke="#94a3b8" />
               <YAxis type="category" dataKey="name" width={90} tick={{ fontSize: 11 }} stroke="#94a3b8" />
@@ -127,17 +154,17 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Booking Status Distribution" empty={!charts.status_distribution.length}>
+        <ChartCard title="Booking Status Distribution" empty={!statusDistribution.length}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
-                data={charts.status_distribution}
+                data={statusDistribution}
                 dataKey="count"
                 nameKey="status"
                 cx="50%" cy="50%" outerRadius={80}
                 label={(e) => STATUS_LABELS[e.status] || e.status}
               >
-                {charts.status_distribution.map((entry) => (
+                {statusDistribution.map((entry) => (
                   <Cell key={entry.status} fill={STATUS_COLORS[entry.status] || '#64748B'} />
                 ))}
               </Pie>
@@ -146,9 +173,9 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Worker Performance (completed jobs)" empty={!charts.worker_performance.length}>
+        <ChartCard title="Worker Performance (completed jobs)" empty={!workerPerformance.length}>
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={charts.worker_performance}>
+            <BarChart data={workerPerformance}>
               <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
               <XAxis dataKey="name" tick={{ fontSize: 11 }} stroke="#94a3b8" />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="#94a3b8" />
@@ -167,7 +194,11 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           emptyLabel="No bookings yet"
           rows={recent.map((b) => (
             <tr key={b.id} className="hover:bg-surface-container-low/30 transition-colors">
-              <td className="py-3 px-5 font-bold text-blue-700">{b.booking_code}</td>
+              <td className="py-3 px-5 font-bold text-blue-700">
+                <Link to="/vendor/car_wash_bookings" className="hover:underline underline-offset-2">
+                  {bookingReference(b)}
+                </Link>
+              </td>
               <td className="py-3 px-5">{b.customer_name}</td>
               <td className="py-3 px-5">{b.service_name || '—'}</td>
               <td className="py-3 px-5">{b.worker_name || <span className="text-on-surface-variant/50">Unassigned</span>}</td>
@@ -183,7 +214,7 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
           emptyLabel="No payments yet"
           rows={recent.map((b) => (
             <tr key={`pay-${b.id}`} className="hover:bg-surface-container-low/30 transition-colors">
-              <td className="py-3 px-5 font-bold text-blue-700">{b.booking_code}</td>
+              <td className="py-3 px-5 font-bold text-blue-700">{bookingReference(b)}</td>
               <td className="py-3 px-5">{b.customer_name}</td>
               <td className="py-3 px-5 font-bold">{money(b.total_price)}</td>
               <td className="py-3 px-5">
@@ -192,7 +223,7 @@ const CarWashDashboard = ({ businessTypes = [], embedded = false }) => {
                     : b.payment_status === 'refunded' ? 'bg-slate-100 text-slate-600'
                     : 'bg-amber-100 text-amber-700'
                 }`}>
-                  {b.payment_status || 'unpaid'}
+                  {paymentLabel(b.payment_status)}
                 </span>
               </td>
             </tr>

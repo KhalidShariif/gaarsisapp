@@ -1,14 +1,24 @@
 const CarWashModel = require('../models/carWashModel');
 const VendorModuleStatsModel = require('../models/vendorModuleStatsModel');
 const VendorController = require('./vendorController');
+const {
+  notifyCustomerBookingReceived,
+  notifyCustomerStatus,
+} = require('../services/carWashNotificationService');
 
 // Resolve the calling vendor's id (JWT is signed with vendors.id; verified in resolveVendorId).
 const resolveVendor = (req) => VendorController.resolveVendorId(req);
 
 const fail = (res, err) => {
   const status = err.statusCode || 500;
-  console.error('[CAR WASH]', err.message);
-  res.status(status).json({ success: false, message: status < 500 ? err.message : 'Car wash request failed.' });
+  if (status >= 500) console.error('[CAR WASH]', err.message);
+  const body = {
+    success: false,
+    message: status < 500 ? err.message : 'Car wash request failed.',
+  };
+  // Field-level validation errors render under the matching inputs.
+  if (err.fieldErrors) body.errors = err.fieldErrors;
+  res.status(status).json(body);
 };
 
 class CarWashController {
@@ -60,9 +70,20 @@ class CarWashController {
   }
   static async deleteService(req, res) {
     try {
-      const ok = await CarWashModel.deleteService(await resolveVendor(req), req.params.id);
-      if (!ok) return res.status(404).json({ success: false, message: 'Service not found.' });
-      res.json({ success: true });
+      const result = await CarWashModel.deleteService(await resolveVendor(req), req.params.id);
+      if (result.error === 'not_found') {
+        return res.status(404).json({ success: false, message: 'Service not found.' });
+      }
+      if (result.error === 'in_use') {
+        return res.status(409).json({ success: false, message: result.message });
+      }
+      res.json({
+        success: true,
+        deactivated: Boolean(result.deactivated),
+        message: result.deactivated
+          ? 'Service kept for booking history and deactivated instead of deleted.'
+          : 'Service deleted.',
+      });
     } catch (err) { fail(res, err); }
   }
 
@@ -126,15 +147,16 @@ class CarWashController {
 
   // ─── Workers ─────────────────────────────────────────────────────────────
   static async listWorkers(req, res) {
-    try { res.json({ success: true, data: await CarWashModel.listWorkers(await resolveVendor(req)) }); }
-    catch (err) { fail(res, err); }
+    try {
+      const data = await CarWashModel.listWorkers(await resolveVendor(req), {
+        includeInactive: String(req.query.includeInactive) === 'true',
+      });
+      res.json({ success: true, data });
+    } catch (err) { fail(res, err); }
   }
   static async createWorker(req, res) {
     try {
       const vendorId = await resolveVendor(req);
-      if (!String(req.body.name || '').trim()) {
-        return res.status(400).json({ success: false, message: 'Worker name is required.' });
-      }
       res.status(201).json({ success: true, data: await CarWashModel.createWorker(vendorId, req.body) });
     } catch (err) { fail(res, err); }
   }
@@ -147,9 +169,14 @@ class CarWashController {
   }
   static async deleteWorker(req, res) {
     try {
-      const ok = await CarWashModel.deleteWorker(await resolveVendor(req), req.params.id);
-      if (!ok) return res.status(404).json({ success: false, message: 'Worker not found.' });
-      res.json({ success: true });
+      const result = await CarWashModel.deleteWorker(await resolveVendor(req), req.params.id);
+      if (result.error === 'not_found') {
+        return res.status(404).json({ success: false, message: 'Worker not found.' });
+      }
+      if (result.error === 'in_use') {
+        return res.status(409).json({ success: false, message: result.message });
+      }
+      res.json({ success: true, message: 'Worker deactivated and removed from the roster.' });
     } catch (err) { fail(res, err); }
   }
 
@@ -170,6 +197,7 @@ class CarWashController {
         return res.status(400).json({ success: false, message: 'Customer name is required.' });
       }
       const booking = await CarWashModel.createBooking(vendorId, req.body);
+      await notifyCustomerBookingReceived(req.app.get('io'), booking);
       res.status(201).json({ success: true, data: booking });
     } catch (err) { fail(res, err); }
   }
@@ -177,8 +205,16 @@ class CarWashController {
     try {
       const vendorId = await resolveVendor(req);
       const nextStatus = String(req.body.status || '').trim();
+      const vendorStatuses = new Set([
+        'confirmed', 'worker_assigned', 'washing', 'ready', 'completed', 'cancelled', 'rejected',
+      ]);
+      if (!vendorStatuses.has(nextStatus)) {
+        return res.status(400).json({ success: false, message: 'Invalid car wash booking status.' });
+      }
       const result = await CarWashModel.transitionBooking(vendorId, req.params.id, nextStatus, {
         workerId: req.body.worker_id,
+        reason: req.body.reason,
+        actorId: vendorId,
       });
       if (result.error === 'not_found') {
         return res.status(404).json({ success: false, message: 'Booking not found.' });
@@ -189,8 +225,24 @@ class CarWashController {
           message: `Cannot change a "${result.from}" booking to "${result.to}".`,
         });
       }
+      if (result.error) {
+        return res.status(409).json({ success: false, message: result.message || 'Booking could not be updated.' });
+      }
+      await notifyCustomerStatus(req.app.get('io'), result.booking);
       res.json({ success: true, data: result.booking });
     } catch (err) { fail(res, err); }
+  }
+
+  static async uploadWorkerPhoto(req, res) {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ success: false, message: 'No file uploaded.' });
+      }
+      const photoPath = `/uploads/vendor-logos/${req.file.filename}`;
+      res.json({ success: true, photoPath });
+    } catch (err) {
+      res.status(500).json({ success: false, message: 'Failed to upload photo.' });
+    }
   }
 }
 

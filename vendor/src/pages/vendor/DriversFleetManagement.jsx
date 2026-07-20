@@ -1,188 +1,779 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { vRequired, vEmail, vPhone, buildErrors } from '../../utils/formValidation';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  CalendarDays,
-  CheckCircle2,
-  Mail,
-  Phone,
-  ShieldCheck,
-  Truck,
-  Users,
-  X,
+  AlertTriangle, Briefcase, CalendarDays, CheckCircle2, Droplets,
+  Inbox, Loader2, Mail, Pencil, Phone, Plus, Power,
+  RefreshCw, Search, ShieldCheck, Trash2, Truck, Users, X,
 } from 'lucide-react';
 import api from '../../utils/api';
-
-const emptyForm = {
-  first_name: '',
-  last_name: '',
-  email: '',
-  username: '',
-  phone: '',
-  password: '',
-  vehicle_type: 'Motorcycle',
-  plate_number: '',
-  address: '',
-  dob: '',
-  emergency_contact_name: '',
-  emergency_contact_phone: '',
-  guardian_name: '',
-  guardian_phone: '',
-  sponsor_name: '',
-  sponsor_phone: '',
-  sponsor_address: '',
+import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
+import { useVendorProfile } from '../../hooks/useVendorProfile';
+/* ─── Constants ─────────────────────────────────────────────────────────────── */
+const WORKER_STATUS_META = {
+  active:   { label: 'Active',   cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  inactive: { label: 'Inactive', cls: 'bg-red-50     text-red-500    border border-red-200'    },
 };
 
-const vehicleOptions = [
-  'Motorcycle',
-  'TukTuk',
-  'Pickup Truck',
-  'Fuel Tanker (Small)',
+const AVAILABILITY_STATUS_META = {
+  available: { label: 'Available', cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  busy:      { label: 'Busy',      cls: 'bg-amber-100  text-amber-700  border border-amber-200'  },
+  offline:   { label: 'Offline',   cls: 'bg-slate-100  text-slate-500  border border-slate-200'  },
+};
+
+const DRIVER_STATUS_META = {
+  available: { label: 'Available', cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  busy:      { label: 'Busy',      cls: 'bg-amber-100  text-amber-700  border border-amber-200'  },
+  offline:   { label: 'Offline',   cls: 'bg-slate-100  text-slate-500  border border-slate-200'  },
+  inactive:  { label: 'Inactive',  cls: 'bg-red-50     text-red-500    border border-red-200'    },
+};
+
+const VEHICLE_OPTIONS = ['Motorcycle', 'TukTuk', 'Pickup Truck', 'Fuel Tanker (Small)'];
+
+const SKILLS_OPTIONS = [
+  'Exterior Wash',
+  'Interior Wash',
+  'Full Wash',
+  'Engine Wash',
+  'Detailing',
+  'VIP Wash',
+  'Polishing',
+  'Vacuum Cleaning'
 ];
 
-const DriversFleetManagement = () => {
-  const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
-  const [drivers, setDrivers] = useState([]);
+const EMPTY_WORKER_FORM = {
+  first_name: '', last_name: '', email: '', username: '', password: '',
+  phone: '', date_of_birth: '', address: '',
+  vehicle_type: 'Motorcycle', plate_number: '', license_number: '',
+  emergency_contact_name: '', emergency_contact_phone: '',
+  guardian_name: '', guardian_phone: '',
+  guarantor_name: '', guarantor_phone: '', guarantor_address: '',
+  worker_status: 'active', availability_status: 'available',
+  skills: [], notes: '',
+};
+
+const EMPTY_DRIVER_FORM = {
+  first_name: '', last_name: '', email: '', username: '', phone: '', password: '',
+  vehicle_type: 'Motorcycle', plate_number: '', address: '', dob: '',
+  emergency_contact_name: '', emergency_contact_phone: '',
+  guardian_name: '', guardian_phone: '',
+  sponsor_name: '', sponsor_phone: '', sponsor_address: '',
+};
+
+/* ─── Helpers ───────────────────────────────────────────────────────────────── */
+const FieldErr = ({ msg }) => msg ? <p className="text-xs font-semibold text-red-500 mt-1">{msg}</p> : null;
+
+const StatusBadge = ({ status, meta }) => {
+  const s = String(status || 'offline').toLowerCase();
+  const { label, cls } = meta[s] || meta.offline;
+  return (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${cls}`}>
+      {label}
+    </span>
+  );
+};
+
+const StatCard = ({ label, value, accent }) => (
+  <div className={`rounded-2xl border p-5 shadow-sm ${accent
+    ? 'bg-primary border-primary/20 text-on-primary'
+    : 'bg-surface-container-lowest border-outline-variant/10'}`}>
+    <p className={`text-[10px] font-bold uppercase tracking-widest mb-2 ${accent ? 'text-on-primary/70' : 'text-on-surface-variant'}`}>{label}</p>
+    <h3 className={`text-3xl font-black ${accent ? '' : 'text-on-surface'}`}>{value}</h3>
+  </div>
+);
+
+const Skeleton = ({ rows = 5 }) => (
+  <div className="divide-y divide-outline-variant/5">
+    {Array.from({ length: rows }).map((_, i) => (
+      <div key={i} className="flex items-center gap-4 px-8 py-5 animate-pulse">
+        <div className="h-10 w-10 rounded-full bg-slate-200 shrink-0" />
+        <div className="flex-1 space-y-2">
+          <div className="h-3 bg-slate-200 rounded w-32" />
+          <div className="h-2 bg-slate-100 rounded w-48" />
+        </div>
+        <div className="h-5 w-16 bg-slate-200 rounded-full" />
+      </div>
+    ))}
+  </div>
+);
+
+const ConfirmDialog = ({ title, message, onConfirm, onCancel, danger = true }) => (
+  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm p-8 text-center animate-fade-in-up">
+      <div className={`mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full ${danger ? 'bg-red-100' : 'bg-amber-100'}`}>
+        <AlertTriangle size={28} className={danger ? 'text-red-500' : 'text-amber-500'} />
+      </div>
+      <h3 className="text-lg font-bold text-on-surface mb-2">{title}</h3>
+      <p className="text-sm text-on-surface-variant mb-6">{message}</p>
+      <div className="flex gap-3">
+        <button onClick={onCancel} className="flex-1 py-3 rounded-2xl border border-outline-variant/30 font-bold text-sm text-on-surface-variant hover:bg-surface-container-low transition-colors">
+          Cancel
+        </button>
+        <button onClick={onConfirm} className={`flex-1 py-3 rounded-2xl font-bold text-sm text-white transition-colors ${danger ? 'bg-red-500 hover:bg-red-600' : 'bg-amber-500 hover:bg-amber-600'}`}>
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
+const Toast = ({ toast }) => {
+  if (!toast) return null;
+  return (
+    <div className={`fixed bottom-6 right-6 z-[70] flex items-center gap-3 px-5 py-4 rounded-2xl shadow-xl text-sm font-bold animate-fade-in-up ${toast.ok ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
+      {toast.ok ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+      {toast.message}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   CAR WASH WORKERS TAB
+═══════════════════════════════════════════════════════════════════════════════ */
+const CarWashWorkersTab = ({ notify }) => {
+  const [workers, setWorkers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [showModal, setShowModal] = useState(false);
-  const [editingDriver, setEditingDriver] = useState(null);
-  const [message, setMessage] = useState({ text: '', type: '' });
-  const [formError, setFormError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_WORKER_FORM);
   const [fieldErrors, setFieldErrors] = useState({});
-  const [submitting, setSubmitting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [confirm, setConfirm] = useState(null);
 
-  const DriverFieldErr = ({ msg }) => (msg ? <p className="text-xs font-medium text-red-500 mt-1">{msg}</p> : null);
-
-  const validateDriver = () => {
-    const errors = buildErrors({
-      first_name: vRequired(formData.first_name, 'First name'),
-      email: vEmail(formData.email),
-      phone: vPhone(formData.phone, false),
-    });
-    setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-  const [formData, setFormData] = useState(emptyForm);
-  const flashTimerRef = useRef(null);
-
-  const flash = (text, type = 'success') => {
-    setMessage({ text, type });
-    if (flashTimerRef.current) {
-      window.clearTimeout(flashTimerRef.current);
-    }
-    flashTimerRef.current = window.setTimeout(() => {
-      setMessage({ text: '', type: '' });
-    }, 4500);
-  };
-
-  const fetchDrivers = async () => {
-    if (!user?.id) return;
+  const load = useCallback(async () => {
     try {
-      setLoading(true);
       setError('');
-      const response = await api.get(`/vendor/drivers?vendorId=${user.id}`);
-      setDrivers(response.data || []);
+      const res = await api.get('/vendor/car-wash/workers?includeInactive=true');
+      if (res.data?.success) setWorkers(res.data.data);
     } catch (err) {
-      console.error('Failed to fetch drivers', err);
-      setError(err.response?.data?.message || 'Failed to load drivers.');
+      setError(err.response?.data?.message || 'Failed to load workers.');
     } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (user?.id) {
-      fetchDrivers();
-    } else {
       setLoading(false);
     }
   }, []);
 
+  useEffect(() => { load(); }, [load]);
+
   const stats = useMemo(() => {
-    const online = drivers.filter((driver) => Number(driver.is_online) === 1).length;
-    const busy = drivers.filter((driver) => String(driver.status || '').toLowerCase() === 'busy').length;
-    return { total: drivers.length, online, busy };
+    const total = workers.length;
+    const available = workers.filter(w => w.availability_status === 'available' && w.worker_status === 'active').length;
+    const busy = workers.filter(w => w.availability_status === 'busy').length;
+    const offline = workers.filter(w => w.availability_status === 'offline').length;
+    const active = busy;
+    return { total, available, busy, offline, active };
+  }, [workers]);
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return workers.filter(w => {
+      const fullName = `${w.first_name || w.name || ''} ${w.last_name || ''}`.toLowerCase();
+      const matchSearch = !q || fullName.includes(q) || w.name?.toLowerCase().includes(q) || w.phone?.includes(q) || w.email?.toLowerCase().includes(q);
+      const matchStatus = statusFilter === 'all' || w.availability_status === statusFilter || (statusFilter === 'inactive' && w.worker_status === 'inactive');
+      return matchSearch && matchStatus;
+    });
+  }, [workers, search, statusFilter]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm(EMPTY_WORKER_FORM);
+    setFieldErrors({});
+    setShowForm(true);
+  };
+
+  const openEdit = (w) => {
+    setEditing(w);
+    let parsedSkills = [];
+    if (w.skills) {
+      try {
+        parsedSkills = typeof w.skills === 'string' ? JSON.parse(w.skills) : w.skills;
+        if (!Array.isArray(parsedSkills)) parsedSkills = [];
+      } catch (e) {
+        parsedSkills = [];
+      }
+    }
+    setForm({
+      first_name: w.first_name || w.name || '',
+      last_name: w.last_name || '',
+      phone: w.phone || '',
+      email: w.email || '',
+      username: w.username || '',
+      password: '',
+      date_of_birth: w.date_of_birth ? String(w.date_of_birth).slice(0, 10) : '',
+      address: w.address || '',
+      profile_image: w.profile_image || '',
+      worker_status: w.worker_status || 'active',
+      availability_status: w.availability_status || 'available',
+      skills: parsedSkills,
+      notes: w.notes || '',
+      createLogin: !!w.username
+    });
+    setFieldErrors({});
+    setShowForm(true);
+  };
+
+  const validate = () => {
+    const errors = {};
+    if (!form.first_name.trim()) errors.first_name = 'First name is required.';
+    if (!form.last_name.trim()) errors.last_name = 'Last name is required.';
+    const digits = form.phone.replace(/\D/g, '');
+    if (!digits) errors.phone = 'Phone number is required.';
+    else if (digits.length < 7 || digits.length > 15) errors.phone = 'Enter a valid phone number.';
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (form.createLogin) {
+      if (!form.username.trim()) errors.username = 'Username is required for worker login account.';
+      if (!editing && !form.password.trim()) errors.password = 'Password is required for worker login account.';
+    }
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setFieldErrors(prev => ({ ...prev, profile_image: 'Only JPEG, JPG, PNG and WebP images are allowed.' }));
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setFieldErrors(prev => ({ ...prev, profile_image: 'File size must be under 5MB.' }));
+      return;
+    }
+
+    setFieldErrors(prev => {
+      const next = { ...prev };
+      delete next.profile_image;
+      return next;
+    });
+
+    const formData = new FormData();
+    formData.append('photo', file);
+
+    try {
+      const res = await api.post('/vendor/car-wash/workers/upload-photo', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      if (res.data?.success) {
+        setForm(prev => ({ ...prev, profile_image: res.data.photoPath }));
+      }
+    } catch (err) {
+      setFieldErrors(prev => ({ ...prev, profile_image: 'Failed to upload photo.' }));
+    }
+  };
+
+  const handleSkillToggle = (skill) => {
+    setForm(prev => {
+      const current = prev.skills || [];
+      const next = current.includes(skill)
+        ? current.filter(s => s !== skill)
+        : [...current, skill];
+      return { ...prev, skills: next };
+    });
+  };
+
+  const save = async () => {
+    if (!validate() || saving) return;
+    setSaving(true);
+    try {
+      const payload = {
+        first_name: form.first_name.trim(),
+        last_name: form.last_name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim() || null,
+        date_of_birth: form.date_of_birth || null,
+        address: form.address || null,
+        profile_image: form.profile_image || null,
+        worker_status: form.worker_status,
+        availability_status: form.availability_status,
+        skills: form.skills,
+        notes: form.notes || null,
+        username: form.createLogin ? form.username.trim() : null,
+        password: form.createLogin ? form.password : null
+      };
+
+      const res = editing
+        ? await api.put(`/vendor/car-wash/workers/${editing.id}`, payload)
+        : await api.post('/vendor/car-wash/workers', payload);
+
+      if (res.data?.success) {
+        const worker = res.data.data;
+        const tmpPwd = worker?.initialPassword || res.data.initialPassword;
+        const msg = editing
+          ? 'Car Wash worker updated successfully.'
+          : tmpPwd
+            ? `Car Wash worker added successfully. Temporary password: ${tmpPwd}`
+            : 'Car Wash worker added successfully.';
+        notify(msg);
+        setShowForm(false);
+        load();
+      } else {
+        notify(res.data?.message || 'Failed to save worker.', false);
+      }
+    } catch (err) {
+      if (err.response?.data?.errors) setFieldErrors(err.response.data.errors);
+      notify(err.response?.data?.message || 'Failed to save worker.', false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleStatus = async (w) => {
+    const newStatus = w.worker_status === 'inactive' ? 'active' : 'inactive';
+    setBusyId(w.id);
+    try {
+      const res = await api.put(`/vendor/car-wash/workers/${w.id}`, { worker_status: newStatus });
+      if (res.data?.success) {
+        notify(`Worker ${newStatus === 'inactive' ? 'deactivated' : 'activated'}.`);
+        load();
+      }
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to update status.', false);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const remove = async (w) => {
+    setBusyId(w.id);
+    setConfirm(null);
+    try {
+      const res = await api.delete(`/vendor/car-wash/workers/${w.id}`);
+      if (res.data?.success) {
+        notify('Worker removed.');
+        load();
+      } else {
+        notify(res.data?.message || 'Failed to remove worker.', false);
+      }
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to remove worker.', false);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (error) return (
+    <div className="flex items-center justify-center py-20">
+      <div className="text-center">
+        <AlertTriangle size={40} className="text-amber-400 mx-auto mb-3" />
+        <p className="font-bold text-on-surface mb-4">{error}</p>
+        <button onClick={load} className="px-6 py-2 bg-primary text-on-primary rounded-xl font-bold text-sm">Retry</button>
+      </div>
+    </div>
+  );
+
+  const inp = 'w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-cyan-500 outline-none text-sm';
+  const lbl = 'text-xs font-bold text-on-surface-variant uppercase tracking-widest';
+
+  return (
+    <div className="space-y-6">
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <StatCard label="Total Workers" value={stats.total} />
+        <StatCard label="Available Workers" value={stats.available} />
+        <StatCard label="Busy Workers" value={stats.busy} accent />
+        <StatCard label="Offline Workers" value={stats.offline} />
+        <StatCard label="Active Car Wash Jobs" value={stats.active} />
+      </div>
+
+      {/* Main Panel */}
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 shadow-sm overflow-hidden">
+        {/* Toolbar */}
+        <div className="px-6 py-4 border-b border-outline-variant/5 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+          <div className="flex gap-3 flex-wrap w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+              <input
+                value={search} onChange={e => setSearch(e.target.value)}
+                placeholder="Search workers…"
+                className="w-full sm:w-60 pl-9 pr-4 py-2.5 rounded-xl bg-surface-container-high border-none outline-none text-sm focus:ring-2 focus:ring-cyan-500"
+              />
+            </div>
+            <select
+              value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+              className="px-4 py-2.5 rounded-xl bg-surface-container-high border-none outline-none text-sm focus:ring-2 focus:ring-cyan-500"
+            >
+              <option value="all">All Statuses</option>
+              <option value="available">Available</option>
+              <option value="busy">Busy</option>
+              <option value="offline">Offline</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={load} className="p-2.5 rounded-xl bg-surface-container-high hover:bg-surface-container transition-colors" title="Refresh">
+              <RefreshCw size={15} className="text-on-surface-variant" />
+            </button>
+            <button onClick={openCreate} className="flex items-center gap-2 px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-bold text-sm transition-colors shadow-sm">
+              <Plus size={15} />
+              Add Car Wash Worker
+            </button>
+          </div>
+        </div>
+
+        {/* List */}
+        {loading ? <Skeleton /> : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center px-6">
+            <div className="h-16 w-16 rounded-full bg-cyan-50 flex items-center justify-center mb-4">
+              <Droplets size={32} className="text-cyan-400" />
+            </div>
+            <p className="font-bold text-on-surface text-base mb-1">
+              {search || statusFilter !== 'all'
+                ? 'No workers match your search.'
+                : 'No Car Wash workers created yet. Add your first Car Wash worker.'}
+            </p>
+            {!search && statusFilter === 'all' && (
+              <button onClick={openCreate} className="mt-4 flex items-center gap-2 px-5 py-2.5 bg-cyan-600 text-white rounded-xl font-bold text-sm">
+                <Plus size={15} /> Add Car Wash Worker
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-outline-variant/5">
+            {filtered.map(w => {
+              const fullName = `${w.first_name || w.name || ''} ${w.last_name || ''}`.trim();
+              return (
+                <div key={w.id} className="flex items-center gap-4 px-6 py-4 hover:bg-surface-container-low/30 transition-colors">
+                  {/* Profile photo / Initial */}
+                  {w.profile_image ? (
+                    <img src={w.profile_image} alt={fullName} className="h-11 w-11 rounded-full object-cover shadow-sm bg-slate-100" />
+                  ) : (
+                    <div className="h-11 w-11 rounded-full bg-gradient-to-br from-cyan-400 to-cyan-600 flex items-center justify-center shrink-0 text-white font-bold text-sm shadow-sm">
+                      {String(fullName || '?')[0].toUpperCase()}
+                    </div>
+                  )}
+                  {/* Info */}
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-on-surface truncate">{fullName}</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 mt-0.5">
+                      <span className="flex items-center gap-1 text-xs text-on-surface-variant"><Phone size={11} />{w.phone || 'No phone'}</span>
+                      {w.email && <span className="flex items-center gap-1 text-xs text-on-surface-variant"><Mail size={11} />{w.email}</span>}
+                    </div>
+                    {/* Skills list preview */}
+                    {w.skills && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {(() => {
+                          try {
+                            const arr = typeof w.skills === 'string' ? JSON.parse(w.skills) : w.skills;
+                            return Array.isArray(arr) ? arr.slice(0, 3).map(s => (
+                              <span key={s} className="px-1.5 py-0.5 rounded bg-cyan-50 text-[10px] font-semibold text-cyan-700">{s}</span>
+                            )) : null;
+                          } catch { return null; }
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                  {/* Current Active Booking */}
+                  <div className="hidden lg:block shrink-0 px-4 text-center">
+                    {w.current_booking_code ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 text-[11px] font-bold text-amber-700 border border-amber-100">
+                        <Briefcase size={12} /> {w.current_booking_code}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No Active Job</span>
+                    )}
+                  </div>
+                  {/* Completed Jobs */}
+                  <div className="hidden md:block text-center shrink-0">
+                    <p className="text-lg font-black text-on-surface">{w.completed_jobs || 0}</p>
+                    <p className="text-[10px] text-on-surface-variant uppercase tracking-widest">Jobs</p>
+                  </div>
+                  {/* Availability and Status Badges */}
+                  <div className="flex flex-col gap-1 items-end">
+                    <StatusBadge status={w.availability_status || w.status} meta={AVAILABILITY_STATUS_META} />
+                    <StatusBadge status={w.worker_status || (w.is_active ? 'active' : 'inactive')} meta={WORKER_STATUS_META} />
+                  </div>
+                  {/* Actions */}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => openEdit(w)} title="Edit" className="p-2 rounded-lg hover:bg-surface-container transition-colors text-on-surface-variant hover:text-cyan-600">
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      onClick={() => toggleStatus(w)}
+                      disabled={busyId === w.id}
+                      title={w.worker_status === 'inactive' ? 'Activate' : 'Deactivate'}
+                      className={`p-2 rounded-lg hover:bg-surface-container transition-colors ${w.worker_status === 'inactive' ? 'text-emerald-500 hover:text-emerald-600' : 'text-amber-500 hover:text-amber-600'} disabled:opacity-40`}
+                    >
+                      {busyId === w.id ? <Loader2 size={15} className="animate-spin" /> : <Power size={15} />}
+                    </button>
+                    <button
+                      onClick={() => setConfirm(w)}
+                      disabled={busyId === w.id}
+                      title="Remove"
+                      className="p-2 rounded-lg hover:bg-red-50 text-on-surface-variant hover:text-red-500 transition-colors disabled:opacity-40"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Car Wash Worker Modal Form — mirrors the Delivery Driver form layout */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-surface-container-lowest w-full max-w-5xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)] animate-fade-in-up border border-outline-variant/10">
+            <div className="px-8 py-5 bg-gradient-to-r from-cyan-600 to-cyan-500 text-white flex justify-between items-center shrink-0">
+              <div>
+                <h3 className="text-xl font-bold">{editing ? 'Edit Worker Profile' : 'Add Car Wash Worker'}</h3>
+                <p className="text-sm text-white/75 mt-0.5">{editing ? 'Update worker record.' : 'Capture identity, vehicle, and emergency contact details.'}</p>
+              </div>
+              <button onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-white/20 transition-colors"><X size={18} /></button>
+            </div>
+
+            <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex min-h-0 flex-1 flex-col">
+              <div className="p-6 space-y-6 overflow-y-auto">
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+
+                  {/* Identity & Vehicle */}
+                  <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Identity</p>
+                      <h4 className="text-base font-bold text-on-surface">Worker Details</h4>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>First Name *</label>
+                        <input value={form.first_name} onChange={e => setForm(f => ({ ...f, first_name: e.target.value }))} className={inp} placeholder="e.g. Hassan" />
+                        <FieldErr msg={fieldErrors.first_name} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Last Name</label>
+                        <input value={form.last_name} onChange={e => setForm(f => ({ ...f, last_name: e.target.value }))} className={inp} placeholder="e.g. Ali" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Username</label>
+                        <input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="hassan_wash" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Email</label>
+                        <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="worker@example.com" />
+                        <FieldErr msg={fieldErrors.email} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Phone *</label>
+                        <input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className={inp} placeholder="+252 …" />
+                        <FieldErr msg={fieldErrors.phone} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Date of Birth</label>
+                        <input type="date" value={form.date_of_birth} onChange={e => setForm(f => ({ ...f, date_of_birth: e.target.value }))} className={inp} />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className={lbl}>Password {editing ? '(leave blank to keep)' : '(optional — auto-generated)'}</label>
+                      <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Auto-generated if blank'} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className={lbl}>Address</label>
+                      <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
+                    </div>
+
+                  </section>
+
+                  {/* Emergency & Sponsor Contacts */}
+                  <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Support</p>
+                      <h4 className="text-base font-bold text-on-surface">Emergency &amp; Sponsor Contacts</h4>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input value={form.emergency_contact_name} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input value={form.emergency_contact_phone} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input value={form.guardian_name} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input value={form.guardian_phone} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Guarantor Name</label><input value={form.guarantor_name} onChange={e => setForm(f => ({ ...f, guarantor_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Guarantor Phone</label><input value={form.guarantor_phone} onChange={e => setForm(f => ({ ...f, guarantor_phone: e.target.value }))} className={inp} /></div>
+                    </div>
+                    <div className="space-y-1"><label className={lbl}>Guarantor Address</label><input value={form.guarantor_address} onChange={e => setForm(f => ({ ...f, guarantor_address: e.target.value }))} className={inp} /></div>
+
+                    {/* Skills */}
+                    <div className="space-y-2">
+                      <label className={lbl}>Skills / Specializations</label>
+                      <div className="grid grid-cols-2 gap-2 bg-cyan-50/40 p-3 rounded-xl border border-cyan-100/50">
+                        {SKILLS_OPTIONS.map(skill => {
+                          const isChecked = (form.skills || []).includes(skill);
+                          return (
+                            <label key={skill} className="flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer select-none">
+                              <input type="checkbox" checked={isChecked} onChange={() => handleSkillToggle(skill)} className="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300" />
+                              {skill}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className={lbl}>Notes</label>
+                      <textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} placeholder="Any specific notes about the worker…" className={`${inp} resize-none`} />
+                    </div>
+
+                    <div className="rounded-2xl bg-cyan-50/60 p-4 border border-cyan-100">
+                      <div className="flex items-start gap-3">
+                        <CalendarDays size={16} className="text-cyan-600 mt-0.5 shrink-0" />
+                        <p className="text-sm text-on-surface-variant">
+                          {editing ? 'Updating this record keeps the existing worker account intact.' : 'A secure temporary password will be generated automatically if left blank.'}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="shrink-0 border-t border-outline-variant/10 bg-white px-6 py-4 flex justify-end gap-4">
+                <button type="button" onClick={() => setShowForm(false)} className="px-8 py-3 text-on-surface-variant font-bold text-sm hover:text-on-surface transition-colors">Cancel</button>
+                <button type="submit" disabled={saving} className="px-10 py-3 bg-cyan-600 text-white font-bold rounded-2xl shadow-lg hover:bg-cyan-700 transition-all disabled:opacity-50 flex items-center gap-2">
+                  {saving ? <><Loader2 size={15} className="animate-spin" /> Saving…</> : editing ? 'Save Changes' : 'Add Worker'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+
+
+      {/* Confirm Delete */}
+      {confirm && (
+        <ConfirmDialog
+          title="Remove Worker?"
+          message={`Remove "${confirm.name}" from the roster? This action cannot be undone.`}
+          onConfirm={() => remove(confirm)}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   DELIVERY DRIVERS TAB
+═══════════════════════════════════════════════════════════════════════════════ */
+const DeliveryDriversTab = ({ notify }) => {
+  const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
+  const [drivers, setDrivers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [showModal, setShowModal] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_DRIVER_FORM);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+
+  const load = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      setError('');
+      const res = await api.get(`/vendor/drivers?vendorId=${user.id}`);
+      setDrivers(res.data || []);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load drivers.');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const stats = useMemo(() => {
+    const available = drivers.filter(d => String(d.status || '').toLowerCase() === 'available').length;
+    const busy = drivers.filter(d => String(d.status || '').toLowerCase() === 'busy').length;
+    const offline = drivers.filter(d => {
+      const s = String(d.status || '').toLowerCase();
+      return s === 'offline' || (!d.is_online && s !== 'busy' && s !== 'available' && s !== 'inactive');
+    }).length;
+    const active = busy; // Active deliveries equals busy drivers
+    return { total: drivers.length, available, busy, offline, active };
   }, [drivers]);
 
-  const handleInputChange = (e) => {
-    if (formError) setFormError('');
-    setFormData((current) => ({ ...current, [e.target.name]: e.target.value }));
-  };
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return drivers.filter(d => {
+      const fullName = `${d.first_name || ''} ${d.last_name || ''}`.toLowerCase();
+      const matchSearch = !q || fullName.includes(q) || (d.phone || '').includes(q) || (d.email || '').toLowerCase().includes(q) || (d.username || '').toLowerCase().includes(q);
+      const dStatus = String(d.status || (d.is_online ? 'available' : 'offline')).toLowerCase();
+      const matchStatus = statusFilter === 'all' || dStatus === statusFilter;
+      return matchSearch && matchStatus;
+    });
+  }, [drivers, search, statusFilter]);
 
-  const openCreateModal = () => {
-    setEditingDriver(null);
+  const openCreate = () => { setEditing(null); setFormError(''); setFieldErrors({}); setForm(EMPTY_DRIVER_FORM); setShowModal(true); };
+  const openEdit = (d) => {
+    setEditing(d);
     setFormError('');
-    setFormData(emptyForm);
-    setShowModal(true);
-  };
-
-  const openEditModal = (driver) => {
-    setEditingDriver(driver);
-    setFormError('');
-    setFormData({
-      first_name: driver.first_name || '',
-      last_name: driver.last_name || '',
-      email: driver.email || '',
-      username: driver.username || '',
-      phone: driver.phone || '',
-      password: '',
-      vehicle_type: driver.vehicle_type || 'Motorcycle',
-      plate_number: driver.plate_number || driver.license_number || '',
-      address: driver.address || '',
-      dob: driver.dob ? String(driver.dob).slice(0, 10) : '',
-      emergency_contact_name: driver.emergency_contact_name || '',
-      emergency_contact_phone: driver.emergency_contact_phone || '',
-      guardian_name: driver.guardian_name || '',
-      guardian_phone: driver.guardian_phone || '',
-      sponsor_name: driver.guarantor_name || driver.sponsor_name || '',
-      sponsor_phone: driver.guarantor_phone || driver.sponsor_phone || '',
-      sponsor_address: driver.guarantor_address || driver.sponsor_address || '',
+    setFieldErrors({});
+    setForm({
+      first_name: d.first_name || '', last_name: d.last_name || '', email: d.email || '',
+      username: d.username || '', phone: d.phone || '', password: '',
+      vehicle_type: d.vehicle_type || 'Motorcycle',
+      plate_number: d.plate_number || d.license_number || '',
+      address: d.address || '', dob: d.dob ? String(d.dob).slice(0, 10) : '',
+      emergency_contact_name: d.emergency_contact_name || '',
+      emergency_contact_phone: d.emergency_contact_phone || '',
+      guardian_name: d.guardian_name || '', guardian_phone: d.guardian_phone || '',
+      sponsor_name: d.guarantor_name || d.sponsor_name || '',
+      sponsor_phone: d.guarantor_phone || d.sponsor_phone || '',
+      sponsor_address: d.guarantor_address || d.sponsor_address || '',
     });
     setShowModal(true);
   };
 
-  const closeModal = () => {
-    setShowModal(false);
-    setEditingDriver(null);
-    setFormError('');
+  const validate = () => {
+    const errs = {};
+    if (!form.first_name.trim()) errs.first_name = 'First name is required.';
+    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errs.email = 'Enter a valid email.';
+    if (form.phone) {
+      const digits = form.phone.replace(/\D/g, '');
+      if (digits.length < 7 || digits.length > 15) errs.phone = 'Enter a valid phone number.';
+    }
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!user?.id) return;
-    if (!validateDriver()) return;
-
+    if (!validate()) return;
     setSubmitting(true);
+    setFormError('');
     try {
-      setFormError('');
-      const payload = { ...formData, vendor_id: user.id };
-      if (editingDriver && !String(payload.password || '').trim()) {
-        delete payload.password;
-      }
-      const response = editingDriver
-        ? await api.put(`/vendor/drivers/${editingDriver.id}`, payload)
+      const payload = { ...form, vendor_id: user.id };
+      if (editing && !String(payload.password || '').trim()) delete payload.password;
+      const res = editing
+        ? await api.put(`/vendor/drivers/${editing.id}`, payload)
         : await api.post('/vendor/drivers', payload);
-
-      if (response.data?.success) {
-        closeModal();
-        setFormData(emptyForm);
-        fetchDrivers();
-
-        const temporaryPassword = response.data.initialPassword;
-        flash(
-          editingDriver
-            ? 'Driver updated successfully.'
-            : temporaryPassword
-              ? `Driver onboarded successfully. Temporary password: ${temporaryPassword}`
-              : 'Driver onboarded successfully. Credentials sent via email.',
-          'success'
-        );
+      if (res.data?.success) {
+        setShowModal(false);
+        load();
+        const tmpPwd = res.data.initialPassword;
+        notify(editing ? 'Driver updated successfully.'
+          : tmpPwd ? `Driver added. Temporary password: ${tmpPwd}`
+          : 'Driver added. Credentials sent via email.');
       } else {
-        flash(response.data?.message || 'Failed to save driver.', 'error');
+        setFormError(res.data?.message || 'Failed to save driver.');
       }
     } catch (err) {
-      console.error('Driver save error', err);
       if (err.response?.data?.errors) setFieldErrors(err.response.data.errors);
       setFormError(err.response?.data?.message || 'Failed to save driver. Please check the inputs.');
     } finally {
@@ -190,342 +781,374 @@ const DriversFleetManagement = () => {
     }
   };
 
-  if (!user?.id) {
-    return (
-      <div className="flex items-center justify-center min-h-64">
-        <div className="bg-red-50 border border-red-200 rounded-xl p-8 text-center max-w-md">
-          <div className="flex justify-center mb-4 text-red-600">
-            <ShieldCheck size={40} />
-          </div>
-          <h2 className="text-xl font-bold text-red-700 mb-2">Authentication Required</h2>
-          <p className="text-red-600 mb-4">Please log in to manage your driver fleet.</p>
-          <button onClick={() => { window.location.href = '/login'; }} className="bg-red-600 text-white px-6 py-2 rounded-lg hover:bg-red-700">
-            Go to Login
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const inp = 'w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none text-sm';
+  const lbl = 'text-xs font-bold text-on-surface-variant uppercase tracking-widest';
 
-  if (!loading && error) {
-    return (
-      <div className="flex items-center justify-center min-h-64">
-        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-8 text-center max-w-md">
-          <div className="flex justify-center mb-4 text-yellow-600">
-            <AlertTriangle size={40} />
-          </div>
-          <h2 className="text-xl font-bold text-yellow-700 mb-2">Error Loading Drivers</h2>
-          <p className="text-yellow-600 mb-4">{error}</p>
-          <button onClick={fetchDrivers} className="bg-yellow-600 text-white px-6 py-2 rounded-lg hover:bg-yellow-700">
-            Retry
-          </button>
-        </div>
+  const resolveStatus = (d) => String(d.status || (d.is_online ? 'available' : 'offline')).toLowerCase();
+
+  if (error) return (
+    <div className="flex items-center justify-center py-20">
+      <div className="text-center">
+        <AlertTriangle size={40} className="text-amber-400 mx-auto mb-3" />
+        <p className="font-bold text-on-surface mb-4">{error}</p>
+        <button onClick={load} className="px-6 py-2 bg-primary text-on-primary rounded-xl font-bold text-sm">Retry</button>
       </div>
-    );
-  }
+    </div>
+  );
 
   return (
-    <div className="max-w-7xl mx-auto py-4 space-y-8">
-      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <div>
-          <h2 className="text-3xl font-bold font-headline text-on-surface tracking-tight">Delivery Personnel</h2>
-          <p className="text-on-surface-variant max-w-lg leading-relaxed font-medium">
-            Oversee your fleet, keep driver profiles organized, and onboard new drivers with a cleaner form.
-          </p>
-          {message.text && (
-            <div
-              className={`mt-4 p-4 rounded-xl text-sm font-bold ${
-                message.type === 'success'
-                  ? 'bg-green-100 text-green-700'
-                  : 'bg-red-100 text-red-700'
-              }`}
-            >
-              {message.text}
+    <div className="space-y-6">
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <StatCard label="Total Drivers" value={stats.total} />
+        <StatCard label="Available Drivers" value={stats.available} />
+        <StatCard label="Busy Drivers" value={stats.busy} accent />
+        <StatCard label="Offline Drivers" value={stats.offline} />
+        <StatCard label="Active Deliveries" value={stats.active} />
+      </div>
+
+      {/* Main Panel */}
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 shadow-sm overflow-hidden">
+        {/* Toolbar */}
+        <div className="px-6 py-4 border-b border-outline-variant/5 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
+          <div className="flex gap-3 flex-wrap w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
+              <input
+                value={search} onChange={e => setSearch(e.target.value)}
+                placeholder="Search drivers…"
+                className="w-full sm:w-60 pl-9 pr-4 py-2.5 rounded-xl bg-surface-container-high border-none outline-none text-sm focus:ring-2 focus:ring-primary"
+              />
             </div>
-          )}
-        </div>
-        <button
-          onClick={openCreateModal}
-          className="flex items-center gap-2 px-6 py-3 bg-primary hover:bg-primary-dim text-on-primary rounded-xl font-bold shadow-sm transition-all shadow-primary-container"
-        >
-          <Users size={18} />
-          Onboard New Driver
-        </button>
-      </section>
-
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 p-5 shadow-sm">
-          <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-3">Total Drivers</p>
-          <h3 className="text-3xl font-black text-on-surface">{stats.total}</h3>
-        </div>
-        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 p-5 shadow-sm">
-          <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-3">Online Now</p>
-          <h3 className="text-3xl font-black text-on-surface">{stats.online}</h3>
-        </div>
-        <div className="bg-primary rounded-2xl border border-primary/20 p-5 shadow-md text-on-primary">
-          <p className="text-[10px] font-bold text-on-primary/70 uppercase tracking-widest mb-3">Busy Fleet</p>
-          <h3 className="text-3xl font-black">{stats.busy}</h3>
-        </div>
-      </section>
-
-      <section className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 shadow-sm overflow-hidden">
-        <div className="px-8 py-6 border-b border-outline-variant/5 bg-surface-container-low/50 flex justify-between items-center gap-4">
-          <div>
-            <h3 className="text-lg font-headline font-bold text-on-surface">Personnel Fleet</h3>
-            <p className="text-xs text-on-surface-variant mt-1">Driver list and quick editing access.</p>
+            <select
+              value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+              className="px-4 py-2.5 rounded-xl bg-surface-container-high border-none outline-none text-sm focus:ring-2 focus:ring-primary"
+            >
+              <option value="all">All Statuses</option>
+              <option value="available">Available</option>
+              <option value="busy">Busy</option>
+              <option value="offline">Offline</option>
+              <option value="inactive">Inactive</option>
+            </select>
           </div>
-          <p className="text-xs font-bold uppercase tracking-widest text-on-surface-variant">
-            {loading ? 'Loading...' : `${drivers.length} records`}
-          </p>
+          <div className="flex gap-2">
+            <button onClick={load} className="p-2.5 rounded-xl bg-surface-container-high hover:bg-surface-container transition-colors" title="Refresh">
+              <RefreshCw size={15} className="text-on-surface-variant" />
+            </button>
+            <button onClick={openCreate} className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-dim text-on-primary rounded-xl font-bold text-sm transition-colors shadow-sm">
+              <Plus size={15} />
+              Add Delivery Driver
+            </button>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="bg-surface-container-low/50">
-                <th className="px-8 py-4 text-[10px] uppercase font-bold text-on-surface-variant">Driver</th>
-                <th className="px-8 py-4 text-[10px] uppercase font-bold text-on-surface-variant">Contact</th>
-                <th className="px-8 py-4 text-[10px] uppercase font-bold text-on-surface-variant">Vehicle</th>
-                <th className="px-8 py-4 text-[10px] uppercase font-bold text-on-surface-variant">Status</th>
-                <th className="px-8 py-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-variant/5 text-sm">
-              {drivers.length > 0 ? drivers.map((driver) => (
-                <tr key={driver.id} className="hover:bg-surface-container-low/30 transition-colors">
-                  <td className="px-8 py-5">
-                    <div className="font-bold text-on-surface">
-                      {driver.first_name} {driver.last_name}
-                    </div>
-                    <div className="text-xs text-on-surface-variant">@{driver.username || 'N/A'}</div>
-                  </td>
-                  <td className="px-8 py-5">
-                    <div className="flex items-center gap-2 text-on-surface">
-                      <Phone size={14} />
-                      {driver.phone || 'N/A'}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-on-surface-variant mt-1">
-                      <Mail size={14} />
-                      {driver.email || 'N/A'}
-                    </div>
-                  </td>
-                  <td className="px-8 py-5">
-                    <div className="flex items-center gap-2 text-on-surface font-medium">
-                      <Truck size={14} />
-                      {driver.vehicle_type || 'N/A'}
-                    </div>
-                    <div className="text-xs text-on-surface-variant mt-1">
-                      {driver.license_number || 'No Plate'}
-                    </div>
-                  </td>
-                  <td className="px-8 py-5">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${driver.is_online ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>
-                      {driver.is_online ? 'Online' : 'Offline'}
-                    </span>
-                  </td>
-                  <td className="px-8 py-5 text-right">
-                    <button onClick={() => openEditModal(driver)} className="text-primary hover:underline font-bold text-xs inline-flex items-center gap-1">
-                      <CheckCircle2 size={14} />
-                      Edit
-                    </button>
-                  </td>
+        {/* Table */}
+        {loading ? <Skeleton /> : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center px-6">
+            <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
+              <Truck size={32} className="text-primary/60" />
+            </div>
+            <p className="font-bold text-on-surface text-base mb-1">
+              {search || statusFilter !== 'all'
+                ? 'No drivers match your search.'
+                : 'No delivery drivers created yet. Add your first delivery driver.'}
+            </p>
+            {!search && statusFilter === 'all' && (
+              <button onClick={openCreate} className="mt-4 flex items-center gap-2 px-5 py-2.5 bg-primary text-on-primary rounded-xl font-bold text-sm">
+                <Plus size={15} /> Add Delivery Driver
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="bg-surface-container-low/40">
+                  <th className="px-6 py-3 text-[10px] uppercase font-bold text-on-surface-variant">Driver</th>
+                  <th className="px-6 py-3 text-[10px] uppercase font-bold text-on-surface-variant">Contact</th>
+                  <th className="px-6 py-3 text-[10px] uppercase font-bold text-on-surface-variant hidden md:table-cell">Vehicle</th>
+                  <th className="px-6 py-3 text-[10px] uppercase font-bold text-on-surface-variant">Status</th>
+                  <th className="px-6 py-3 text-right"></th>
                 </tr>
-              )) : (
-                <tr>
-                  <td colSpan="5" className="py-12 text-center text-on-surface-variant font-bold tracking-widest uppercase opacity-50">
-                    {loading ? 'Loading Drivers...' : 'No Drivers Onboarded'}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody className="divide-y divide-outline-variant/5 text-sm">
+                {filtered.map(d => (
+                  <tr key={d.id} className="hover:bg-surface-container-low/30 transition-colors">
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 rounded-full bg-gradient-to-br from-primary/80 to-primary flex items-center justify-center shrink-0 text-on-primary font-bold text-xs shadow-sm">
+                          {String(d.first_name || '?')[0].toUpperCase()}
+                        </div>
+                        <div>
+                          <p className="font-bold text-on-surface">{d.first_name} {d.last_name}</p>
+                          <p className="text-xs text-on-surface-variant">@{d.username || 'N/A'}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-1.5 text-on-surface text-sm"><Phone size={12} />{d.phone || 'N/A'}</div>
+                      <div className="flex items-center gap-1.5 text-xs text-on-surface-variant mt-0.5"><Mail size={12} />{d.email || 'N/A'}</div>
+                    </td>
+                    <td className="px-6 py-4 hidden md:table-cell">
+                      <div className="flex items-center gap-1.5 font-medium text-on-surface"><Truck size={13} />{d.vehicle_type || 'N/A'}</div>
+                      <p className="text-xs text-on-surface-variant mt-0.5">{d.plate_number || d.license_number || 'No plate'}</p>
+                    </td>
+                    <td className="px-6 py-4">
+                      <StatusBadge status={resolveStatus(d)} meta={DRIVER_STATUS_META} />
+                    </td>
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <button onClick={() => openEdit(d)} title="Edit" className="p-2 rounded-lg hover:bg-surface-container transition-colors text-on-surface-variant hover:text-primary">
+                          <Pencil size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
+      {/* Driver Form Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-surface-container-lowest w-full max-w-6xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)] animate-fade-in-up border border-outline-variant/10">
+          <div className="bg-surface-container-lowest w-full max-w-5xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)] animate-fade-in-up border border-outline-variant/10">
             <div className="px-8 py-5 bg-gradient-to-r from-primary to-primary-dim text-on-primary flex justify-between items-center shrink-0">
               <div>
-                <h3 className="text-xl font-headline font-bold">
-                  {editingDriver ? 'Edit Driver Profile' : 'Onboard New Driver'}
-                </h3>
-                <p className="text-sm text-on-primary/75 mt-1">
-                  {editingDriver
-                    ? 'Update the driver record with a cleaner layout.'
-                    : 'Capture identity, vehicle, and emergency contact details in one flow.'}
-                </p>
+                <h3 className="text-xl font-bold">{editing ? 'Edit Driver Profile' : 'Add Delivery Driver'}</h3>
+                <p className="text-sm text-on-primary/75 mt-0.5">{editing ? 'Update driver record.' : 'Capture identity, vehicle, and emergency contact details.'}</p>
               </div>
-              <button onClick={closeModal} className="p-2 rounded-full hover:bg-white/20 transition-colors">
-                <X size={18} />
-              </button>
+              <button onClick={() => setShowModal(false)} className="p-2 rounded-full hover:bg-white/20 transition-colors"><X size={18} /></button>
             </div>
 
             <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
               <div className="p-6 space-y-6 overflow-y-auto">
-              {formError && (
-                <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
-                  {formError}
-                </div>
-              )}
+                {formError && <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{formError}</div>}
 
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-                <section className="space-y-5 rounded-3xl bg-white border border-outline-variant/10 p-6 shadow-sm">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-2">Identity</p>
-                    <h4 className="text-lg font-bold text-on-surface">Driver details</h4>
-                  </div>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                  {/* Identity */}
+                  <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Identity</p>
+                      <h4 className="text-base font-bold text-on-surface">Driver Details</h4>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>First Name *</label>
+                        <input name="first_name" value={form.first_name} onChange={e => setForm(f => ({ ...f, first_name: e.target.value }))} className={inp} placeholder="e.g. Abdi" />
+                        <FieldErr msg={fieldErrors.first_name} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Last Name</label>
+                        <input name="last_name" value={form.last_name} onChange={e => setForm(f => ({ ...f, last_name: e.target.value }))} className={inp} placeholder="e.g. Farah" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Username</label>
+                        <input name="username" value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="abdi_driver" />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Email</label>
+                        <input type="email" name="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="driver@example.com" />
+                        <FieldErr msg={fieldErrors.email} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Phone</label>
+                        <input name="phone" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className={inp} placeholder="+252 …" />
+                        <FieldErr msg={fieldErrors.phone} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Date of Birth</label>
+                        <input type="date" name="dob" value={form.dob} onChange={e => setForm(f => ({ ...f, dob: e.target.value }))} className={inp} />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className={lbl}>Password {editing ? '(leave blank to keep)' : '(optional — auto-generated)'}</label>
+                      <input type="password" name="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Auto-generated if blank'} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className={lbl}>Address</label>
+                      <input name="address" value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Vehicle Type</label>
+                        <select name="vehicle_type" value={form.vehicle_type} onChange={e => setForm(f => ({ ...f, vehicle_type: e.target.value }))} className={inp}>
+                          {VEHICLE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Plate Number</label>
+                        <input name="plate_number" value={form.plate_number} onChange={e => setForm(f => ({ ...f, plate_number: e.target.value }))} className={inp} placeholder="ABC-1234" />
+                      </div>
+                    </div>
+                  </section>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">First Name</label>
-                      <input name="first_name" value={formData.first_name} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="e.g. Abdi" />
-                      <DriverFieldErr msg={fieldErrors.first_name} />
+                  {/* Support contacts */}
+                  <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Support</p>
+                      <h4 className="text-base font-bold text-on-surface">Emergency & Sponsor Contacts</h4>
                     </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Last Name</label>
-                      <input required name="last_name" value={formData.last_name} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="e.g. Farah" />
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input name="emergency_contact_name" value={form.emergency_contact_name} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input name="emergency_contact_phone" value={form.emergency_contact_phone} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Username</label>
-                      <input required name="username" value={formData.username} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="abdi_driver" />
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input name="guardian_name" value={form.guardian_name} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input name="guardian_phone" value={form.guardian_phone} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
                     </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Email Address</label>
-                      <input type="email" name="email" value={formData.email} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="driver@fueldirect.com" />
-                      <DriverFieldErr msg={fieldErrors.email} />
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Sponsor Name</label><input name="sponsor_name" value={form.sponsor_name} onChange={e => setForm(f => ({ ...f, sponsor_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Sponsor Phone</label><input name="sponsor_phone" value={form.sponsor_phone} onChange={e => setForm(f => ({ ...f, sponsor_phone: e.target.value }))} className={inp} /></div>
                     </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Delivery Password</label>
-                    <input
-                      name="password"
-                      type="password"
-                      minLength={6}
-                      value={formData.password}
-                      onChange={handleInputChange}
-                      className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none"
-                      placeholder={editingDriver ? 'Leave blank to keep current password' : 'Optional, auto-generated if blank'}
-                    />
-                    <p className="text-[11px] font-semibold text-on-surface-variant">
-                      {editingDriver
-                        ? 'Enter a new password only when you want to reset this driver login.'
-                        : 'If blank, the system creates a secure temporary password.'}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Phone Number</label>
-                      <input name="phone" value={formData.phone} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="+252 ..." />
-                      <DriverFieldErr msg={fieldErrors.phone} />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Date of Birth</label>
-                      <input required type="date" name="dob" value={formData.dob} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Personal Address</label>
-                    <input required name="address" value={formData.address} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="e.g. Wadajir, Mogadishu" />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Vehicle Type</label>
-                      <select name="vehicle_type" value={formData.vehicle_type} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none">
-                        {vehicleOptions.map((option) => (
-                          <option key={option} value={option}>{option}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Plate Number</label>
-                      <input name="plate_number" value={formData.plate_number} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" placeholder="ABC-1234" />
-                    </div>
-                  </div>
-                </section>
-
-                <section className="space-y-5 rounded-3xl bg-white border border-outline-variant/10 p-6 shadow-sm">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-2">Support</p>
-                    <h4 className="text-lg font-bold text-on-surface">Emergency and sponsor contacts</h4>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Emergency Contact Name</label>
-                      <input required name="emergency_contact_name" value={formData.emergency_contact_name} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Emergency Contact Phone</label>
-                      <input required name="emergency_contact_phone" value={formData.emergency_contact_phone} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Guardian Name</label>
-                      <input required name="guardian_name" value={formData.guardian_name} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Guardian Phone</label>
-                      <input required name="guardian_phone" value={formData.guardian_phone} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Sponsor Name</label>
-                      <input required name="sponsor_name" value={formData.sponsor_name} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Sponsor Phone</label>
-                      <input required name="sponsor_phone" value={formData.sponsor_phone} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">Sponsor Address</label>
-                    <input required name="sponsor_address" value={formData.sponsor_address} onChange={handleInputChange} className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none" />
-                  </div>
-
-                  <div className="rounded-2xl bg-primary-container/40 p-4 border border-primary-container">
-                    <div className="flex items-start gap-3">
-                      <CalendarDays size={18} className="text-primary-dim mt-0.5" />
-                      <div>
-                        <p className="text-sm font-bold text-on-surface">Driver onboarding note</p>
-                        <p className="text-sm text-on-surface-variant mt-1">
-                          {editingDriver
-                            ? 'Updating this record keeps the existing account intact.'
-                            : 'A random initial password will be emailed securely to the driver.'}
+                    <div className="space-y-1"><label className={lbl}>Sponsor Address</label><input name="sponsor_address" value={form.sponsor_address} onChange={e => setForm(f => ({ ...f, sponsor_address: e.target.value }))} className={inp} /></div>
+                    <div className="rounded-2xl bg-primary-container/40 p-4 border border-primary-container">
+                      <div className="flex items-start gap-3">
+                        <CalendarDays size={16} className="text-primary-dim mt-0.5 shrink-0" />
+                        <p className="text-sm text-on-surface-variant">
+                          {editing ? 'Updating this record keeps the existing driver account intact.' : 'A secure temporary password will be emailed to the driver automatically.'}
                         </p>
                       </div>
                     </div>
-                  </div>
-                </section>
-              </div>
+                  </section>
+                </div>
               </div>
 
               <div className="shrink-0 border-t border-outline-variant/10 bg-white px-6 py-4 flex justify-end gap-4">
-                <button type="button" onClick={closeModal} className="px-8 py-3 text-slate-600 dark:text-slate-400 font-bold text-sm hover:text-slate-900 dark:text-white transition-colors">
-                  Cancel
-                </button>
-                <button type="submit" disabled={submitting} className="px-10 py-3 bg-primary text-white font-bold rounded-2xl shadow-lg shadow-primary-600/20 hover:bg-primary-dim transition-all disabled:opacity-50">
-                  {submitting ? 'Saving...' : (editingDriver ? 'Save Driver Changes' : 'Complete Driver Onboarding')}
+                <button type="button" onClick={() => setShowModal(false)} className="px-8 py-3 text-on-surface-variant font-bold text-sm hover:text-on-surface transition-colors">Cancel</button>
+                <button type="submit" disabled={submitting} className="px-10 py-3 bg-primary text-on-primary font-bold rounded-2xl shadow-lg hover:bg-primary-dim transition-all disabled:opacity-50 flex items-center gap-2">
+                  {submitting ? <><Loader2 size={15} className="animate-spin" />Saving…</> : editing ? 'Save Changes' : 'Add Driver'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {confirm && (
+        <ConfirmDialog
+          title="Remove Driver?"
+          message={`Remove "${confirm.first_name} ${confirm.last_name}"? This action cannot be undone.`}
+          onConfirm={() => { /* TODO: implement driver delete endpoint */ setConfirm(null); }}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
     </div>
   );
 };
 
-export default DriversFleetManagement;
+/* ═══════════════════════════════════════════════════════════════════════════════
+   MAIN PAGE — Personnel Management
+═══════════════════════════════════════════════════════════════════════════════ */
+const TABS = [
+  { id: 'drivers',  label: 'Delivery Drivers',  icon: Truck,    color: 'primary' },
+  { id: 'workers',  label: 'Car Wash Workers',   icon: Droplets, color: 'cyan'    },
+];
+
+const PersonnelManagement = () => {
+  const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
+  const { vendor } = useVendorProfile();
+  const [activeTab, setActiveTab] = useState('drivers');
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const businessTypes = resolveBusinessTypes(vendor, user);
+  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
+
+  const visibleTabs = isCarWashVendor ? TABS : [TABS[0]];
+
+  const notify = useCallback((message, ok = true) => {
+    setToast({ message, ok });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  if (!user?.id) return (
+    <div className="flex items-center justify-center min-h-64">
+      <div className="bg-red-50 border border-red-200 rounded-2xl p-8 text-center max-w-sm">
+        <ShieldCheck size={36} className="text-red-500 mx-auto mb-3" />
+        <h2 className="text-lg font-bold text-red-700 mb-2">Authentication Required</h2>
+        <p className="text-red-600 text-sm mb-4">Please log in to manage your personnel.</p>
+        <button onClick={() => window.location.href = '/login'} className="bg-red-600 text-white px-6 py-2 rounded-xl font-bold text-sm hover:bg-red-700">Go to Login</button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="max-w-7xl mx-auto py-4 space-y-6">
+      {/* Page Header */}
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <h2 className="text-3xl font-black font-headline text-on-surface tracking-tight">Personnel Management</h2>
+          <p className="text-on-surface-variant max-w-lg leading-relaxed font-medium mt-1">
+            Manage your delivery drivers and Car Wash workers from one place.
+          </p>
+        </div>
+        {/* Icon group */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-primary/5 border border-primary/10">
+            <Truck size={16} className="text-primary" />
+            <span className="text-xs font-bold text-primary">Drivers</span>
+          </div>
+          {isCarWashVendor && (
+            <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-cyan-50 border border-cyan-200">
+              <Droplets size={16} className="text-cyan-600" />
+              <span className="text-xs font-bold text-cyan-600">Car Wash</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Tabs */}
+      {visibleTabs.length > 1 && (
+        <div className="flex gap-1 p-1 bg-surface-container-high rounded-2xl w-fit">
+          {visibleTabs.map(tab => {
+            const isActive = activeTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all duration-200 ${
+                  isActive
+                    ? tab.color === 'cyan'
+                      ? 'bg-cyan-600 text-white shadow-md'
+                      : 'bg-primary text-on-primary shadow-md'
+                    : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                }`}
+              >
+                <Icon size={16} />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Tab separator label for single-tab vendors */}
+      {visibleTabs.length === 1 && (
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-primary/10 border border-primary/20">
+            <Truck size={16} className="text-primary" />
+            <span className="text-sm font-bold text-primary">Delivery Drivers</span>
+          </div>
+        </div>
+      )}
+
+      {/* Tab Content */}
+      {activeTab === 'drivers' && <DeliveryDriversTab notify={notify} />}
+      {activeTab === 'workers' && <CarWashWorkersTab notify={notify} />}
+
+      {/* Global Toast */}
+      <Toast toast={toast} />
+    </div>
+  );
+};
+
+export default PersonnelManagement;

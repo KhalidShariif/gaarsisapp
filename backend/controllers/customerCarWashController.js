@@ -1,8 +1,16 @@
 const db = require('../config/db');
 const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
+const CarWashModel = require('../models/carWashModel');
 const WaafiService = require('../services/waafiService');
-const { ensureCarWashSchema } = require('../utils/carWashSchema');
+const { ensureCarWashSchema, nextBookingReference } = require('../utils/carWashSchema');
+const {
+  notifyCustomerBookingReceived,
+  notifyCustomerStatus,
+  notifyCustomerPaymentSuccess,
+  notifyVendorOfBooking: sendVendorBookingNotification,
+  notifyVendorOfCustomerCancellation,
+} = require('../services/carWashNotificationService');
 
 // ─── Customer-facing Car Wash module ──────────────────────────────────────────
 // Customers may only browse APPROVED + ACTIVE car-wash vendors, and may only
@@ -59,7 +67,7 @@ const notifyVendorOfBooking = async (io, booking) => {
 // Charge the booking through the EXISTING Waafi integration (waafiService.purchase,
 // idempotent per booking_code) and, on success, mark the booking paid + confirmed
 // and hand it to the vendor. Never throws — returns a payment result object.
-const attemptBookingPayment = async ({ booking, customerId, payerPhone, io }) => {
+const attemptLegacyBookingPayment = async ({ booking, customerId, payerPhone, io }) => {
   try {
     const providerPayment = await WaafiService.purchase({
       customerId,
@@ -95,6 +103,53 @@ const attemptBookingPayment = async ({ booking, customerId, payerPhone, io }) =>
   }
 };
 
+const attemptBookingPayment = async ({ booking, customerId, payerPhone, io }) => {
+  try {
+    const publicReference = booking.booking_reference || booking.booking_code;
+    const providerPayment = await WaafiService.purchase({
+      customerId,
+      vendorId: booking.vendor_id,
+      payerAccount: payerPhone,
+      amount: Number(booking.total_price),
+      description: `Car wash: ${booking.service_name} (${publicReference})`,
+      idempotencyKey: publicReference,
+    });
+    const transactionRef = providerPayment.transactionId || providerPayment.referenceId || null;
+    const result = await CarWashModel.recordPaymentResult(booking.id, booking.vendor_id, {
+      success: true,
+      transactionRef,
+    });
+    if (result.error) throw new Error(result.message || 'Could not record payment.');
+
+    // Payment success does not confirm the workflow. The vendor must explicitly
+    // move pending -> confirmed.
+    await notifyCustomerPaymentSuccess(io, result.booking);
+    return {
+      payment: { status: 'paid', transaction_ref: transactionRef },
+      booking: result.booking,
+    };
+  } catch (error) {
+    let updatedBooking = booking;
+    try {
+      const result = await CarWashModel.recordPaymentResult(booking.id, booking.vendor_id, {
+        success: false,
+        reason: error.message || 'Waafi payment failed.',
+      });
+      if (result.booking) updatedBooking = result.booking;
+      await notifyCustomerStatus(io, updatedBooking);
+    } catch (recordError) {
+      console.error('[CUSTOMER CAR WASH] payment failure recording failed:', recordError.message);
+    }
+    return {
+      payment: {
+        status: 'failed',
+        message: error.message || 'Waafi payment failed. Please try again.',
+      },
+      booking: updatedBooking,
+    };
+  }
+};
+
 class CustomerCarWashController {
   // ── Nearby / available car wash vendors ────────────────────────────────────
   static async listVendors(req, res) {
@@ -111,7 +166,7 @@ class CustomerCarWashController {
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
          JOIN business_types bt ON bt.id = vbt.business_type_id AND bt.name = ?
-         JOIN car_wash_services s
+         LEFT JOIN car_wash_services s
               ON s.vendor_id = v.id AND s.status = 'active' AND s.is_available = 1
          LEFT JOIN vendor_reviews r ON r.vendor_id = v.id
          WHERE v.verification_status = 'verified' AND v.status = 'active'
@@ -334,7 +389,8 @@ class CustomerCarWashController {
       const duration = Number(service.estimated_minutes || 0) +
         addonRows.reduce((s, a) => s + Number(a.duration_minutes || 0), 0);
 
-      const bookingCode = `CW-${vendor_id}-${Date.now().toString(36).toUpperCase()}`;
+      const bookingReference = await nextBookingReference(conn);
+      const bookingCode = bookingReference;
       const vehicleLabel = vehicle?.name || String(vehicle_type_name || '').trim();
       const vehicleDetails = [vehicle_brand, vehicle_model, vehicle_color]
         .map((x) => String(x || '').trim()).filter(Boolean).join(' • ');
@@ -349,8 +405,8 @@ class CustomerCarWashController {
            (vendor_id, booking_code, customer_id, customer_name, customer_phone,
             service_id, service_name, vehicle_type_id, vehicle_type_name, vehicle_plate,
             scheduled_date, scheduled_time, status,
-            base_price, vehicle_price, addons_price, discount, total_price, payment_status, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unpaid', ?)`,
+            base_price, vehicle_price, addons_price, discount, total_price, payment_status, notes, duration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unpaid', ?, ?)`,
         [
           vendor_id, bookingCode, customerId,
           req.user.username || req.user.name || 'Customer', req.user.phone || null,
@@ -359,6 +415,7 @@ class CustomerCarWashController {
           scheduled_date, scheduled_time,
           basePrice, vehiclePrice, addonsPrice, discount, total,
           noteParts.join('\n') || null,
+          duration,
         ]
       );
       const bookingId = result.insertId;
@@ -549,15 +606,17 @@ class CustomerCarWashController {
       );
       if (!booking) return res.status(404).json({ success: false, message: 'Booking not found.' });
 
-      // Mirrors the vendor-side transition rules: terminal states can't change,
-      // and a wash already in progress can't be cancelled by the customer.
-      if (!['pending', 'confirmed'].includes(booking.status)) {
+      // Mirrors the model-side cancellable statuses: terminal states and active
+      // washes can't be cancelled by the customer; worker_assigned can still be cancelled.
+      if (!['pending', 'confirmed', 'worker_assigned', 'payment_failed'].includes(booking.status)) {
         throw badRequest(`A "${booking.status}" booking can no longer be cancelled.`);
       }
 
-      await db.query('UPDATE car_wash_bookings SET status = ? WHERE id = ? AND customer_id = ?',
-        ['cancelled', bookingId, customerId]);
-      res.json({ success: true, data: { id: bookingId, status: 'cancelled' } });
+      const result = await CarWashModel.cancelCustomerBooking(customerId, bookingId, req.body.reason || 'Cancelled by customer');
+      if (result.error) {
+        return res.status(400).json({ success: false, message: result.message });
+      }
+      res.json({ success: true, data: result.booking });
     } catch (err) { fail(res, err); }
   }
 }

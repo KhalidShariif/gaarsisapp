@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,8 @@ import '../../../../core/utils/api_service.dart';
 import '../models/order_model.dart';
 import '../widgets/order_tile.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../../core/services/customer_notification_service.dart';
+import '../models/car_wash_view_data.dart';
 
 class OrderHistoryScreen extends StatefulWidget {
   const OrderHistoryScreen({super.key});
@@ -39,12 +42,50 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   List<dynamic> _orders = [];
   List<dynamic> _bookings = [];
   bool _isLoading = true;
+  bool _carWashLoading = true;
+  String _carWashError = '';
+  String _searchQuery = '';
+  Timer? _bookingPollTimer;
+  Timer? _notificationDebounce;
+  CustomerNotificationService? _notificationService;
 
   @override
   void initState() {
     super.initState();
     _fetchOrders();
     _fetchCarWashBookings();
+    _bookingPollTimer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _fetchCarWashBookings(silent: true),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final service = context.read<CustomerNotificationService>();
+    if (!identical(service, _notificationService)) {
+      _notificationService?.removeListener(_handleNotificationUpdate);
+      _notificationService = service..addListener(_handleNotificationUpdate);
+      unawaited(service.start());
+    }
+  }
+
+  @override
+  void dispose() {
+    _bookingPollTimer?.cancel();
+    _notificationDebounce?.cancel();
+    _notificationService?.removeListener(_handleNotificationUpdate);
+    super.dispose();
+  }
+
+  void _handleNotificationUpdate() {
+    if (!mounted) return;
+    _notificationDebounce?.cancel();
+    _notificationDebounce = Timer(
+      const Duration(milliseconds: 500),
+      () => _fetchCarWashBookings(silent: true),
+    );
   }
 
   Future<void> _fetchOrders() async {
@@ -61,7 +102,13 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     }
   }
 
-  Future<void> _fetchCarWashBookings() async {
+  Future<void> _fetchCarWashBookings({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() {
+        _carWashLoading = true;
+        _carWashError = '';
+      });
+    }
     try {
       final response = await ApiService.get('/customer/car-wash/bookings');
       if (!mounted) return;
@@ -69,25 +116,54 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
         final body = jsonDecode(response.body);
         if (body is Map && body['success'] == true) {
           setState(
-              () => _bookings = List<dynamic>.from(body['data'] ?? []));
+            () {
+              _bookings = List<dynamic>.from(body['data'] ?? []);
+              _carWashError = '';
+            },
+          );
+        } else if (!silent) {
+          setState(() {
+            _carWashError = body is Map
+                ? body['message']?.toString() ?? 'Could not load bookings.'
+                : 'Could not load bookings.';
+          });
         }
       }
     } catch (e) {
       debugPrint('Error fetching car wash bookings: $e');
+      if (!silent && mounted) {
+        setState(() => _carWashError = ApiService.connectionErrorMessage);
+      }
+    } finally {
+      if (mounted) setState(() => _carWashLoading = false);
     }
   }
 
+  Future<void> _refreshAll() async {
+    await Future.wait([_fetchOrders(), _fetchCarWashBookings()]);
+  }
+
   List<dynamic> get _filteredBookings {
-    if (_selectedCarWashFilterIndex == 0) return _bookings;
-    final filter =
-        _carWashFilters[_selectedCarWashFilterIndex].toLowerCase();
+    final filter = _carWashFilters[_selectedCarWashFilterIndex].toLowerCase();
+    final query = _searchQuery.trim().toLowerCase();
     return _bookings.where((b) {
-      final status = (b['status'] ?? '').toString().toLowerCase();
+      final booking = b is Map ? Map<String, dynamic>.from(b) : <String, dynamic>{};
+      final status = CarWashViewData.normalizeStatus(booking['status']);
+      if (filter != 'all') {
       if (filter == 'active') {
-        return ['confirmed', 'worker_assigned', 'washing', 'ready']
-            .contains(status);
+          if (!CarWashViewData.isActive(status)) return false;
+        } else if (status != filter) {
+          return false;
+        }
       }
-      return status == filter;
+      if (query.isEmpty) return true;
+      final haystack = [
+        CarWashViewData.bookingReference(booking),
+        CarWashViewData.vendorName(booking),
+        CarWashViewData.serviceName(booking),
+        booking['vehicle_plate'],
+      ].join(' ').toLowerCase();
+      return haystack.contains(query);
     }).toList();
   }
 
@@ -111,17 +187,20 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   }
 
   List<dynamic> get _filteredOrders {
-    if (_selectedFilterIndex == 0) return _orders;
     final filterName = _filters[_selectedFilterIndex].toLowerCase();
+    final query = _searchQuery.trim().toLowerCase();
     return _orders.where((o) {
       final status = (o['status'] ?? '').toString().toLowerCase();
-      if (filterName == 'processing') {
-        return status == 'pending' ||
+      final matchesFilter = _selectedFilterIndex == 0 ||
+          (filterName == 'processing'
+              ? status == 'pending' ||
             status == 'accepted' ||
             status == 'driver assigned' ||
-            status == 'on the way';
-      }
-      return status == filterName;
+                  status == 'on the way'
+              : status == filterName);
+      if (!matchesFilter) return false;
+      if (query.isEmpty) return true;
+      return o.toString().toLowerCase().contains(query);
     }).toList();
   }
 
@@ -166,7 +245,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
           child: Divider(height: 1, color: borderColor.withAlpha(102)),
         ),
       ),
-      body: CustomScrollView(
+      body: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.all(AppSpacing.m),
@@ -207,10 +289,17 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.m),
-                if (_isLoading)
+                if ((_module == 'car_wash' &&
+                        _carWashLoading &&
+                        _bookings.isEmpty) ||
+                    (_module == 'deliveries' && _isLoading))
                   Center(
                     child: CircularProgressIndicator(color: AppColors.primary),
                   )
+                else if (_module == 'car_wash' &&
+                    _carWashError.isNotEmpty &&
+                    _bookings.isEmpty)
+                  _buildCarWashError(textSecondary)
                 else if (_module == 'car_wash')
                   ...(_filteredBookings.isEmpty
                       ? [
@@ -259,6 +348,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
             ),
           ),
         ],
+        ),
       ),
       bottomNavigationBar: _buildBottomNav(
         context,
@@ -277,11 +367,14 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     required Color borderColor,
   }) {
     return TextField(
+      onChanged: (value) => setState(() => _searchQuery = value),
       style: TextStyle(color: textPrimary),
       decoration: InputDecoration(
         filled: true,
         fillColor: surfaceColor.withAlpha(128),
-        hintText: 'Search orders, items, or IDs...',
+        hintText: _module == 'car_wash'
+            ? 'Search reference, vendor, service, or plate...'
+            : 'Search orders, items, or IDs...',
         hintStyle: TextStyle(color: textSecondary.withAlpha(153), fontSize: 14),
         prefixIcon: Icon(Icons.search, color: textSecondary.withAlpha(153)),
         border: OutlineInputBorder(
@@ -345,6 +438,29 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     );
   }
 
+  Widget _buildCarWashError(Color textSecondary) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 34),
+      child: Column(
+        children: [
+          Icon(Icons.cloud_off_outlined, size: 42, color: textSecondary),
+          const SizedBox(height: 10),
+          Text(
+            _carWashError,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: textSecondary, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _fetchCarWashBookings,
+            icon: const Icon(Icons.refresh, size: 17),
+            label: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCarWashFilters({
     required Color textSecondary,
     required Color surfaceColor,
@@ -388,23 +504,20 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     required Color borderColor,
     required Color textSecondary,
   }) {
-    final status = (booking['status'] ?? '').toString();
-    final statusColor = switch (status) {
-      'completed' => AppColors.success,
-      'cancelled' => AppColors.error,
-      'pending' => AppColors.warning,
-      _ => AppColors.primary,
-    };
-    final date =
-        (booking['scheduled_date'] ?? '').toString().split('T').first;
-    final amount =
-        double.tryParse('${booking['total_price']}') ?? 0.0;
+    final item = booking is Map
+        ? Map<String, dynamic>.from(booking)
+        : <String, dynamic>{};
+    final status = CarWashViewData.normalizeStatus(item['status']);
+    final statusColor = CarWashViewData.statusColor(status);
+    final amount = double.tryParse('${item['total_price']}') ?? 0.0;
+    final reference = CarWashViewData.bookingReference(item);
+    final date = CarWashViewData.scheduledDateTime(item);
 
     return GestureDetector(
       onTap: () => Navigator.pushNamed(
         context,
         AppRoutes.carWashBookingDetails,
-        arguments: {'bookingId': booking['id']},
+        arguments: {'bookingId': item['id']},
       ),
       child: Container(
         margin: const EdgeInsets.only(bottom: AppSpacing.m),
@@ -423,8 +536,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                 color: AppColors.primary.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: const Icon(Icons.local_car_wash,
-                  color: AppColors.primary),
+              child: Icon(
+                CarWashViewData.serviceIcon(item['service_name']),
+                color: AppColors.primary,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -435,8 +550,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          booking['service_name']?.toString() ??
-                              'Car Wash',
+                          reference,
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 14),
                           overflow: TextOverflow.ellipsis,
@@ -447,16 +561,15 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
-                          color:
-                              AppColors.primary.withValues(alpha: 0.1),
+                          color: statusColor.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: const Text(
-                          'Car Wash',
+                        child: Text(
+                          CarWashViewData.statusLabel(status),
                           style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: AppColors.primary),
+                              color: statusColor),
                         ),
                       ),
                     ],
@@ -479,22 +592,57 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                             color: Color(0xFF16A34A)),
                       ),
                       const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
+                      TextButton(
+                        onPressed: () => Navigator.pushNamed(
+                          context,
+                          AppRoutes.carWashBookingDetails,
+                          arguments: {'bookingId': item['id']},
                         ),
-                        child: Text(
-                          status.replaceAll('_', ' ').toUpperCase(),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        child: const Text(
+                          'View Details',
                           style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: statusColor),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'PROGRESS',
+                        style: TextStyle(
+                          color: textSecondary,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        CarWashViewData.progressSummary(status),
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: CarWashViewData.progress(status),
+                      minHeight: 5,
+                      backgroundColor: borderColor,
+                      valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                    ),
                   ),
                 ],
               ),

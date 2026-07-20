@@ -176,6 +176,7 @@ router.put('/car-wash/vehicle-types/:id', CarWashController.updateVehicleType);
 router.delete('/car-wash/vehicle-types/:id', CarWashController.deleteVehicleType);
 
 router.get('/car-wash/workers', CarWashController.listWorkers);
+router.post('/car-wash/workers/upload-photo', uploadLogo.single('photo'), CarWashController.uploadWorkerPhoto);
 router.post('/car-wash/workers', CarWashController.createWorker);
 router.put('/car-wash/workers/:id', CarWashController.updateWorker);
 router.delete('/car-wash/workers/:id', CarWashController.deleteWorker);

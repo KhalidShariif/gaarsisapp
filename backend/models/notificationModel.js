@@ -14,6 +14,15 @@ const CUSTOMER_NOTIFICATION_TYPES = [
   'payment_success',
   'payment_failed',
   'payment_pending',
+  'car_wash_booking_received',
+  'car_wash_booking_confirmed',
+  'car_wash_worker_assigned',
+  'car_wash_washing_started',
+  'car_wash_vehicle_ready',
+  'car_wash_booking_completed',
+  'car_wash_booking_cancelled',
+  'car_wash_booking_rejected',
+  'car_wash_payment_failed',
 ];
 
 class NotificationModel {
@@ -26,6 +35,7 @@ class NotificationModel {
         customer_id INT NOT NULL,
         vendor_id INT NULL,
         order_id INT NULL,
+        car_wash_booking_id INT NULL,
         offer_id INT NULL,
         title VARCHAR(255) NOT NULL,
         message TEXT NOT NULL,
@@ -42,7 +52,8 @@ class NotificationModel {
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS customer_id INT NULL AFTER id');
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS vendor_id INT NULL AFTER customer_id');
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS order_id INT NULL AFTER vendor_id');
-    await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS offer_id INT NULL AFTER order_id');
+    await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS car_wash_booking_id INT NULL AFTER order_id');
+    await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS offer_id INT NULL AFTER car_wash_booking_id');
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS title VARCHAR(255) NOT NULL DEFAULT "Notification" AFTER offer_id');
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS message TEXT NULL AFTER title');
     await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS type VARCHAR(50) NOT NULL DEFAULT "order_created" AFTER message');
@@ -85,11 +96,13 @@ class NotificationModel {
     await db.query('ALTER TABLE notifications ADD CONSTRAINT fk_notifications_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE').catch(() => {});
     await db.query('ALTER TABLE notifications ADD CONSTRAINT fk_notifications_vendor FOREIGN KEY (vendor_id) REFERENCES vendors(id) ON DELETE SET NULL').catch(() => {});
     await db.query('ALTER TABLE notifications ADD CONSTRAINT fk_notifications_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL').catch(() => {});
+    await db.query('ALTER TABLE notifications ADD CONSTRAINT fk_notifications_car_wash_booking FOREIGN KEY (car_wash_booking_id) REFERENCES car_wash_bookings(id) ON DELETE SET NULL').catch(() => {});
 
     await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_customer_created ON notifications (customer_id, created_at)').catch(() => {});
     await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_customer_read ON notifications (customer_id, is_read)').catch(() => {});
     await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_vendor ON notifications (vendor_id)').catch(() => {});
     await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_order ON notifications (order_id)').catch(() => {});
+    await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_car_wash_booking ON notifications (car_wash_booking_id)').catch(() => {});
     await db.query('CREATE INDEX IF NOT EXISTS idx_notifications_offer ON notifications (offer_id)').catch(() => {});
 
     await db.query(`
@@ -226,6 +239,7 @@ class NotificationModel {
     userId = null,
     vendorId = null,
     orderId = null,
+    carWashBookingId = null,
     offerId = null,
     title,
     message,
@@ -238,8 +252,8 @@ class NotificationModel {
 
     const resolvedUserId = userId || (await this.getCustomerTargetByCustomerId(customerId))?.user_id || null;
     const existingColumns = await this.getNotificationColumns();
-    const columns = ['customer_id', 'vendor_id', 'order_id', 'offer_id', 'title', 'message', 'type'];
-    const values = [customerId, vendorId, orderId, offerId, title, message, type];
+    const columns = ['customer_id', 'vendor_id', 'order_id', 'car_wash_booking_id', 'offer_id', 'title', 'message', 'type'];
+    const values = [customerId, vendorId, orderId, carWashBookingId, offerId, title, message, type];
 
     if (existingColumns.has('user_id')) {
       columns.push('user_id');
@@ -247,7 +261,7 @@ class NotificationModel {
     }
     if (existingColumns.has('reference_id')) {
       columns.push('reference_id');
-      values.push(orderId || offerId || vendorId || null);
+      values.push(orderId || carWashBookingId || offerId || vendorId || null);
     }
 
     const placeholders = columns.map(() => '?').join(', ');
@@ -277,7 +291,7 @@ class NotificationModel {
   static async getCustomerNotifications(customerId, limit = 100) {
     await this.ensureSchema();
     const [rows] = await db.query(
-      `SELECT id, customer_id, vendor_id, order_id, offer_id, title, message, type, is_read, created_at
+      `SELECT id, customer_id, vendor_id, order_id, car_wash_booking_id, offer_id, title, message, type, is_read, created_at
        FROM notifications
        WHERE customer_id = ?
        ORDER BY created_at DESC
@@ -474,6 +488,7 @@ class NotificationModel {
     userId,
     vendorId = null,
     orderId = null,
+    carWashBookingId = null,
     offerId = null,
     title,
     message,
@@ -487,6 +502,7 @@ class NotificationModel {
       userId,
       vendorId,
       orderId,
+      carWashBookingId,
       offerId,
       title,
       message,
@@ -497,6 +513,7 @@ class NotificationModel {
       customer_id: customerId,
       vendor_id: vendorId,
       order_id: orderId,
+      car_wash_booking_id: carWashBookingId,
       offer_id: offerId,
       title,
       message,
@@ -510,6 +527,7 @@ class NotificationModel {
       customer_id: customerId,
       vendor_id: vendorId,
       order_id: orderId,
+      car_wash_booking_id: carWashBookingId,
       offer_id: offerId,
     });
     return notificationId;

@@ -43,6 +43,8 @@ import VendorZones from './pages/vendor/DeliveryZones';
 import VendorOffers from './pages/vendor/OffersPromotions';
 import VendorSettings from './pages/vendor/Settings';
 import VendorCarWashBookings from './pages/vendor/CarWashBookings';
+import VendorCarWashServices from './pages/vendor/CarWashServices';
+// CarWashWorkers is now embedded inside DriversFleetManagement (Personnel Management page)
 
 // Sends "/" to the right place based on the current session.
 const RootRedirect = () => (
@@ -107,6 +109,9 @@ function App() {
                     <Route path="delivery_zones" element={<VendorZones />} />
                     <Route path="offers_promotions" element={<VendorOffers />} />
                     <Route path="settings" element={<VendorSettings />} />
+                    <Route path="car_wash_services" element={<VendorCarWashServices />} />
+                    {/* car_wash_workers now lives inside drivers_fleet_management (Personnel Management) */}
+                    <Route path="car_wash_workers" element={<Navigate to="/vendor/drivers_fleet_management" replace />} />
                     <Route path="car_wash_bookings" element={<VendorCarWashBookings />} />
                   </Route>
                 </Route>
