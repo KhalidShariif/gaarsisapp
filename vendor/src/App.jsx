@@ -42,6 +42,7 @@ import VendorReviews from './pages/vendor/CustomerReviews';
 import VendorZones from './pages/vendor/DeliveryZones';
 import VendorOffers from './pages/vendor/OffersPromotions';
 import VendorSettings from './pages/vendor/Settings';
+import VendorCarWashBookings from './pages/vendor/CarWashBookings';
 
 // Sends "/" to the right place based on the current session.
 const RootRedirect = () => (
@@ -106,6 +107,7 @@ function App() {
                     <Route path="delivery_zones" element={<VendorZones />} />
                     <Route path="offers_promotions" element={<VendorOffers />} />
                     <Route path="settings" element={<VendorSettings />} />
+                    <Route path="car_wash_bookings" element={<VendorCarWashBookings />} />
                   </Route>
                 </Route>
 

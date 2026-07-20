@@ -1736,7 +1736,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                           category['description']?.toString().trim().isNotEmpty == true
                               ? category['description'].toString()
                               : _isCarWashCategory(name)
-                                  ? 'Book a car wash service'
+                                  ? 'Book a professional car wash service'
                                   : 'Select to view options',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                           maxLines: 2,

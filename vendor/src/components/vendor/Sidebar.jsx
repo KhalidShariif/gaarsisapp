@@ -14,7 +14,8 @@ import {
   Tag,
   Settings,
   LogOut,
-  MapPin
+  MapPin,
+  Droplets
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
@@ -36,19 +37,23 @@ const Sidebar = ({ isMobile = false, onClose }) => {
   const navItems = [
     { name: 'Dashboard', path: '/vendor', icon: LayoutDashboard, end: true },
     { name: isCarWashVendor ? 'Services' : 'Products', path: '/vendor/products_management', icon: Package },
+    // Real car wash booking queue (customer bookings), car-wash vendors only.
+    ...(isCarWashVendor
+      ? [{ name: 'Wash Bookings', path: '/vendor/car_wash_bookings', icon: Droplets }]
+      : []),
     { name: 'Purchases', path: '/vendor/purchases_history', icon: ShoppingCart },
     { name: 'Inventory', path: '/vendor/inventory_management', icon: Boxes },
-    { name: isCarWashVendor ? 'Bookings' : 'Orders', path: '/vendor/orders_list', icon: ClipboardList },
+    { name: 'Orders', path: '/vendor/orders_list', icon: ClipboardList },
     { name: 'Deliveries', path: '/vendor/delivery_tracking', icon: Truck },
     { name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users },
     { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
-    { name: isCarWashVendor ? 'Reports' : 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
+    { name: 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
     { name: 'Reviews', path: '/vendor/customer_reviews', icon: MessageSquare },
     { name: 'Zones', path: '/vendor/delivery_zones', icon: MapPin },
     { name: 'Offers', path: '/vendor/offers_promotions', icon: Tag },
     { name: 'Settings', path: '/vendor/settings', icon: Settings },
   ];
-  const carWashOnlyNavNames = new Set(['Dashboard', 'Services', 'Bookings', 'Reports', 'Reviews', 'Settings']);
+  const carWashOnlyNavNames = new Set(['Dashboard', 'Services', 'Wash Bookings', 'Reports', 'Reviews', 'Settings']);
   const visibleNavItems = isCarWashOnly
     ? navItems.filter((item) => carWashOnlyNavNames.has(item.name))
     : navItems;

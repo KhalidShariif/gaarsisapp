@@ -11,6 +11,8 @@ class AppRoutes {
   static const String gasCylinderSelection = '/gas_cylinder_selection';
   static const String selectQuantity = '/select_quantity';
   static const String carWashServices = '/car_wash_services';
+  static const String carWashBooking = '/car_wash_booking';
+  static const String carWashBookingDetails = '/car_wash_booking_details';
   static const String selectLocation = '/select_location';
   static const String deliveryLocationChoice = '/delivery_location_choice';
   static const String deliveryTime = '/delivery_time';

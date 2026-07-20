@@ -24,14 +24,27 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     'Processing',
     'Cancelled',
   ];
+  // Car wash bookings live in their own module, visually separate from
+  // fuel/gas/spare-parts delivery orders.
+  final List<String> _carWashFilters = [
+    'All',
+    'Pending',
+    'Active',
+    'Completed',
+    'Cancelled',
+  ];
+  String _module = 'deliveries'; // deliveries | car_wash
   int _selectedFilterIndex = 0;
+  int _selectedCarWashFilterIndex = 0;
   List<dynamic> _orders = [];
+  List<dynamic> _bookings = [];
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _fetchOrders();
+    _fetchCarWashBookings();
   }
 
   Future<void> _fetchOrders() async {
@@ -46,6 +59,36 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _fetchCarWashBookings() async {
+    try {
+      final response = await ApiService.get('/customer/car-wash/bookings');
+      if (!mounted) return;
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        if (body is Map && body['success'] == true) {
+          setState(
+              () => _bookings = List<dynamic>.from(body['data'] ?? []));
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching car wash bookings: $e');
+    }
+  }
+
+  List<dynamic> get _filteredBookings {
+    if (_selectedCarWashFilterIndex == 0) return _bookings;
+    final filter =
+        _carWashFilters[_selectedCarWashFilterIndex].toLowerCase();
+    return _bookings.where((b) {
+      final status = (b['status'] ?? '').toString().toLowerCase();
+      if (filter == 'active') {
+        return ['confirmed', 'worker_assigned', 'washing', 'ready']
+            .contains(status);
+      }
+      return status == filter;
+    }).toList();
   }
 
   OrderStatus _mapStatus(String? status) {
@@ -137,14 +180,27 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                   borderColor: borderColor,
                 ),
                 const SizedBox(height: AppSpacing.m),
-                _buildFilters(
-                  isDark: isDark,
-                  textSecondary: textSecondary,
+                _buildModuleToggle(
                   surfaceColor: surfaceColor,
+                  textSecondary: textSecondary,
                 ),
+                const SizedBox(height: AppSpacing.m),
+                if (_module == 'deliveries')
+                  _buildFilters(
+                    isDark: isDark,
+                    textSecondary: textSecondary,
+                    surfaceColor: surfaceColor,
+                  )
+                else
+                  _buildCarWashFilters(
+                    textSecondary: textSecondary,
+                    surfaceColor: surfaceColor,
+                  ),
                 const SizedBox(height: AppSpacing.l),
                 Text(
-                  'RECENT ACTIVITY',
+                  _module == 'deliveries'
+                      ? 'RECENT ACTIVITY'
+                      : 'CAR WASH BOOKINGS',
                   style: AppTypography.label.copyWith(
                     color: textSecondary.withAlpha(128),
                     letterSpacing: 1.5,
@@ -155,6 +211,27 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                   Center(
                     child: CircularProgressIndicator(color: AppColors.primary),
                   )
+                else if (_module == 'car_wash')
+                  ...(_filteredBookings.isEmpty
+                      ? [
+                          Center(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 50.0),
+                              child: Text(
+                                'No car wash bookings yet',
+                                style: TextStyle(color: textSecondary),
+                              ),
+                            ),
+                          )
+                        ]
+                      : _filteredBookings
+                          .map((b) => _buildCarWashBookingItem(
+                                context,
+                                b,
+                                borderColor: borderColor,
+                                textSecondary: textSecondary,
+                              ))
+                          .toList())
                 else if (_filteredOrders.isEmpty)
                   Center(
                     child: Padding(
@@ -212,6 +289,218 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
           borderSide: BorderSide.none,
         ),
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
+      ),
+    );
+  }
+
+  Widget _buildModuleToggle({
+    required Color surfaceColor,
+    required Color textSecondary,
+  }) {
+    Widget tab(String key, String label, IconData icon) {
+      final selected = _module == key;
+      return Expanded(
+        child: GestureDetector(
+          onTap: () => setState(() => _module = key),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.primary : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppSpacing.radiusL),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon,
+                    size: 16,
+                    color: selected ? Colors.white : textSecondary),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: selected ? Colors.white : textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
+      ),
+      child: Row(
+        children: [
+          tab('deliveries', 'Deliveries', Icons.local_shipping_outlined),
+          tab('car_wash', 'Car Wash', Icons.local_car_wash_outlined),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCarWashFilters({
+    required Color textSecondary,
+    required Color surfaceColor,
+  }) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: List.generate(_carWashFilters.length, (index) {
+          final isSelected = _selectedCarWashFilterIndex == index;
+          return GestureDetector(
+            onTap: () =>
+                setState(() => _selectedCarWashFilterIndex = index),
+            child: Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              decoration: BoxDecoration(
+                color: isSelected ? AppColors.primary : surfaceColor,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusFull),
+              ),
+              child: Text(
+                _carWashFilters[index],
+                style: TextStyle(
+                  color: isSelected ? Colors.white : textSecondary,
+                  fontSize: 14,
+                  fontWeight:
+                      isSelected ? FontWeight.bold : FontWeight.w500,
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Widget _buildCarWashBookingItem(
+    BuildContext context,
+    dynamic booking, {
+    required Color borderColor,
+    required Color textSecondary,
+  }) {
+    final status = (booking['status'] ?? '').toString();
+    final statusColor = switch (status) {
+      'completed' => AppColors.success,
+      'cancelled' => AppColors.error,
+      'pending' => AppColors.warning,
+      _ => AppColors.primary,
+    };
+    final date =
+        (booking['scheduled_date'] ?? '').toString().split('T').first;
+    final amount =
+        double.tryParse('${booking['total_price']}') ?? 0.0;
+
+    return GestureDetector(
+      onTap: () => Navigator.pushNamed(
+        context,
+        AppRoutes.carWashBookingDetails,
+        arguments: {'bookingId': booking['id']},
+      ),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: AppSpacing.m),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusXL),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(Icons.local_car_wash,
+                  color: AppColors.primary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          booking['service_name']?.toString() ??
+                              'Car Wash',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 14),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      // Module badge keeps car wash visually separate.
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color:
+                              AppColors.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Car Wash',
+                          style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primary),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${booking['vendor_name'] ?? ''} • $date ${booking['scheduled_time'] ?? ''}',
+                    style:
+                        TextStyle(fontSize: 12, color: textSecondary),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      Text(
+                        '\$${amount.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Color(0xFF16A34A)),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          status.replaceAll('_', ' ').toUpperCase(),
+                          style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: statusColor),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

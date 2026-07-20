@@ -16,6 +16,8 @@ import 'features/customers/presentation/screens/select_gas_station_screen.dart';
 import 'features/customers/presentation/screens/gas_cylinder_selection_screen.dart';
 import 'features/customers/presentation/screens/select_quantity/select_quantity_screen.dart';
 import 'features/customers/presentation/screens/car_wash_service_screen.dart';
+import 'features/customers/presentation/screens/car_wash_booking_screen.dart';
+import 'features/customers/presentation/screens/car_wash_booking_details_screen.dart';
 import 'features/customers/presentation/screens/select_delivery_location_screen.dart';
 import 'features/customers/presentation/screens/delivery_location_choice_screen.dart';
 import 'features/customers/presentation/screens/delivery_time_selection_screen.dart';
@@ -111,6 +113,10 @@ class DeliveryApp extends StatelessWidget {
             AppRoutes.selectQuantity: (context) => const SelectQuantityScreen(),
             AppRoutes.carWashServices: (context) =>
                 const CarWashServiceScreen(),
+            AppRoutes.carWashBooking: (context) =>
+                const CarWashBookingScreen(),
+            AppRoutes.carWashBookingDetails: (context) =>
+                const CarWashBookingDetailsScreen(),
             AppRoutes.selectLocation: (context) =>
                 const SelectDeliveryLocationScreen(),
             AppRoutes.deliveryLocationChoice: (context) =>
