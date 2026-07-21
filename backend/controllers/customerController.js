@@ -767,6 +767,34 @@ class CustomerController {
 
       console.log(`[ORDER] subtotal=${subtotal} discountedSubtotal=${discountedSubtotal} discountAmount=${discountAmount} fee=${effectiveDeliveryFee} grandTotal=${grandTotal}`);
 
+      // Everything the order needs must be valid BEFORE any money moves. The
+      // customer was previously charged first and the order built afterwards, so
+      // a validation failure at insert time (e.g. a missing delivery address)
+      // rolled the order back while the provider charge stayed committed —
+      // money taken, no order, nothing in the vendor's queue.
+      const primaryAddressLine = String(
+        destinations?.[0]?.address_line || delivery_address || ''
+      ).trim();
+      if (!primaryAddressLine) {
+        return res.status(400).json({
+          success: false,
+          code: 'MISSING_DELIVERY_ADDRESS',
+          message: 'A delivery address is required before payment.',
+        });
+      }
+      if (Array.isArray(destinations)) {
+        const badStop = destinations.findIndex(
+          (d, i) => i > 0 && !String(d?.address_line || '').trim()
+        );
+        if (badStop !== -1) {
+          return res.status(400).json({
+            success: false,
+            code: 'MISSING_DELIVERY_ADDRESS',
+            message: `Destination ${badStop + 1} is missing an address.`,
+          });
+        }
+      }
+
       const normalizedPaymentMethod = String(payment_method).trim().toLowerCase();
       const isCashPayment = ['cod', 'cash_on_delivery', 'cash on delivery'].includes(normalizedPaymentMethod);
       const isWaafiPayment = ['wallet', 'waafi', 'waafiy', 'evc plus', 'evc_plus'].includes(normalizedPaymentMethod);
@@ -812,7 +840,13 @@ class CustomerController {
         paymentStatus = 'pending'; // Cash on delivery - no payment yet
       }
 
-      const orderId = await CustomerModel.createOrder({
+      // Last line of defence: if the order still cannot be created after a
+      // successful charge, surface it loudly and leave the paid attempt on
+      // record (order_id NULL) so it can be reconciled or refunded. Never let a
+      // paid customer receive a generic error with no trace.
+      let orderId;
+      try {
+        orderId = await CustomerModel.createOrder({
         customer_id: customer.id,
         vendor_id: resolvedVendorId,
         total_amount: grandTotal,
@@ -826,7 +860,27 @@ class CustomerController {
         destinations,
         provider_payment: providerPayment,
         items: enrichedItems   // items now carry per-item discount data
-      });
+        });
+      } catch (orderError) {
+        if (providerPayment?.status === 'successful') {
+          console.error(
+            '[ORDER][PAID-NO-ORDER] A successful payment could not be turned into an order. ' +
+            `attemptId=${providerPayment.attemptId} txn=${providerPayment.transactionId || 'n/a'} ` +
+            `customer=${customer.id} vendor=${resolvedVendorId} amount=${grandTotal} ` +
+            `reason=${orderError.message}`
+          );
+          return res.status(500).json({
+            success: false,
+            code: 'PAID_BUT_ORDER_FAILED',
+            message: 'Your payment went through but the order could not be created. '
+              + 'Our team has been notified — please contact support with this reference.',
+            payment_reference_id: providerPayment.referenceId || null,
+            payment_transaction_id: providerPayment.transactionId || null,
+          });
+        }
+        throw orderError;
+      }
+
       if (providerPayment?.attemptId) {
         const WaafiService = require('../services/waafiService');
         await WaafiService.attachOrder(providerPayment.attemptId, orderId);

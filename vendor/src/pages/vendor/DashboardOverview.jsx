@@ -1,4 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { io } from 'socket.io-client';
+import api from '../../utils/api';
+import { getToken } from '../../utils/auth';
 import { Droplets, Flame, Fuel, Settings, Store } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import VendorAvatar from '../../components/vendor/VendorAvatar';
@@ -36,6 +39,34 @@ const DashboardOverview = () => {
   );
 
   const [activeKey, setActiveKey] = useState(() => localStorage.getItem(ACTIVE_TAB_KEY) || '');
+
+  // Keep the dashboard current when a new order or booking arrives. Each module
+  // dashboard fetches its own stats on mount, so bumping this nonce (used as the
+  // React key) remounts the active one and pulls fresh figures. Falls back to a
+  // periodic refresh when the socket is unavailable, and only while the tab is
+  // visible so a backgrounded tab isn't polling needlessly.
+  // NOTE: declared with the other hooks, above the early returns below — hooks
+  // must never be called conditionally.
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  useEffect(() => {
+    const bump = () => setRefreshNonce((n) => n + 1);
+    const token = getToken();
+    let socket = null;
+    if (token) {
+      const socketUrl = String(api.defaults.baseURL || '').replace(/\/api\/?$/, '');
+      socket = io(socketUrl, { auth: { token }, transports: ['websocket'], reconnection: true });
+      socket.on('order-assignment-created', bump);
+      socket.on('car-wash-booking-created', bump);
+      socket.on('order-status-updated', bump);
+    }
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') bump();
+    }, 60000);
+    return () => {
+      if (socket) socket.disconnect();
+      window.clearInterval(interval);
+    };
+  }, []);
 
   // Keep the selection valid: fall back to the first owned module.
   useEffect(() => {
@@ -148,7 +179,7 @@ const DashboardOverview = () => {
 
       {/* Exactly one dashboard renders — never stacked, never mixed. */}
       <div key={active.key} className="animate-in fade-in duration-300">
-        <ActiveDashboard />
+        <ActiveDashboard key={`${active.key}-${refreshNonce}`} />
       </div>
     </div>
   );

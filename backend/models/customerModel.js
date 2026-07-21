@@ -1463,6 +1463,7 @@ class CustomerModel {
       delivery_latitude,
       delivery_longitude,
       payment_method,
+      payment_status,
       delivery_fee,
       distance_km,
       destinations,
@@ -1475,7 +1476,34 @@ class CustomerModel {
       await connection.beginTransaction();
 
       // 1. Get/Create address ID
-      const primaryDestination = destinations?.[0] || {};
+      //
+      // Normalise the destination list up front. The customer app posts a single
+      // `delivery_address` for an ordinary one-stop delivery and omits
+      // `destinations` entirely; the old code then fell back to `[{}]`, so the
+      // NOT NULL order_destinations.address_line insert threw and rolled the
+      // whole transaction back — AFTER the customer had already been charged.
+      // Every destination is now backed by the top-level delivery address.
+      const normalizedDestinations = (Array.isArray(destinations) && destinations.length > 0
+        ? destinations
+        : [{}]
+      ).map((d, index) => ({
+        ...d,
+        address_line: d?.address_line || (index === 0 ? delivery_address : null),
+        phone: d?.phone || '',
+        latitude: d?.latitude ?? (index === 0 ? delivery_latitude : null) ?? null,
+        longitude: d?.longitude ?? (index === 0 ? delivery_longitude : null) ?? null,
+      }));
+
+      // A delivery with nowhere to go is not a valid order.
+      const missing = normalizedDestinations.findIndex((d) => !String(d.address_line || '').trim());
+      if (missing !== -1) {
+        throw Object.assign(
+          new Error('A delivery address is required for every destination.'),
+          { statusCode: 400, code: 'MISSING_DELIVERY_ADDRESS' }
+        );
+      }
+
+      const primaryDestination = normalizedDestinations[0];
       const [addrResult] = await connection.query(
         'INSERT INTO addresses (customer_id, address_line, phone, latitude, longitude) VALUES (?, ?, ?, ?, ?)',
         [customer_id, primaryDestination.address_line || delivery_address, primaryDestination.phone || '', delivery_latitude || primaryDestination.latitude || null, delivery_longitude || primaryDestination.longitude || null]
@@ -1490,7 +1518,16 @@ class CustomerModel {
         ? 'pending_payment'
         : 'pending';
       const [orderResult] = await connection.query(
-        'INSERT INTO orders (customer_id, vendor_id, address_id, delivery_address, total_amount, status, delivery_otp, payment_method, payment_status, distance_km, delivery_fee, payment_recipient, vendor_assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "pending", ?, ?, "vendor", NOW())',
+        // payment_status was previously hard-coded to "pending" here, so an order
+        // paid online was written as unpaid. The vendor's order list only shows
+        // COD or payment_status='paid', so every successfully paid online order
+        // was invisible to the vendor it belonged to. It is now taken from the
+        // caller, which sets 'paid' once the provider confirms the charge.
+        `INSERT INTO orders
+           (customer_id, vendor_id, address_id, delivery_address, total_amount, status,
+            delivery_otp, payment_method, payment_status, distance_km, delivery_fee,
+            payment_recipient, vendor_assigned_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "vendor", NOW())`,
         [
           customer_id,
           vendor_id,
@@ -1500,6 +1537,9 @@ class CustomerModel {
           initialStatus,
           otp,
           payment_method,
+          ['paid', 'pending', 'failed', 'refunded'].includes(String(payment_status))
+            ? String(payment_status)
+            : 'pending',
           Number(distance_km || 0).toFixed(2),
           delivery_fee || 0,
         ]
@@ -1528,7 +1568,7 @@ class CustomerModel {
          provider_payment?.commissionSettled ? 'paid' : 'pending', provider_payment?.commissionSettled ? new Date() : null]
       );
 
-      for (const [index, destination] of (destinations || [primaryDestination]).entries()) {
+      for (const [index, destination] of normalizedDestinations.entries()) {
         let destinationAddressId = addressId;
         if (index > 0) {
           const [destinationAddress] = await connection.query(
