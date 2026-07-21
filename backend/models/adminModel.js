@@ -297,23 +297,33 @@ class AdminModel {
     return rows;
   }
 
+  // People are NEVER hard-deleted. Customers, drivers and vendors carry orders,
+  // bookings, deliveries, payments, commissions and audit history; removing the
+  // row would orphan or cascade-destroy that history. The previous behaviour
+  // hard-deleted whenever the user had no rows in `orders` — which missed car
+  // wash bookings, deliveries and payments entirely, so real people with real
+  // history were being permanently erased. We now always archive.
   static async deleteUser(id) {
-    // 1. Check if user has orders or deliveries
-    const [orders] = await db.query('SELECT id FROM orders WHERE customer_id = (SELECT id FROM customers WHERE user_id = ?) OR driver_id = (SELECT id FROM drivers WHERE user_id = ?)', [id, id]);
-    
-    if (orders.length > 0) {
-      // Soft delete
-      const [result] = await db.query('UPDATE users SET status = "deleted", deleted_at = NOW(), is_online = 0 WHERE id = ?', [id]);
-      return { success: result.affectedRows > 0, type: 'soft' };
-    } else {
-      // Hard delete
-      // Need to delete from related tables first due to foreign keys
-      await db.query('DELETE FROM customers WHERE user_id = ?', [id]);
-      await db.query('DELETE FROM drivers WHERE user_id = ?', [id]);
-      await db.query('DELETE FROM vendors WHERE user_id = ?', [id]);
-      const [result] = await db.query('DELETE FROM users WHERE id = ?', [id]);
-      return { success: result.affectedRows > 0, type: 'hard' };
+    const [result] = await db.query(
+      'UPDATE users SET status = "deleted", deleted_at = NOW(), is_online = 0 WHERE id = ?',
+      [id]
+    );
+    if (result.affectedRows === 0) {
+      return { success: false, type: 'soft' };
     }
+
+    // Mirror the archive onto the role-specific profile rows so the person drops
+    // out of active/assignment lists while every historical record stays joinable.
+    await db.query(
+      'UPDATE drivers SET status = "offline", is_online = 0 WHERE user_id = ?',
+      [id]
+    );
+    await db.query(
+      'UPDATE vendors SET status = "inactive", is_online = 0 WHERE user_id = ?',
+      [id]
+    );
+
+    return { success: true, type: 'soft' };
   }
 
   static async updateUserOnlineStatus(userId, isOnline) {
@@ -762,7 +772,10 @@ class AdminModel {
         error.statusCode = 409;
         throw error;
       }
-      await connection.query('UPDATE drivers SET is_online = 0, status = "offline", vendor_id = NULL WHERE id = ?', [id]);
+      // Keep vendor_id: 'offline' + the archived user row already removes the
+      // driver from assignment lists, while preserving the vendor association
+      // that historical delivery and commission reports join on.
+      await connection.query('UPDATE drivers SET is_online = 0, status = "offline" WHERE id = ?', [id]);
       await connection.query('UPDATE users SET status = "deleted", deleted_at = NOW(), is_online = 0 WHERE id = ?', [drivers[0].user_id]);
       await connection.commit();
       return true;

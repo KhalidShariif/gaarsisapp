@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../utils/api';
+import { stockPercent } from '../../utils/progress';
 import { useNavigate } from 'react-router-dom';
 import {
   BadgePercent,
@@ -295,6 +296,8 @@ const InventoryManagement = () => {
           const isHealthy = item.stock > (item.reorder_level || 50);
           const isWarning = item.stock > 0 && item.stock <= (item.reorder_level || 50);
           const color     = isHealthy ? 'primary' : isWarning ? 'tertiary' : 'error';
+          // Real fill level from the database; null when capacity isn't configured.
+          const fillPercent = stockPercent(item.stock, item.max_stock_level);
 
           return (
             <div key={item.id} className="relative bg-surface-container-lowest p-5 rounded-2xl border border-outline-variant/15 shadow-sm hover:shadow-md transition-all group">
@@ -322,15 +325,30 @@ const InventoryManagement = () => {
                 )}
               </div>
 
-              {/* Stock bar */}
+              {/* Stock bar — real fill from stock / max capacity, clamped 0-100.
+                  With no configured capacity we show no bar rather than a fake one. */}
               <div className="mt-3">
                 <div className="flex justify-between text-[10px] mb-1">
                   <span className="text-on-surface-variant">Stock</span>
-                  <span className="font-bold">{item.stock} {item.unit}</span>
+                  <span className="font-bold">
+                    {item.stock} {item.unit}
+                    {fillPercent !== null && (
+                      <span className="text-on-surface-variant font-medium"> / {item.max_stock_level} ({Math.round(fillPercent)}%)</span>
+                    )}
+                  </span>
                 </div>
-                <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-                  <div className={`${stockBarTone[color]} h-full rounded-full transition-all`} style={{ width: isHealthy ? '80%' : isWarning ? '30%' : '5%' }} />
-                </div>
+                {fillPercent === null ? (
+                  <p className="text-[10px] italic text-on-surface-variant/70">
+                    Set a maximum capacity to show fill level
+                  </p>
+                ) : (
+                  <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
+                    <div
+                      className={`${stockBarTone[color]} h-full rounded-full transition-all`}
+                      style={{ width: `${fillPercent}%` }}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Actions */}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import api from '../../utils/api';
+import { stockPercent } from '../../utils/progress';
 import { io } from 'socket.io-client';
 import { vName, vRequired, vRange, buildErrors } from '../../utils/formValidation';
 
@@ -523,23 +524,40 @@ const OffersPromotions = () => {
                 </div>
                 <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-1">Bulk LPG Storage Tank</p>
                 {lpgMonitoring.tanks && lpgMonitoring.tanks.length > 0 ? (
-                  lpgMonitoring.tanks.map(tank => (
+                  lpgMonitoring.tanks.map(tank => {
+                    // Real fill from the tank's configured capacity (was hard-coded /500).
+                    const tankPercent = stockPercent(tank.liters_remaining, tank.capacity_liters);
+                    return (
                     <div key={tank.product_id} className="mt-2 space-y-2">
                       <div className="flex justify-between items-baseline">
-                        <h4 className="text-2xl font-extrabold text-on-surface font-headline">{tank.liters_remaining} L</h4>
+                        <h4 className="text-2xl font-extrabold text-on-surface font-headline">
+                          {tank.liters_remaining} L
+                          {tankPercent !== null && (
+                            <span className="ml-2 text-sm font-bold text-on-surface-variant">
+                              / {tank.capacity_liters} L ({Math.round(tankPercent)}%)
+                            </span>
+                          )}
+                        </h4>
                         <span className="text-xs font-semibold text-on-surface-variant">Min limit: {tank.low_level_threshold}L</span>
                       </div>
-                      <div className="w-full bg-slate-100 rounded-full h-2">
-                        <div 
-                          className={`h-2 rounded-full transition-all duration-1000 ${tank.low_level_alarm ? 'bg-red-500' : 'bg-primary-dim'}`}
-                          style={{ width: `${Math.min(100, (tank.liters_remaining / 500) * 100)}%` }}
-                        ></div>
-                      </div>
+                      {tankPercent === null ? (
+                        <p className="text-[10px] italic text-on-surface-variant/70">
+                          Set this product&apos;s maximum capacity to show the fill level.
+                        </p>
+                      ) : (
+                        <div className="w-full bg-slate-100 rounded-full h-2">
+                          <div
+                            className={`h-2 rounded-full transition-all duration-1000 ${tank.low_level_alarm ? 'bg-red-500' : 'bg-primary-dim'}`}
+                            style={{ width: `${tankPercent}%` }}
+                          ></div>
+                        </div>
+                      )}
                       <p className="text-[10px] font-medium text-on-surface-variant leading-relaxed">
                         Product: {tank.name} {tank.low_level_alarm ? '(🚨 Refill Required!)' : '(Level Adequate)'}
                       </p>
                     </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <div className="mt-2">
                     <h4 className="text-2xl font-extrabold text-on-surface font-headline">No Tank Logs</h4>
@@ -596,7 +614,8 @@ const OffersPromotions = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
               {monitoredCustomers.map(cust => {
-                const percentage = Math.min(100, Math.round((cust.remainingLpg / cust.capacity) * 100));
+                // Clamped 0-100 and divide-by-zero safe (was upper-clamped only).
+                const percentage = Math.round(stockPercent(cust.remainingLpg, cust.capacity) ?? 0);
                 const isCritical = cust.remainingLpg <= cust.threshold;
                 
                 return (

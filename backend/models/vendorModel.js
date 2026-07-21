@@ -230,6 +230,7 @@ class VendorModel {
         CAST(p.cost_price    AS FLOAT)            AS cost_price,
         CAST(p.selling_price AS FLOAT)            AS selling_price,
         CAST(IFNULL(p.reorder_level, 10) AS FLOAT) AS reorder_level,
+        CAST(p.max_stock_level AS FLOAT)          AS max_stock_level,
         p.category_id,
         v.business_name                           AS company_name
         ${offerCols}
@@ -987,6 +988,7 @@ class VendorModel {
   static async getLpgMonitoring(vendorId) {
     const [rows] = await db.query(`
       SELECT p.id AS product_id, p.name, COALESCE(i.stock, p.stock_quantity, 0) AS liters_remaining,
+             p.max_stock_level AS capacity_liters,
              COALESCE(p.reorder_level, 10) AS low_level_threshold,
              CASE WHEN COALESCE(i.stock, p.stock_quantity, 0) <= COALESCE(p.reorder_level, 10)
                   THEN 1 ELSE 0 END AS low_level_alarm
