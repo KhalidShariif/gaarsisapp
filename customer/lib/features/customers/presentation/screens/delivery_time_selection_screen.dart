@@ -6,6 +6,7 @@ import '../../../../core/constants/app_spacing.dart';
 import '../models/time_slot_model.dart';
 import '../models/cart_item_model.dart';
 import '../../../../core/routes/app_routes.dart';
+import '../../../../core/services/server_time_service.dart';
 
 const Color _kOrange = Color(0xFFF97316);
 
@@ -57,7 +58,9 @@ class _DeliveryTimeSelectionScreenState
   // Generates the 30-minute slots for a single period on the given day. For
   // today, only times strictly in the future are returned.
   List<DateTime> _slotsForPeriod(int dayIndex, int periodIndex) {
-    final now = DateTime.now();
+    // Server-corrected clock: changing the phone's date/time must not change
+    // which slots are offered. The backend re-validates the chosen slot anyway.
+    final now = ServerTimeService.now();
     final base = DateTime(now.year, now.month, now.day).add(
       Duration(days: dayIndex),
     );
@@ -152,6 +155,12 @@ class _DeliveryTimeSelectionScreenState
   void initState() {
     super.initState();
     _initTimes();
+    // Sync with the server clock, then rebuild the slot list against it so a
+    // tampered device clock cannot surface past (or wrongly future) slots.
+    ServerTimeService.sync().then((_) {
+      if (!mounted) return;
+      setState(_initTimes);
+    });
   }
 
   // Safe, typed fields extracted from route args

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { validateScheduling } = require('../utils/serverTime');
 const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
 const CarWashModel = require('../models/carWashModel');
@@ -303,12 +304,14 @@ class CustomerCarWashController {
         errors.scheduled_time = 'Select a valid time slot.';
       }
       if (Object.keys(errors).length === 0) {
-        // Reject past dates (compare in server-local date terms).
-        const [y, m, d] = scheduled_date.split('-').map(Number);
-        const booking = new Date(y, m - 1, d);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        if (booking < today) errors.scheduled_date = 'You cannot book a date in the past.';
+        // Validate the requested slot against the SERVER clock in the business
+        // timezone. Previously only the date was checked, so a slot earlier
+        // today (e.g. 08:00 booked at 18:00) was accepted.
+        const check = validateScheduling(scheduled_date, scheduled_time, {
+          graceMinutes: 2,
+          maxDaysAhead: 365,
+        });
+        if (!check.valid) errors[check.field] = check.error;
       }
       if (Object.keys(errors).length > 0) {
         return res.status(400).json({ success: false, message: 'Please correct the highlighted fields.', errors });

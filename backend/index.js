@@ -194,6 +194,24 @@ app.get('/health', (req, res) => {
   res.json({ status: 'Backend is running', port: PORT });
 });
 
+// ─── Authoritative server time ────────────────────────────────────────────────
+// Clients display and validate against THIS, never their own device clock.
+const serverTime = require('./utils/serverTime');
+app.get('/api/time', (req, res) => {
+  const now = serverTime.nowUtc();
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    utc: now.toISOString(),
+    epoch_ms: now.getTime(),
+    business_timezone: serverTime.BUSINESS_TIMEZONE,
+    business_offset: serverTime.BUSINESS_UTC_OFFSET,
+    business_date: serverTime.businessToday(now),
+    business_time: serverTime.businessParts(now).time,
+    display: serverTime.formatBusiness(now),
+  });
+});
+
 // ─── 404 handler ──────────────────────────────────────────────────────────────
 app.use((req, res, next) => {
   res.status(404).json({ message: `Route not found: ${req.method} ${req.path}` });

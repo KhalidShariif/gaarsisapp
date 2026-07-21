@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { ensureCarWashSchema, nextBookingReference } = require('../utils/carWashSchema');
+const { validateScheduling } = require('../utils/serverTime');
 
 // Legal booking status transitions. A booking may only move along these edges.
 const STATUS_TRANSITIONS = {
@@ -1140,6 +1141,21 @@ const CarWashModel = {
   // ─── Dashboard stats + charts (all from real booking data) ────────────────────
   async createBooking(vendorId, data) {
     await ensureCarWashSchema();
+
+    // The requested slot is client-supplied, so it is validated against the
+    // SERVER clock here — in the model, so every path (customer app, vendor
+    // walk-in booking, API) is covered. A tampered device clock cannot book a
+    // slot in the past. A small grace window absorbs request latency.
+    if (data.scheduled_date) {
+      const check = validateScheduling(data.scheduled_date, data.scheduled_time, {
+        graceMinutes: 2,
+        maxDaysAhead: 365,
+      });
+      if (!check.valid) {
+        throw validationError({ [check.field]: check.error });
+      }
+    }
+
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
