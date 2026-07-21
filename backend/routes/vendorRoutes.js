@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const VendorController = require('../controllers/vendorController');
 const CarWashController = require('../controllers/carWashController');
+const SettlementController = require('../controllers/settlementController');
 const ReportController = require('../controllers/reportController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 const fs = require('fs');
@@ -114,6 +115,13 @@ router.delete('/delivery-zones/:id', VendorController.deleteDeliveryZone);
 router.get('/module-stats', CarWashController.getModuleStats);
 
 // ─── Car Wash module (separate booking system for Car Wash vendors) ───────────
+// ── Settlement (vendor side) ──────────────────────────────────────────────
+router.get('/settlements/balance', SettlementController.getMyBalance);
+router.get('/settlements', SettlementController.listMySettlements);
+router.get('/settlements/:id', SettlementController.getMySettlement);
+router.post('/settlements', SettlementController.submitSettlement);
+router.patch('/settlements/:id/cancel', SettlementController.cancelMySettlement);
+
 router.get('/car-wash/dashboard', CarWashController.getDashboard);
 
 router.get('/car-wash/services', CarWashController.listServices);

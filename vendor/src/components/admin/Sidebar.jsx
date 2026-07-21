@@ -44,6 +44,7 @@ const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollaps
     { path: '/admin/payments', icon: CreditCard, label: 'Payments' },
     { path: '/admin/reports', icon: FileText, label: 'Reports' },
     { path: '/admin/commissions', icon: BarChart3, label: 'Commissions' },
+    { path: '/admin/settlements', icon: Landmark, label: 'Settlements' },
     { path: '/admin/delivery-zones', icon: MapPin, label: 'Delivery Zones' },
     { path: '/admin/settings', icon: Settings, label: 'Settings' },
   ];

@@ -9,7 +9,8 @@ import {
   Truck, 
   Users, 
   Handshake, 
-  BarChart3, 
+  BarChart3,
+  Wallet, 
   MessageSquare,
   Tag,
   Settings,
@@ -59,6 +60,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
       ? [{ name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users }]
       : []),
     { name: 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
+    { name: 'Settlement', path: '/vendor/settlements', icon: Wallet },
     { name: 'Reviews', path: '/vendor/customer_reviews', icon: MessageSquare },
     ...(!isCarWashVendor || !isCarWashOnly
       ? [
@@ -74,6 +76,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
     'Delivery Personnel',
     'Car Wash Bookings',
     'Reports',
+    'Settlement',
     'Reviews',
     'Settings',
   ]);

@@ -25,6 +25,7 @@ import AdminReports from './pages/admin/Reports';
 import AdminCommissions from './pages/admin/CommissionReports';
 import AdminDeliveryZones from './pages/admin/DeliveryZones';
 import AdminSettings from './pages/admin/Settings';
+import AdminSettlements from './pages/admin/Settlements';
 
 // ── Vendor shell + pages ──
 import VendorLayout from './components/vendor/Layout';
@@ -42,6 +43,7 @@ import VendorReviews from './pages/vendor/CustomerReviews';
 import VendorZones from './pages/vendor/DeliveryZones';
 import VendorOffers from './pages/vendor/OffersPromotions';
 import VendorSettings from './pages/vendor/Settings';
+import VendorSettlements from './pages/vendor/Settlements';
 import VendorCarWashBookings from './pages/vendor/CarWashBookings';
 import VendorCarWashServices from './pages/vendor/CarWashServices';
 // CarWashWorkers is now embedded inside DriversFleetManagement (Personnel Management page)
@@ -93,6 +95,7 @@ function App() {
                     <Route path="payments" element={<AdminPayments />} />
                     <Route path="reports" element={<AdminReports />} />
                     <Route path="commissions" element={<AdminCommissions />} />
+                    <Route path="settlements" element={<AdminSettlements />} />
                     <Route path="delivery-zones" element={<AdminDeliveryZones />} />
                     <Route path="settings" element={<AdminSettings />} />
                   </Route>
@@ -115,6 +118,7 @@ function App() {
                     <Route path="delivery_zones" element={<VendorZones />} />
                     <Route path="offers_promotions" element={<VendorOffers />} />
                     <Route path="settings" element={<VendorSettings />} />
+                    <Route path="settlements" element={<VendorSettlements />} />
                     <Route path="car_wash_services" element={<VendorCarWashServices />} />
                     {/* car_wash_workers now lives inside drivers_fleet_management (Personnel Management) */}
                     <Route path="car_wash_workers" element={<Navigate to="/vendor/drivers_fleet_management" replace />} />

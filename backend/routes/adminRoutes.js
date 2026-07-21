@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const AdminController = require('../controllers/adminController');
 const ReportController = require('../controllers/reportController');
+const SettlementController = require('../controllers/settlementController');
 const { authenticateToken, authorizeAdmin } = require('../middlewares/authMiddleware');
 
 // Public Routes
@@ -10,6 +11,13 @@ router.post('/login', AdminController.login);
 // Protected Admin Routes
 router.use(authenticateToken);
 router.use(authorizeAdmin);
+
+// ── Settlement (admin side) ─────────────────────────────────────────────────
+router.get('/settlements/overview', SettlementController.adminOverview);
+router.get('/settlements', SettlementController.adminList);
+router.get('/settlements/:id', SettlementController.adminGet);
+router.patch('/settlements/:id/confirm', SettlementController.adminConfirm);
+router.patch('/settlements/:id/reject', SettlementController.adminReject);
 
 router.get('/dashboard', AdminController.getDashboard);
 router.get('/stats', AdminController.getDashboard);

@@ -13,6 +13,7 @@ const PAGE_TITLES = {
   '/admin/payments': 'Financials',
   '/admin/reports': 'Analytics',
   '/admin/commissions': 'Commission Reports',
+  '/admin/settlements': 'Vendor Settlements',
   '/admin/delivery-zones': 'Delivery Zones',
   '/admin/settings': 'System Settings',
 };
