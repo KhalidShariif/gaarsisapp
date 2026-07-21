@@ -16,7 +16,8 @@ import {
   ChevronLeft,
   MapPin,
   Package,
-  BarChart3
+  BarChart3,
+  Landmark
 } from 'lucide-react';
 
 const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollapse }) => {
