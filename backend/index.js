@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const helmet = require('helmet');
 const cors = require('cors');
 const bodyParser = require('body-parser');
@@ -101,6 +102,33 @@ const loginRateLimiter = (req, res, next) => {
 app.use(bodyParser.json({ limit: '1mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '1mb' }));
 app.get('/api/documents/preview', authenticateToken, documentController.previewDocument);
+
+// ─── Uploaded media ───────────────────────────────────────────────────────────
+// Only the PUBLIC media folders are served statically. `uploads/vendor-documents`
+// is deliberately NOT mounted here: identity and government-patent documents stay
+// behind GET /api/documents/preview, which authenticates the caller and checks
+// that a vendor may only read their own paperwork.
+//
+// Safe to serve because uploads are content-verified before they are written
+// (utils/uploadSecurity.js): only real PDF/JPG/PNG/WEBP bytes are stored, under
+// cryptographically random names, mode 0640 and never executable.
+const uploadStaticOptions = {
+  index: false,          // no directory listings
+  dotfiles: 'deny',
+  fallthrough: true,
+  maxAge: '7d',
+  setHeaders: (res) => {
+    // Never let a browser sniff a stored image into something executable.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; sandbox");
+  },
+};
+for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos']) {
+  app.use(
+    `/uploads/${folder}`,
+    express.static(path.join(__dirname, 'uploads', folder), uploadStaticOptions)
+  );
+}
 
 app.use('/api/delivery-fee', lightweightRateLimiter);
 app.use('/api/delivery-zones', lightweightRateLimiter);

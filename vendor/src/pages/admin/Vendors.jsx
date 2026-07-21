@@ -1,5 +1,6 @@
 import React from 'react';
 import api from '../../utils/api';
+import SecureDocumentLink from '../../components/shared/SecureDocumentLink';
 import {
   Store,
   MapPin,
@@ -25,14 +26,6 @@ import { useToast, useConfirm, Modal, PageLoader, EmptyState, usePagination, Pag
 import { vName, vEmail, vPhone, buildErrors } from '../../utils/formValidation';
 
 const FieldError = ({ msg }) => (msg ? <p className="text-xs font-medium text-danger mt-1">{msg}</p> : null);
-
-const getDocumentLink = (value) => {
-  if (!value) return null;
-  const baseUrl = api.defaults.baseURL?.replace(/\/api\/?$/, '') || '';
-  const href = /^https?:\/\//i.test(value) ? value : `${baseUrl}${value}`;
-  const fileName = value.split('/').pop() || 'Document';
-  return { href, fileName };
-};
 
 const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
@@ -665,20 +658,24 @@ const VendorsPage = () => {
                   <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">
                     Owner Identity Document ({selectedVendor.nira_id ? 'NIRA ID' : (selectedVendor.passport_number ? 'Passport' : 'N/A')}):
                   </strong>
-                  {getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number) ? (
-                    <a href={getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.nira_id || selectedVendor.passport_number).fileName}
-                    </a>
+                  {(selectedVendor.nira_id || selectedVendor.passport_number) ? (
+                    <SecureDocumentLink
+                      path={selectedVendor.nira_id || selectedVendor.passport_number}
+                      vendorId={selectedVendor.id}
+                      label="View"
+                    />
                   ) : (
                     <span>N/A</span>
                   )}
                 </div>
                 <div className="md:col-span-2">
                   <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Government Patent Document:</strong>
-                  {getDocumentLink(selectedVendor.government_patent) ? (
-                    <a href={getDocumentLink(selectedVendor.government_patent).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.government_patent).fileName}
-                    </a>
+                  {selectedVendor.government_patent ? (
+                    <SecureDocumentLink
+                      path={selectedVendor.government_patent}
+                      vendorId={selectedVendor.id}
+                      label="View"
+                    />
                   ) : (
                     <span>N/A</span>
                   )}
