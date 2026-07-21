@@ -38,8 +38,9 @@ const Sidebar = ({ isMobile = false, onClose }) => {
     { name: 'Dashboard', path: '/vendor', icon: LayoutDashboard, end: true },
     ...(isCarWashVendor
       ? [
-          { name: 'Car Wash Services', path: '/vendor/car_wash_services', icon: Package },
-          { name: 'Car Wash Bookings', path: '/vendor/car_wash_bookings', icon: Droplets },
+          { name: 'Car Wash Services', path: '/vendor/car_wash_services', icon: Droplets },
+          { name: 'Car Wash Workers', path: '/vendor/drivers_fleet_management', icon: Users },
+          { name: 'Car Wash Bookings', path: '/vendor/car_wash_bookings', icon: ClipboardList },
         ]
       : []),
     ...(!isCarWashVendor || !isCarWashOnly
@@ -52,9 +53,11 @@ const Sidebar = ({ isMobile = false, onClose }) => {
           { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
         ]
       : []),
-    // All vendors with personnel (drivers or car wash workers) get this entry.
-    // For Car Wash vendors it shows the Personnel Management page (both tabs).
-    { name: isCarWashVendor ? 'Personnel' : 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users },
+    // Non-car-wash vendors manage delivery drivers here. (Car Wash vendors reach
+    // the same Personnel page via the "Car Wash Workers" item above.)
+    ...(!isCarWashVendor
+      ? [{ name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users }]
+      : []),
     { name: 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
     { name: 'Reviews', path: '/vendor/customer_reviews', icon: MessageSquare },
     ...(!isCarWashVendor || !isCarWashOnly
@@ -68,8 +71,8 @@ const Sidebar = ({ isMobile = false, onClose }) => {
   const carWashOnlyNavNames = new Set([
     'Dashboard',
     'Car Wash Services',
+    'Car Wash Workers',
     'Car Wash Bookings',
-    'Personnel',
     'Reports',
     'Reviews',
     'Settings',

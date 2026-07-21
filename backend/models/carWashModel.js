@@ -690,7 +690,7 @@ const CarWashModel = {
       }
       if (data.worker_id) {
         await conn.query(
-          'UPDATE car_wash_workers SET status = ? WHERE id = ? AND vendor_id = ?', ['busy', data.worker_id, vendorId]);
+          'UPDATE car_wash_workers SET status = ?, availability_status = ? WHERE id = ? AND vendor_id = ?', ['busy', 'busy', data.worker_id, vendorId]);
       }
 
       await conn.commit();
@@ -721,20 +721,20 @@ const CarWashModel = {
     if (nextStatus === 'worker_assigned' && workerId) {
       fields.push('worker_id = ?');
       params.push(workerId);
-      await db.query('UPDATE car_wash_workers SET status = ? WHERE id = ? AND vendor_id = ?',
-        ['busy', workerId, vendorId]);
+      await db.query('UPDATE car_wash_workers SET status = ?, availability_status = ? WHERE id = ? AND vendor_id = ?',
+        ['busy', 'busy', workerId, vendorId]);
     }
     if (nextStatus === 'washing') { fields.push('started_at = NOW()'); }
     if (nextStatus === 'completed') {
       fields.push('completed_at = NOW()');
       if (booking.worker_id) {
-        await db.query('UPDATE car_wash_workers SET status = ? WHERE id = ? AND vendor_id = ?',
-          ['available', booking.worker_id, vendorId]);
+        await db.query('UPDATE car_wash_workers SET status = ?, availability_status = ? WHERE id = ? AND vendor_id = ?',
+          ['available', 'available', booking.worker_id, vendorId]);
       }
     }
     if (nextStatus === 'cancelled' && booking.worker_id) {
-      await db.query('UPDATE car_wash_workers SET status = ? WHERE id = ? AND vendor_id = ?',
-        ['available', booking.worker_id, vendorId]);
+      await db.query('UPDATE car_wash_workers SET status = ?, availability_status = ? WHERE id = ? AND vendor_id = ?',
+        ['available', 'available', booking.worker_id, vendorId]);
     }
 
     params.push(id, vendorId);
@@ -965,14 +965,14 @@ const CarWashModel = {
 
       if (nextStatus === 'worker_assigned') {
         await conn.query(
-          `UPDATE car_wash_workers SET status = 'busy'
+          `UPDATE car_wash_workers SET status = 'busy', availability_status = 'busy'
            WHERE id = ? AND vendor_id = ?`,
           [assignedWorkerId, vendorId]
         );
       }
       if (['completed', 'cancelled', 'rejected'].includes(nextStatus) && booking.worker_id) {
         await conn.query(
-          `UPDATE car_wash_workers SET status = 'available'
+          `UPDATE car_wash_workers SET status = 'available', availability_status = 'available'
            WHERE id = ? AND vendor_id = ?`,
           [booking.worker_id, vendorId]
         );
@@ -1105,7 +1105,7 @@ const CarWashModel = {
       );
       if (booking.worker_id) {
         await conn.query(
-          `UPDATE car_wash_workers SET status = 'available'
+          `UPDATE car_wash_workers SET status = 'available', availability_status = 'available'
            WHERE id = ? AND vendor_id = ?`,
           [booking.worker_id, booking.vendor_id]
         );

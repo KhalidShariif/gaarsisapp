@@ -4,6 +4,8 @@ import {
   ToggleLeft, ToggleRight, X, Clock3, DollarSign, AlertTriangle,
 } from 'lucide-react';
 import api from '../../utils/api';
+import CarWashVehiclePricing from './CarWashVehiclePricing';
+import CarWashAddonsPanel from './CarWashAddonsPanel';
 
 // Suggestions only — nothing is created until the vendor explicitly saves it.
 const SERVICE_PRESETS = [
@@ -37,6 +39,7 @@ const CarWashServices = () => {
   const [busyId, setBusyId] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [toast, setToast] = useState(null);
+  const [tab, setTab] = useState('services'); // services | vehicles | addons
 
   const notify = (message, ok = true) => {
     setToast({ message, ok });
@@ -224,26 +227,51 @@ const CarWashServices = () => {
           <div>
             <h1 className="text-2xl font-bold font-headline text-on-surface">Car Wash Services</h1>
             <p className="text-sm text-on-surface-variant">
-              Only the services you create here are shown to customers.
+              Configure the services, vehicle pricing, and add-ons customers can book.
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={load}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface text-xs font-bold transition-colors"
-          >
-            <RefreshCw size={14} /> Refresh
-          </button>
-          <button
-            onClick={() => openCreate()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold shadow-lg shadow-blue-600/25 hover:bg-blue-700 transition-colors"
-          >
-            <Plus size={16} /> Add Service
-          </button>
-        </div>
+        {tab === 'services' && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={load}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface text-xs font-bold transition-colors"
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <button
+              onClick={() => openCreate()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold shadow-lg shadow-blue-600/25 hover:bg-blue-700 transition-colors"
+            >
+              <Plus size={16} /> Add Service
+            </button>
+          </div>
+        )}
       </div>
 
+      {/* Tabs: Services / Vehicle Pricing / Add-ons */}
+      <div className="flex flex-wrap gap-2 p-1 rounded-2xl bg-surface-container-low border border-outline-variant/10 w-fit">
+        {[
+          { key: 'services', label: 'Services' },
+          { key: 'vehicles', label: 'Vehicle Pricing' },
+          { key: 'addons', label: 'Add-ons' },
+        ].map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${
+              tab === t.key ? 'bg-blue-600 text-white shadow' : 'text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'vehicles' && <CarWashVehiclePricing onToast={notify} />}
+      {tab === 'addons' && <CarWashAddonsPanel onToast={notify} />}
+
+      {tab === 'services' && (<>
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
         <div className="flex flex-wrap gap-2 p-1 rounded-2xl bg-surface-container-low border border-outline-variant/10 w-fit">
@@ -478,6 +506,7 @@ const CarWashServices = () => {
           </div>
         </div>
       )}
+      </>)}
 
       {toast && (
         <div className={`fixed bottom-6 right-6 z-50 px-5 py-3.5 rounded-2xl shadow-2xl text-sm font-bold text-white ${toast.ok ? 'bg-green-600' : 'bg-red-600'}`}>

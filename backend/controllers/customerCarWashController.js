@@ -402,13 +402,13 @@ class CustomerCarWashController {
 
       const [result] = await conn.query(
         `INSERT INTO car_wash_bookings
-           (vendor_id, booking_code, customer_id, customer_name, customer_phone,
+           (vendor_id, booking_code, booking_reference, customer_id, customer_name, customer_phone,
             service_id, service_name, vehicle_type_id, vehicle_type_name, vehicle_plate,
             scheduled_date, scheduled_time, status,
             base_price, vehicle_price, addons_price, discount, total_price, payment_status, notes, duration)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unpaid', ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unpaid', ?, ?)`,
         [
-          vendor_id, bookingCode, customerId,
+          vendor_id, bookingCode, bookingCode, customerId,
           req.user.username || req.user.name || 'Customer', req.user.phone || null,
           service.id, service.name, vehicle?.id || null, vehicleLabel,
           String(vehicle_plate).trim().toUpperCase(),
