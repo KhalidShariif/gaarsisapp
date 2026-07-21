@@ -657,6 +657,304 @@ const CarWashModel = {
     return { deactivated: true };
   },
 
+  // ─── Worker login accounts (Car Wash Worker app) ─────────────────────────────
+
+  // Find a worker by email OR username for login. Joins the vendor so the worker
+  // app can show which business they belong to.
+  async findWorkerForLogin(identifier) {
+    await ensureCarWashSchema();
+    const id = String(identifier || '').trim();
+    if (!id) return null;
+    const [rows] = await db.query(
+      `SELECT w.*, v.business_name AS vendor_business_name, v.name AS vendor_name
+       FROM car_wash_workers w
+       JOIN vendors v ON v.id = w.vendor_id
+       WHERE LOWER(TRIM(w.email)) = LOWER(?) OR LOWER(TRIM(w.username)) = LOWER(?)
+       ORDER BY w.id ASC LIMIT 1`,
+      [id, id]
+    );
+    return rows[0] || null;
+  },
+
+  async recordWorkerLogin(workerId) {
+    await db.query(
+      'UPDATE car_wash_workers SET last_login = NOW(), is_online = 1 WHERE id = ?',
+      [workerId]
+    );
+  },
+
+  async getWorkerProfile(workerId) {
+    await ensureCarWashSchema();
+    const [rows] = await db.query(
+      `SELECT w.id, w.vendor_id, w.first_name, w.last_name, w.name, w.email, w.username,
+              w.phone, w.profile_image, w.worker_status, w.availability_status,
+              w.skills, w.rating, w.last_login, w.must_change_password, w.login_enabled,
+              v.business_name AS vendor_business_name, v.name AS vendor_name
+       FROM car_wash_workers w
+       JOIN vendors v ON v.id = w.vendor_id
+       WHERE w.id = ?`,
+      [workerId]
+    );
+    return rows[0] || null;
+  },
+
+  // Attaches the chosen add-ons to a set of booking rows (in place).
+  async _attachBookingAddons(bookings) {
+    const list = Array.isArray(bookings) ? bookings : [bookings];
+    if (!list.length) return list;
+    const ids = list.map((b) => b.id);
+    const [addonRows] = await db.query(
+      `SELECT booking_id, name, price FROM car_wash_booking_addons
+       WHERE booking_id IN (${ids.map(() => '?').join(',')})`,
+      ids
+    );
+    const byBooking = {};
+    for (const a of addonRows) {
+      (byBooking[a.booking_id] = byBooking[a.booking_id] || []).push({
+        name: a.name,
+        price: Number(a.price),
+      });
+    }
+    for (const b of list) b.addons = byBooking[b.id] || [];
+    return list;
+  },
+
+  // Jobs assigned to a specific worker. `filter` narrows to the requested list.
+  async workerJobs(workerId, { filter = 'assigned' } = {}) {
+    await ensureCarWashSchema();
+    const clauses = ['b.worker_id = ?'];
+    const params = [workerId];
+    switch (filter) {
+      case 'today':
+        clauses.push('b.scheduled_date = CURDATE()');
+        clauses.push("b.status IN ('worker_assigned','washing','ready')");
+        break;
+      case 'pending':
+        clauses.push("b.status = 'worker_assigned'");
+        break;
+      case 'active':
+        clauses.push("b.status IN ('washing','ready')");
+        break;
+      case 'completed':
+        clauses.push("b.status = 'completed'");
+        break;
+      case 'all':
+        break;
+      case 'assigned':
+      default:
+        clauses.push("b.status IN ('worker_assigned','washing','ready')");
+        break;
+    }
+    const [rows] = await db.query(
+      `SELECT b.* FROM car_wash_bookings b
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY b.scheduled_date ASC, b.scheduled_time ASC, b.id DESC`,
+      params
+    );
+    await this._attachBookingAddons(rows);
+    return rows;
+  },
+
+  async workerJobDetail(workerId, bookingId) {
+    await ensureCarWashSchema();
+    const [rows] = await db.query(
+      'SELECT b.* FROM car_wash_bookings b WHERE b.id = ? AND b.worker_id = ?',
+      [bookingId, workerId]
+    );
+    const booking = rows[0];
+    if (!booking) return null;
+    await this._attachBookingAddons(booking);
+    booking.status_history = await this.getStatusHistory(bookingId);
+    return booking;
+  },
+
+  async workerStats(workerId) {
+    await ensureCarWashSchema();
+    const [[stats]] = await db.query(
+      `SELECT
+        SUM(status IN ('worker_assigned','washing','ready')) AS assigned,
+        SUM(scheduled_date = CURDATE() AND status IN ('worker_assigned','washing','ready')) AS today,
+        SUM(status = 'worker_assigned') AS pending,
+        SUM(status IN ('washing','ready')) AS active,
+        SUM(status = 'completed') AS completed
+       FROM car_wash_bookings WHERE worker_id = ?`,
+      [workerId]
+    );
+    return {
+      assigned: Number(stats.assigned || 0),
+      today: Number(stats.today || 0),
+      pending: Number(stats.pending || 0),
+      active: Number(stats.active || 0),
+      completed: Number(stats.completed || 0),
+    };
+  },
+
+  // Worker-driven status changes. Ownership is enforced (booking must belong to
+  // this worker AND vendor). Workers can only advance a job along the wash
+  // pipeline — never confirm, assign, reprice, or cancel.
+  async workerTransition(workerId, vendorId, bookingId, action) {
+    await ensureCarWashSchema();
+    const WORKER_ACTIONS = ['accept', 'start', 'ready', 'complete'];
+    if (!WORKER_ACTIONS.includes(action)) {
+      return modelError('invalid_action', 'Unknown job action.');
+    }
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM car_wash_bookings
+         WHERE id = ? AND worker_id = ? AND vendor_id = ? FOR UPDATE`,
+        [bookingId, workerId, vendorId]
+      );
+      const booking = rows[0];
+      if (!booking) {
+        await conn.rollback();
+        return modelError('not_found', 'Job not found or not assigned to you.');
+      }
+
+      let nextStatus = booking.status;
+      const fields = [];
+      const params = [];
+
+      if (action === 'accept') {
+        if (booking.status !== 'worker_assigned') {
+          await conn.rollback();
+          return modelError('illegal_transition', 'This job can no longer be accepted.');
+        }
+        if (booking.worker_accepted_at) {
+          await conn.rollback();
+          return modelError('already_accepted', 'You have already accepted this job.');
+        }
+        fields.push('worker_accepted_at = NOW()');
+      } else if (action === 'start') {
+        if (booking.status !== 'worker_assigned') {
+          await conn.rollback();
+          return modelError('illegal_transition', 'Only an assigned job can be started.');
+        }
+        if (!booking.worker_accepted_at) {
+          await conn.rollback();
+          return modelError('not_accepted', 'Accept the job before starting the wash.');
+        }
+        nextStatus = 'washing';
+        fields.push('status = ?', 'started_at = NOW()');
+        params.push('washing');
+      } else if (action === 'ready') {
+        if (booking.status !== 'washing') {
+          await conn.rollback();
+          return modelError('illegal_transition', 'Only a washing job can be marked ready.');
+        }
+        nextStatus = 'ready';
+        fields.push('status = ?', 'ready_at = NOW()');
+        params.push('ready');
+      } else if (action === 'complete') {
+        if (booking.status !== 'ready') {
+          await conn.rollback();
+          return modelError('illegal_transition', 'Only a ready job can be completed.');
+        }
+        nextStatus = 'completed';
+        fields.push('status = ?', 'completed_at = NOW()');
+        params.push('completed');
+      }
+
+      params.push(bookingId, workerId, booking.status);
+      const [result] = await conn.query(
+        `UPDATE car_wash_bookings SET ${fields.join(', ')}
+         WHERE id = ? AND worker_id = ? AND status = ?`,
+        params
+      );
+      if (result.affectedRows !== 1) {
+        throw new Error('Job changed concurrently. Please retry.');
+      }
+
+      // Free the worker once the job is done.
+      if (nextStatus === 'completed') {
+        await conn.query(
+          `UPDATE car_wash_workers SET status = 'available', availability_status = 'available'
+           WHERE id = ? AND vendor_id = ?`,
+          [workerId, vendorId]
+        );
+      }
+
+      if (nextStatus !== booking.status) {
+        await conn.query(
+          `INSERT INTO car_wash_booking_status_history
+             (booking_id, from_status, status, actor_type, actor_id)
+           VALUES (?, ?, ?, 'worker', ?)`,
+          [bookingId, booking.status, nextStatus, workerId]
+        );
+      }
+      await conn.commit();
+
+      const [updated] = await db.query('SELECT * FROM car_wash_bookings WHERE id = ?', [bookingId]);
+      await this._attachBookingAddons(updated[0]);
+      return { booking: updated[0] };
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+  },
+
+  async changeWorkerPassword(workerId, currentPassword, newPassword) {
+    await ensureCarWashSchema();
+    const bcrypt = require('bcryptjs');
+    const [rows] = await db.query('SELECT * FROM car_wash_workers WHERE id = ?', [workerId]);
+    const worker = rows[0];
+    if (!worker) return modelError('not_found', 'Worker not found.');
+    const next = String(newPassword || '');
+    if (next.length < 6) {
+      return modelError('weak_password', 'New password must be at least 6 characters.');
+    }
+    const ok = worker.password_hash &&
+      (await bcrypt.compare(String(currentPassword || ''), worker.password_hash));
+    if (!ok) return modelError('bad_current', 'Your current password is incorrect.');
+    const hash = await bcrypt.hash(next, 12);
+    await db.query(
+      `UPDATE car_wash_workers
+       SET password_hash = ?, must_change_password = 0, password_changed_at = NOW()
+       WHERE id = ?`,
+      [hash, workerId]
+    );
+    return { success: true };
+  },
+
+  // Vendor generates a fresh temporary password for a worker (forces a change on
+  // next login). Returns the plaintext once so the vendor can hand it over.
+  async resetWorkerPassword(vendorId, id) {
+    await ensureCarWashSchema();
+    const [rows] = await db.query(
+      'SELECT id, username, email FROM car_wash_workers WHERE id = ? AND vendor_id = ?',
+      [id, vendorId]
+    );
+    const worker = rows[0];
+    if (!worker) return { error: 'not_found' };
+    if (!worker.username && !worker.email) {
+      return { error: 'no_login', message: 'This worker has no login account. Add a username first.' };
+    }
+    const bcrypt = require('bcryptjs');
+    const crypto = require('crypto');
+    const tempPassword = crypto.randomBytes(9).toString('base64url');
+    const hash = await bcrypt.hash(tempPassword, 12);
+    await db.query(
+      `UPDATE car_wash_workers
+       SET password_hash = ?, must_change_password = 1, login_enabled = 1
+       WHERE id = ? AND vendor_id = ?`,
+      [hash, id, vendorId]
+    );
+    return { tempPassword };
+  },
+
+  async setWorkerLoginAccess(vendorId, id, enabled) {
+    await ensureCarWashSchema();
+    const [result] = await db.query(
+      'UPDATE car_wash_workers SET login_enabled = ? WHERE id = ? AND vendor_id = ?',
+      [enabled ? 1 : 0, id, vendorId]
+    );
+    if (result.affectedRows !== 1) return { error: 'not_found' };
+    return { login_enabled: enabled ? 1 : 0 };
+  },
+
   // ─── Bookings ───────────────────────────────────────────────────────────────
   async listBookings(vendorId, { status, date, search } = {}) {
     await ensureCarWashSchema();

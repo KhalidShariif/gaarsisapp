@@ -191,6 +191,42 @@ class CarWashController {
     } catch (err) { fail(res, err); }
   }
 
+  // Vendor resets a worker's password → returns a one-time temporary password.
+  static async resetWorkerPassword(req, res) {
+    try {
+      const vendorId = await resolveVendor(req);
+      const result = await CarWashModel.resetWorkerPassword(vendorId, req.params.id);
+      if (result.error === 'not_found') {
+        return res.status(404).json({ success: false, message: 'Worker not found.' });
+      }
+      if (result.error === 'no_login') {
+        return res.status(400).json({ success: false, message: result.message });
+      }
+      res.json({
+        success: true,
+        tempPassword: result.tempPassword,
+        message: 'Temporary password generated. The worker must change it on next login.',
+      });
+    } catch (err) { fail(res, err); }
+  }
+
+  // Vendor enables/disables a worker's login access (separate from active status).
+  static async setWorkerLoginAccess(req, res) {
+    try {
+      const vendorId = await resolveVendor(req);
+      const enabled = req.body?.login_enabled === true || String(req.body?.login_enabled) === 'true';
+      const result = await CarWashModel.setWorkerLoginAccess(vendorId, req.params.id, enabled);
+      if (result.error === 'not_found') {
+        return res.status(404).json({ success: false, message: 'Worker not found.' });
+      }
+      res.json({
+        success: true,
+        login_enabled: result.login_enabled,
+        message: enabled ? 'Login access enabled.' : 'Login access disabled.',
+      });
+    } catch (err) { fail(res, err); }
+  }
+
   // ─── Bookings ─────────────────────────────────────────────────────────────
   static async listBookings(req, res) {
     try {

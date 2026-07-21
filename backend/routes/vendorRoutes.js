@@ -179,6 +179,8 @@ router.get('/car-wash/workers', CarWashController.listWorkers);
 router.post('/car-wash/workers/upload-photo', uploadLogo.single('photo'), CarWashController.uploadWorkerPhoto);
 router.post('/car-wash/workers', CarWashController.createWorker);
 router.put('/car-wash/workers/:id', CarWashController.updateWorker);
+router.post('/car-wash/workers/:id/reset-password', CarWashController.resetWorkerPassword);
+router.patch('/car-wash/workers/:id/login-access', CarWashController.setWorkerLoginAccess);
 router.delete('/car-wash/workers/:id', CarWashController.deleteWorker);
 
 router.get('/car-wash/bookings', CarWashController.listBookings);

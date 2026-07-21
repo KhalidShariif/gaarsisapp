@@ -46,6 +46,12 @@ import VendorCarWashBookings from './pages/vendor/CarWashBookings';
 import VendorCarWashServices from './pages/vendor/CarWashServices';
 // CarWashWorkers is now embedded inside DriversFleetManagement (Personnel Management page)
 
+// ── Car Wash Worker shell + pages ──
+import WorkerLayout from './components/worker/WorkerLayout';
+import WorkerDashboard from './pages/worker/WorkerDashboard';
+import WorkerJobDetail from './pages/worker/WorkerJobDetail';
+import WorkerChangePassword from './pages/worker/WorkerChangePassword';
+
 // Sends "/" to the right place based on the current session.
 const RootRedirect = () => (
   <Navigate to={isAuthenticated() ? roleHome(getRole()) : '/login'} replace />
@@ -115,6 +121,17 @@ function App() {
                     <Route path="car_wash_bookings" element={<VendorCarWashBookings />} />
                   </Route>
                 </Route>
+
+                {/* Car Wash Worker area — car_wash_worker role only */}
+                <Route element={<ProtectedRoute role="car_wash_worker" />}>
+                  <Route path="/worker" element={<WorkerLayout />}>
+                    <Route index element={<WorkerDashboard />} />
+                    <Route path="jobs/:id" element={<WorkerJobDetail />} />
+                    <Route path="change-password" element={<WorkerChangePassword />} />
+                  </Route>
+                </Route>
+                {/* Alias so /car-wash-worker also lands on the worker app */}
+                <Route path="/car-wash-worker" element={<Navigate to="/worker" replace />} />
 
                 {/* Root + fallback */}
                 <Route path="/" element={<RootRedirect />} />

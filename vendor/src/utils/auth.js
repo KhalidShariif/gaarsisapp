@@ -23,7 +23,7 @@ const safeParse = (value) => {
 
 export const normalizeRole = (value) => {
   const role = String(value || '').trim().toLowerCase();
-  return role === 'admin' || role === 'vendor' ? role : '';
+  return role === 'admin' || role === 'vendor' || role === 'car_wash_worker' ? role : '';
 };
 
 export const getToken = () =>
@@ -43,6 +43,7 @@ export const roleHome = (role) => {
   const r = normalizeRole(role);
   if (r === 'admin') return '/admin';
   if (r === 'vendor') return '/vendor';
+  if (r === 'car_wash_worker') return '/worker';
   return '/login';
 };
 
@@ -71,6 +72,17 @@ export const setSession = ({ token, role, user, mustChangePassword = false }) =>
     localStorage.removeItem('vendor_token');
     localStorage.removeItem('vendor_user');
     localStorage.removeItem('vendor_must_change_password');
+  } else if (normalizedRole === 'car_wash_worker') {
+    // Workers use the canonical auth_* keys plus a worker_user mirror; clear any
+    // stale admin/vendor session so cross-role state can't leak.
+    if (user) localStorage.setItem('worker_user', JSON.stringify(user));
+    if (mustChangePassword) {
+      localStorage.setItem('worker_must_change_password', 'true');
+    } else {
+      localStorage.removeItem('worker_must_change_password');
+    }
+    ['vendor_token', 'vendor_user', 'vendor_must_change_password', 'admin_token', 'admin_user']
+      .forEach((key) => localStorage.removeItem(key));
   }
 };
 
@@ -85,5 +97,7 @@ export const clearSession = () => {
     'vendor_settings_tab',
     'admin_token',
     'admin_user',
+    'worker_user',
+    'worker_must_change_password',
   ].forEach((key) => localStorage.removeItem(key));
 };

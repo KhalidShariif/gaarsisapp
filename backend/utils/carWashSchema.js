@@ -228,6 +228,22 @@ const STATEMENTS = [
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS guarantor_name VARCHAR(120) DEFAULT NULL`,
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS guarantor_phone VARCHAR(50) DEFAULT NULL`,
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS guarantor_address VARCHAR(255) DEFAULT NULL`,
+
+  // ── Worker login access ───────────────────────────────────────────────────────
+  // Car Wash Workers authenticate through the shared login system (bcrypt + JWT)
+  // and reach a dedicated /worker app. These columns govern their login account.
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS login_enabled TINYINT(1) NOT NULL DEFAULT 1`,
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS must_change_password TINYINT(1) NOT NULL DEFAULT 0`,
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMP NULL DEFAULT NULL`,
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS last_login DATETIME DEFAULT NULL`,
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS is_online TINYINT(1) NOT NULL DEFAULT 0`,
+
+  // Worker acknowledgement of an assigned job (the "Accept" step) is tracked
+  // separately so it doesn't require a new booking status value.
+  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS worker_accepted_at TIMESTAMP NULL DEFAULT NULL AFTER worker_assigned_at`,
+
+  // Workers are now a recognised actor in the booking audit trail.
+  `ALTER TABLE car_wash_booking_status_history MODIFY COLUMN actor_type ENUM('customer','vendor','system','worker') NOT NULL DEFAULT 'system'`,
 ];
 
 async function hasIndex(tableName, indexName) {

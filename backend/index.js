@@ -8,9 +8,11 @@ const adminRoutes = require('./routes/adminRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
 const customerRoutes = require('./routes/customerRoutes');
 const driverRoutes = require('./routes/driverRoutes');
+const workerRoutes = require('./routes/workerRoutes');
 const authRoutes = require('./routes/authRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
+const documentController = require('./controllers/documentController');
 const db = require('./config/db');
 const jwtSecret = require('./config/jwt');
 const DriverModel = require('./models/driverModel');
@@ -98,15 +100,7 @@ const loginRateLimiter = (req, res, next) => {
 // ─── Body Parsers ─────────────────────────────────────────────────────────────
 app.use(bodyParser.json({ limit: '1mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '1mb' }));
-// Vendor KYC documents (NIRA ID, passport, business patent) contain sensitive personal
-// data — gate them behind auth before the general public static mount below.
-app.use(
-  '/uploads/vendor-documents',
-  authenticateToken,
-  authorizeRole('admin', 'vendor'),
-  express.static('uploads/vendor-documents')
-);
-app.use('/uploads', express.static('uploads'));
+app.get('/api/documents/preview', authenticateToken, documentController.previewDocument);
 
 app.use('/api/delivery-fee', lightweightRateLimiter);
 app.use('/api/delivery-zones', lightweightRateLimiter);
@@ -182,6 +176,7 @@ app.use('/api/vendor', vendorRoutes);
 app.use('/api/customer', customerRoutes);
 app.use('/api/driver', driverRoutes);
 app.use('/api/drivers', driverRoutes);
+app.use('/api/worker', workerRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/payment', paymentRoutes);

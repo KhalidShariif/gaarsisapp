@@ -38,11 +38,11 @@ const Login = () => {
     try {
       const response = await api.post('/auth/staff/login', { email, password });
       const data = response.data;
-      const signedInUser = data.user || data.vendor;
+      const signedInUser = data.user || data.vendor || data.worker;
       const mustChangePassword = Boolean(data.must_change_password);
       const resolvedRole = String(data.role || '').trim().toLowerCase();
 
-      if (resolvedRole !== 'admin' && resolvedRole !== 'vendor') {
+      if (resolvedRole !== 'admin' && resolvedRole !== 'vendor' && resolvedRole !== 'car_wash_worker') {
         throw new Error('The login response did not include a valid staff role.');
       }
 
@@ -52,6 +52,9 @@ const Login = () => {
       if (resolvedRole === 'vendor' && mustChangePassword) {
         localStorage.setItem('vendor_settings_tab', 'security');
         navigate('/vendor/settings', { replace: true });
+      } else if (resolvedRole === 'car_wash_worker' && mustChangePassword) {
+        // First login on a temporary password → force a change immediately.
+        navigate('/worker/change-password', { replace: true });
       } else {
         navigate(roleHome(resolvedRole), { replace: true });
       }
@@ -102,11 +105,8 @@ const Login = () => {
           <BrandLogo size="lg" className="relative z-10 mb-8" />
 
           <header className="mb-8 relative z-10 text-center flex flex-col items-center">
-            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-primary mb-4">
-              <ShieldCheck size={14} aria-hidden="true" />
-              Staff Access
-            </div>
-            <h1 className="font-headline text-3xl font-bold text-on-surface mb-2">Staff Portal</h1>
+            
+          
             <p className="text-on-surface-variant font-medium text-sm">
               Sign in to your admin or vendor workspace.
             </p>

@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const AdminModel = require('../models/adminModel');
 const VendorModel = require('../models/vendorModel');
+const CarWashModel = require('../models/carWashModel');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
@@ -130,6 +131,42 @@ const buildVendorResponse = async (vendor) => {
   };
 };
 
+// Car Wash Workers authenticate through this same endpoint using their email OR
+// username. They get a `car_wash_worker` token that only unlocks the /worker app.
+const buildWorkerResponse = async (worker) => {
+  const token = jwt.sign(
+    {
+      id: worker.id,
+      worker_id: worker.id,
+      vendor_id: worker.vendor_id,
+      role: 'car_wash_worker'
+    },
+    jwtSecret,
+    { expiresIn: '24h' }
+  );
+
+  await CarWashModel.recordWorkerLogin(worker.id);
+
+  return {
+    success: true,
+    role: 'car_wash_worker',
+    token,
+    must_change_password: Boolean(worker.must_change_password),
+    worker: {
+      id: worker.id,
+      vendor_id: worker.vendor_id,
+      first_name: worker.first_name,
+      last_name: worker.last_name,
+      name: worker.name,
+      email: worker.email,
+      username: worker.username,
+      phone: worker.phone,
+      profile_image: worker.profile_image,
+      vendor_business_name: worker.vendor_business_name || worker.vendor_name || ''
+    }
+  };
+};
+
 class StaffAuthController {
   static async login(req, res) {
     const email = String(req.body?.email || '').trim();
@@ -143,10 +180,10 @@ class StaffAuthController {
       });
     }
 
-    if (role && role !== 'admin' && role !== 'vendor') {
+    if (role && role !== 'admin' && role !== 'vendor' && role !== 'car_wash_worker') {
       return res.status(400).json({
         success: false,
-        message: 'Role must be either admin or vendor.'
+        message: 'Role must be admin, vendor, or car_wash_worker.'
       });
     }
 
@@ -193,6 +230,31 @@ class StaffAuthController {
         }
 
         return res.json(await buildVendorResponse(vendor));
+      }
+
+      // Car Wash Worker login (email OR username). Only checked when the request
+      // isn't explicitly scoped to admin/vendor and no staff match was found.
+      if (!role || role === 'car_wash_worker') {
+        const worker = await CarWashModel.findWorkerForLogin(email);
+        if (worker && await passwordsMatch(password, worker.password_hash)) {
+          const isActive = Number(worker.is_active) === 1 &&
+            String(worker.worker_status || 'active') === 'active';
+          if (!isActive) {
+            return res.status(403).json({
+              success: false,
+              code: 'WORKER_INACTIVE',
+              message: 'Your worker account is inactive. Please contact your vendor.'
+            });
+          }
+          if (Number(worker.login_enabled) === 0) {
+            return res.status(403).json({
+              success: false,
+              code: 'WORKER_LOGIN_DISABLED',
+              message: 'Login access for this account has been disabled. Please contact your vendor.'
+            });
+          }
+          return res.json(await buildWorkerResponse(worker));
+        }
       }
 
       const invalidMessage = role === 'admin'
