@@ -4,6 +4,7 @@ const CustomerModel = require('../models/customerModel');
 const NotificationModel = require('../models/notificationModel');
 const CarWashModel = require('../models/carWashModel');
 const WaafiService = require('../services/waafiService');
+const PaymentProviders = require('../services/paymentProviders');
 const { ensureCarWashSchema, nextBookingReference } = require('../utils/carWashSchema');
 const {
   notifyCustomerBookingReceived,
@@ -103,10 +104,13 @@ const attemptLegacyBookingPayment = async ({ booking, customerId, payerPhone, io
   }
 };
 
-const attemptBookingPayment = async ({ booking, customerId, payerPhone, io }) => {
+const attemptBookingPayment = async ({ booking, customerId, payerPhone, io, providerId }) => {
   try {
     const publicReference = booking.booking_reference || booking.booking_code;
-    const providerPayment = await WaafiService.purchase({
+    // Resolve through the provider registry so an unconfigured vendor fails with
+    // a clear 503 instead of a confusing decline at charge time.
+    const provider = await PaymentProviders.resolveProvider(booking.vendor_id, providerId);
+    const providerPayment = await provider.purchase({
       customerId,
       vendorId: booking.vendor_id,
       payerAccount: payerPhone,
@@ -452,6 +456,7 @@ class CustomerCarWashController {
         customerId,
         payerPhone: phoneDigits,
         io,
+        providerId: req.body?.payment_provider,
       });
 
       res.status(201).json({
@@ -592,6 +597,7 @@ class CustomerCarWashController {
         customerId,
         payerPhone: phoneDigits,
         io: req.app.get('io'),
+        providerId: req.body?.payment_provider,
       });
 
       res.json({ success: true, data: { id: booking.id, payment } });
