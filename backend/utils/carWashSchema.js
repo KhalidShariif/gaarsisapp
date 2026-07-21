@@ -126,6 +126,12 @@ const STATEMENTS = [
   // Optional worker email (used for duplicate-prevention alongside phone).
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS email VARCHAR(150) DEFAULT NULL`,
 
+  // Full vehicle-type management: description, duration adjustment, and an
+  // active/inactive status so a type can be disabled or archived without loss.
+  `ALTER TABLE car_wash_vehicle_types ADD COLUMN IF NOT EXISTS description TEXT DEFAULT NULL`,
+  `ALTER TABLE car_wash_vehicle_types ADD COLUMN IF NOT EXISTS extra_minutes INT NOT NULL DEFAULT 0`,
+  `ALTER TABLE car_wash_vehicle_types ADD COLUMN IF NOT EXISTS status ENUM('active','inactive') NOT NULL DEFAULT 'active'`,
+
   // Waafi payment tracking on bookings
   `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS payment_method VARCHAR(40) NOT NULL DEFAULT 'waafi'`,
   `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS payment_ref VARCHAR(120) DEFAULT NULL`,

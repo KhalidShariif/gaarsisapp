@@ -139,9 +139,20 @@ class CarWashController {
   }
   static async deleteVehicleType(req, res) {
     try {
-      const ok = await CarWashModel.deleteVehicleType(await resolveVendor(req), req.params.id);
-      if (!ok) return res.status(404).json({ success: false, message: 'Vehicle type not found.' });
-      res.json({ success: true });
+      const result = await CarWashModel.deleteVehicleType(await resolveVendor(req), req.params.id);
+      if (result.error === 'not_found') {
+        return res.status(404).json({ success: false, message: 'Vehicle type not found.' });
+      }
+      if (result.error === 'in_use') {
+        return res.status(409).json({ success: false, message: result.message });
+      }
+      res.json({
+        success: true,
+        deactivated: Boolean(result.deactivated),
+        message: result.deactivated
+          ? 'Vehicle type archived (kept for booking history) instead of deleted.'
+          : 'Vehicle type deleted.',
+      });
     } catch (err) { fail(res, err); }
   }
 

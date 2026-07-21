@@ -22,7 +22,6 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   List<Map<String, dynamic>> _services = [];
   List<Map<String, dynamic>> _addons = [];
   List<Map<String, dynamic>> _vehicleTypes = [];
-  List<String> _defaultVehicleTypes = [];
 
   bool _isLoading = true;
   String _errorMessage = '';
@@ -121,8 +120,6 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
           _addons = List<Map<String, dynamic>>.from(data['addons'] ?? []);
           _vehicleTypes =
               List<Map<String, dynamic>>.from(data['vehicle_types'] ?? []);
-          _defaultVehicleTypes =
-              List<String>.from(data['default_vehicle_types'] ?? []);
           _isLoading = false;
         });
       } else {
@@ -201,7 +198,8 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         }
         break;
       case 2:
-        if (_selectedVehicleType == null && _fallbackVehicleType.isEmpty) {
+        // A vehicle type is required only when the vendor offers any.
+        if (_vehicleTypes.isNotEmpty && _selectedVehicleType == null) {
           _fieldErrors['vehicle_type'] = 'Select your vehicle type.';
         }
         if (_plateCtrl.text.trim().isEmpty) {
@@ -798,9 +796,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
 
   // Step 2 — vehicle
   Widget _buildVehicleStep() {
-    final types = _vehicleTypes.isNotEmpty
-        ? _vehicleTypes.map((v) => v['name'].toString()).toList()
-        : _defaultVehicleTypes;
+    // Only the vendor's own active vehicle types — no hard-coded list.
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -809,57 +805,63 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         if (_fieldErrors['vehicle_type'] != null)
           _inlineError(_fieldErrors['vehicle_type']!),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: types.map((name) {
-            final vt = _vehicleTypes.firstWhere(
-              (v) => v['name'] == name,
-              orElse: () => const {},
-            );
-            final selected = _selectedVehicleType?['name'] == name ||
-                _fallbackVehicleType == name;
-            final extra = _asDouble(vt['extra_price']);
-            return GestureDetector(
-              onTap: () => setState(() {
-                if (vt.isNotEmpty) {
+        if (_vehicleTypes.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: const Text(
+              'This vendor has not configured vehicle types. You can continue — '
+              'no vehicle surcharge will be applied.',
+              style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _vehicleTypes.map((vt) {
+              final name = vt['name'].toString();
+              final selected = _selectedVehicleType?['id'] == vt['id'];
+              final extra = _asDouble(vt['extra_price']);
+              return GestureDetector(
+                onTap: () => setState(() {
                   _selectedVehicleType = vt;
                   _fallbackVehicleType = '';
-                } else {
-                  _selectedVehicleType = null;
-                  _fallbackVehicleType = name;
-                }
-                _fieldErrors.remove('vehicle_type');
-              }),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? AppColors.primary.withValues(alpha: 0.1)
-                      : AppColors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color:
-                        selected ? AppColors.primary : AppColors.border,
-                  ),
-                ),
-                child: Text(
-                  extra != 0
-                      ? '$name  ${extra > 0 ? '+' : ''}\$${extra.toStringAsFixed(2)}'
-                      : name,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                  _fieldErrors.remove('vehicle_type');
+                }),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
                     color: selected
-                        ? AppColors.primary
-                        : const Color(0xFF334155),
+                        ? AppColors.primary.withValues(alpha: 0.1)
+                        : AppColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color:
+                          selected ? AppColors.primary : AppColors.border,
+                    ),
+                  ),
+                  child: Text(
+                    extra != 0
+                        ? '$name  ${extra > 0 ? '+' : ''}\$${extra.toStringAsFixed(2)}'
+                        : name,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected
+                          ? AppColors.primary
+                          : const Color(0xFF334155),
+                    ),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
-        ),
+              );
+            }).toList(),
+          ),
         const SizedBox(height: 18),
         _textField('Brand (e.g. Toyota)', _brandCtrl),
         _textField('Model (e.g. RAV4)', _modelCtrl),

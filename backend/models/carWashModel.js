@@ -73,6 +73,33 @@ const validateServiceInput = (data, { partial = false } = {}) => {
   return errors;
 };
 
+const validateVehicleTypeInput = (data, { partial = false } = {}) => {
+  const errors = {};
+  const given = (k) => data[k] !== undefined && data[k] !== null;
+
+  if (!partial || given('name')) {
+    const name = String(data.name || '').trim();
+    if (!name) errors.name = 'Vehicle type name is required.';
+    else if (name.length > 80) errors.name = 'Vehicle type name is too long.';
+  }
+  if (given('extra_price')) {
+    // A surcharge may be negative (e.g. motorcycles cheaper), but must be numeric.
+    if (!Number.isFinite(Number.parseFloat(data.extra_price))) {
+      errors.extra_price = 'Enter a valid price adjustment.';
+    }
+  }
+  if (given('extra_minutes')) {
+    const mins = Number.parseInt(data.extra_minutes, 10);
+    if (!Number.isInteger(mins) || mins < 0) {
+      errors.extra_minutes = 'Duration adjustment must be zero or more.';
+    }
+  }
+  if (given('status') && !['active', 'inactive'].includes(String(data.status))) {
+    errors.status = 'Status must be active or inactive.';
+  }
+  return errors;
+};
+
 const validateWorkerInput = (data, { partial = false } = {}) => {
   const errors = {};
   const given = (k) => data[k] !== undefined && data[k] !== null;
@@ -306,9 +333,29 @@ const CarWashModel = {
 
   async createVehicleType(vendorId, data) {
     await ensureCarWashSchema();
+    const errors = validateVehicleTypeInput(data);
+    if (Object.keys(errors).length) throw validationError(errors);
+
+    // One vehicle-type name per vendor.
+    const [[dupe]] = await db.query(
+      'SELECT id FROM car_wash_vehicle_types WHERE vendor_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1',
+      [vendorId, data.name]
+    );
+    if (dupe) throw validationError({ name: 'You already have a vehicle type with this name.' });
+
     const [res] = await db.query(
-      'INSERT INTO car_wash_vehicle_types (vendor_id, name, extra_price, display_order) VALUES (?, ?, ?, ?)',
-      [vendorId, data.name, toNum(data.extra_price), parseInt(data.display_order, 10) || 0]
+      `INSERT INTO car_wash_vehicle_types
+         (vendor_id, name, description, extra_price, extra_minutes, status, display_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        vendorId,
+        String(data.name).trim(),
+        String(data.description || '').trim() || null,
+        toNum(data.extra_price),
+        parseInt(data.extra_minutes, 10) || 0,
+        data.status === 'inactive' ? 'inactive' : 'active',
+        parseInt(data.display_order, 10) || 0,
+      ]
     );
     const [rows] = await db.query('SELECT * FROM car_wash_vehicle_types WHERE id = ?', [res.insertId]);
     return rows[0];
@@ -320,11 +367,29 @@ const CarWashModel = {
       'SELECT * FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ?', [id, vendorId]);
     const existing = existingRows[0];
     if (!existing) return null;
+
+    const errors = validateVehicleTypeInput(data, { partial: true });
+    if (Object.keys(errors).length) throw validationError(errors);
+
+    if (data.name !== undefined) {
+      const [[dupe]] = await db.query(
+        `SELECT id FROM car_wash_vehicle_types
+         WHERE vendor_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id <> ? LIMIT 1`,
+        [vendorId, data.name, id]
+      );
+      if (dupe) throw validationError({ name: 'You already have a vehicle type with this name.' });
+    }
+
     await db.query(
-      'UPDATE car_wash_vehicle_types SET name = ?, extra_price = ?, display_order = ? WHERE id = ? AND vendor_id = ?',
+      `UPDATE car_wash_vehicle_types SET
+         name = ?, description = ?, extra_price = ?, extra_minutes = ?, status = ?, display_order = ?
+       WHERE id = ? AND vendor_id = ?`,
       [
-        data.name ?? existing.name,
+        data.name !== undefined ? String(data.name).trim() : existing.name,
+        data.description !== undefined ? (String(data.description).trim() || null) : existing.description,
         data.extra_price != null ? toNum(data.extra_price) : existing.extra_price,
+        data.extra_minutes != null ? parseInt(data.extra_minutes, 10) : existing.extra_minutes,
+        data.status ?? existing.status,
         data.display_order != null ? parseInt(data.display_order, 10) : existing.display_order,
         id, vendorId,
       ]
@@ -333,9 +398,40 @@ const CarWashModel = {
     return rows[0];
   },
 
+  // Safe delete: block while active bookings reference the type; archive
+  // (deactivate) if only historical bookings use it; otherwise delete outright.
   async deleteVehicleType(vendorId, id) {
-    const [res] = await db.query('DELETE FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ?', [id, vendorId]);
-    return res.affectedRows > 0;
+    await ensureCarWashSchema();
+    const [[existing]] = await db.query(
+      'SELECT id FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ?', [id, vendorId]);
+    if (!existing) return { error: 'not_found' };
+
+    const [[active]] = await db.query(
+      `SELECT COUNT(*) AS n FROM car_wash_bookings
+       WHERE vehicle_type_id = ? AND vendor_id = ? AND status IN (${ACTIVE_STATUSES.map(() => '?').join(',')})`,
+      [id, vendorId, ...ACTIVE_STATUSES]
+    );
+    if (Number(active.n) > 0) {
+      return {
+        error: 'in_use',
+        message: `This vehicle type is used by ${active.n} active booking(s). Complete or cancel them first, or archive it instead.`,
+      };
+    }
+
+    const [[historical]] = await db.query(
+      'SELECT COUNT(*) AS n FROM car_wash_bookings WHERE vehicle_type_id = ? AND vendor_id = ?',
+      [id, vendorId]
+    );
+    if (Number(historical.n) > 0) {
+      await db.query(
+        "UPDATE car_wash_vehicle_types SET status = 'inactive' WHERE id = ? AND vendor_id = ?",
+        [id, vendorId]
+      );
+      return { deactivated: true, reason: 'Archived (kept for booking history) instead of deleted.' };
+    }
+
+    await db.query('DELETE FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ?', [id, vendorId]);
+    return { deleted: true };
   },
 
   // ─── Workers ────────────────────────────────────────────────────────────────

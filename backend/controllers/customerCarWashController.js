@@ -17,7 +17,6 @@ const {
 // ever read or create bookings that belong to their own customer record.
 
 const CAR_WASH_BUSINESS_TYPE = 'Car Wash';
-const VEHICLE_TYPES = ['Sedan', 'SUV', 'Pickup', 'Van', 'Bus', 'Truck', 'Motorcycle'];
 
 const toNum = (v) => Number.parseFloat(v || 0) || 0;
 
@@ -234,9 +233,10 @@ class CustomerCarWashController {
          ORDER BY display_order ASC, id ASC`,
         [vendorId]
       );
+      // Customers only ever see the vendor's ACTIVE vehicle types.
       const [vehicleTypes] = await db.query(
-        `SELECT id, name, extra_price FROM car_wash_vehicle_types
-         WHERE vendor_id = ? ORDER BY display_order ASC, id ASC`,
+        `SELECT id, name, description, extra_price, extra_minutes FROM car_wash_vehicle_types
+         WHERE vendor_id = ? AND status = 'active' ORDER BY display_order ASC, id ASC`,
         [vendorId]
       );
 
@@ -261,10 +261,11 @@ class CustomerCarWashController {
           addons: addons.map((a) => ({
             ...a, price: toNum(a.price), duration_minutes: Number(a.duration_minutes || 0),
           })),
-          vehicle_types: vehicleTypes.map((v) => ({ ...v, extra_price: toNum(v.extra_price) })),
-          // Fallback list so the customer can still state a vehicle type when the
-          // vendor hasn't configured per-type pricing.
-          default_vehicle_types: VEHICLE_TYPES,
+          vehicle_types: vehicleTypes.map((v) => ({
+            ...v,
+            extra_price: toNum(v.extra_price),
+            extra_minutes: Number(v.extra_minutes || 0),
+          })),
         },
       });
     } catch (err) { fail(res, err); }
@@ -336,14 +337,15 @@ class CustomerCarWashController {
       );
       if (!service) throw badRequest('That service is no longer available.');
 
-      // Vehicle type pricing (optional).
+      // Vehicle type pricing — must be one of the vendor's ACTIVE types.
       let vehicle = null;
       if (vehicle_type_id) {
         const [[v]] = await conn.query(
-          'SELECT * FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ?',
+          "SELECT * FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ? AND status = 'active'",
           [vehicle_type_id, vendor_id]
         );
-        vehicle = v || null;
+        if (!v) throw badRequest('The selected vehicle type is no longer available.');
+        vehicle = v;
       }
 
       // Add-ons must belong to the same vendor and be available.
@@ -387,6 +389,7 @@ class CustomerCarWashController {
       const discount = 0; // reserved for future promo codes
       const total = Math.max(0, basePrice + vehiclePrice + addonsPrice - discount);
       const duration = Number(service.estimated_minutes || 0) +
+        (vehicle ? Number(vehicle.extra_minutes || 0) : 0) +
         addonRows.reduce((s, a) => s + Number(a.duration_minutes || 0), 0);
 
       const bookingReference = await nextBookingReference(conn);
