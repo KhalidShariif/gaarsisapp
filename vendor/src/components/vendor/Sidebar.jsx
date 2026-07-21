@@ -39,7 +39,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
     ...(isCarWashVendor
       ? [
           { name: 'Car Wash Services', path: '/vendor/car_wash_services', icon: Droplets },
-          { name: 'Car Wash Workers', path: '/vendor/drivers_fleet_management', icon: Users },
+          { name: 'Delivery Personnel', path: '/vendor/drivers_fleet_management', icon: Users },
           { name: 'Car Wash Bookings', path: '/vendor/car_wash_bookings', icon: ClipboardList },
         ]
       : []),
@@ -54,7 +54,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
         ]
       : []),
     // Non-car-wash vendors manage delivery drivers here. (Car Wash vendors reach
-    // the same Personnel page via the "Car Wash Workers" item above.)
+    // the same Personnel page via the "Delivery Personnel" item above.)
     ...(!isCarWashVendor
       ? [{ name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users }]
       : []),
@@ -71,7 +71,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
   const carWashOnlyNavNames = new Set([
     'Dashboard',
     'Car Wash Services',
-    'Car Wash Workers',
+    'Delivery Personnel',
     'Car Wash Bookings',
     'Reports',
     'Reviews',

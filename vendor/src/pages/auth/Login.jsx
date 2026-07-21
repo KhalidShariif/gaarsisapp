@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { LayoutDashboard, Lock, Mail, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff } from 'lucide-react';
+import { Lock, Mail, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff } from 'lucide-react';
 import api from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 import { roleHome } from '../../utils/auth';
+import BrandLogo from '../../components/shared/BrandLogo';
 
 const Login = () => {
   const navigate = useNavigate();
@@ -94,21 +95,13 @@ const Login = () => {
   return (
     <div className="min-h-screen bg-surface-container font-body flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-[440px]">
-        <div className="flex justify-center mb-10">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-primary rounded-2xl flex items-center justify-center text-on-primary shadow-lg shadow-primary/20">
-              <LayoutDashboard size={24} strokeWidth={2.4} aria-hidden="true" />
-            </div>
-            <span className="font-headline text-3xl font-extrabold tracking-tight text-on-surface">
-              Delivery Suite
-            </span>
-          </div>
-        </div>
-
         <div className="bg-surface-container-lowest rounded-3xl p-8 md:p-12 shadow-2xl shadow-black/5 relative overflow-hidden border border-outline-variant/10">
           <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full -mr-16 -mt-16 blur-3xl"></div>
 
-          <header className="mb-8 relative z-10">
+          {/* Brand logo — top centre of the login card */}
+          <BrandLogo size="lg" className="relative z-10 mb-8" />
+
+          <header className="mb-8 relative z-10 text-center flex flex-col items-center">
             <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-primary mb-4">
               <ShieldCheck size={14} aria-hidden="true" />
               Staff Access
@@ -248,8 +241,9 @@ const Login = () => {
       {showReset && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-surface-container-lowest border border-outline-variant/20 shadow-2xl p-8">
-            <h2 className="font-headline text-2xl font-bold text-on-surface mb-2">Reset Vendor Password</h2>
-            <p className="text-sm text-on-surface-variant mb-6">
+            <BrandLogo size="md" className="mb-6" />
+            <h2 className="font-headline text-2xl font-bold text-on-surface mb-2 text-center">Reset Vendor Password</h2>
+            <p className="text-sm text-on-surface-variant mb-6 text-center">
               Enter your vendor email. A temporary password will be sent to that email address.
             </p>
             <form onSubmit={handleForgotPassword} className="space-y-4">

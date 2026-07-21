@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
-  LayoutDashboard,
   Lock,
   Mail,
   MapPin,
@@ -13,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../../utils/api';
+import BrandLogo from '../../components/shared/BrandLogo';
 
 const FieldError = ({ id, message }) => (
   message ? <p id={`${id}-error`} className="px-1 text-xs font-semibold text-rose-600">{message}</p> : null
@@ -279,15 +279,8 @@ const Register = () => {
       )}
 
       <div className="w-full max-w-5xl">
-        {/* Top Visual Accent */}
-        <div className="flex justify-center mb-8">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-primary rounded-2xl flex items-center justify-center text-on-primary shadow-lg shadow-primary/20">
-              <LayoutDashboard size={24} strokeWidth={2.4} aria-hidden="true" />
-            </div>
-            <span className="font-headline text-3xl font-extrabold tracking-tight text-on-surface">VendorPortal</span>
-          </div>
-        </div>
+        {/* Brand logo */}
+        <BrandLogo size="lg" className="mb-8" />
 
         {/* Main Register Card */}
         <div className="bg-surface-container-lowest rounded-[32px] p-6 md:p-8 lg:p-10 shadow-2xl shadow-black/5 relative overflow-hidden border border-outline-variant/10">
