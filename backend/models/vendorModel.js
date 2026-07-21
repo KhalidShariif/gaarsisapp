@@ -21,13 +21,17 @@ class VendorModel {
   }
 
   static async createProduct(productData) {
-    const { vendor_id, name, description, cost_price, selling_price, unit, category_id, stock_quantity, image_url, is_active } = productData;
+    const { vendor_id, name, description, cost_price, selling_price, unit, category_id, stock_quantity, image_url, is_active, max_stock_level } = productData;
+    // Real maximum capacity (e.g. tank size). NULL means "not configured" and the
+    // UI then shows no fill percentage rather than inventing one.
+    const capacity = Number.parseFloat(max_stock_level);
+    const capacityVal = Number.isFinite(capacity) && capacity > 0 ? capacity : null;
     const isActiveVal = is_active !== undefined ? (is_active ? 1 : 0) : 1;
     const resolvedUnit = category_id.toString() === '2' ? 'kg' : unit;
     const pricePerKg = category_id.toString() === '2' ? selling_price : null;
     const [result] = await db.query(
-      'INSERT INTO products (vendor_id, name, description, cost_price, selling_price, unit, stock_quantity, category_id, image_url, is_active, price_per_kg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [vendor_id, name, description, cost_price || 0, selling_price || 0, resolvedUnit, stock_quantity || 0, category_id, image_url || null, isActiveVal, pricePerKg]
+      'INSERT INTO products (vendor_id, name, description, cost_price, selling_price, unit, stock_quantity, category_id, image_url, is_active, price_per_kg, max_stock_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [vendor_id, name, description, cost_price || 0, selling_price || 0, resolvedUnit, stock_quantity || 0, category_id, image_url || null, isActiveVal, pricePerKg, capacityVal]
     );
     const productId = result.insertId;
     // Auto-create inventory row synced to initial stock_quantity
@@ -50,6 +54,10 @@ class VendorModel {
     const params = [];
     const setField = (col, value) => { sets.push(`${col} = ?`); params.push(value); };
 
+    if (productData.max_stock_level !== undefined) {
+      const cap = Number.parseFloat(productData.max_stock_level);
+      setField('max_stock_level', Number.isFinite(cap) && cap > 0 ? cap : null);
+    }
     if (name !== undefined) setField('name', name);
     if (description !== undefined) setField('description', description);
     if (cost_price !== undefined) setField('cost_price', cost_price || 0);

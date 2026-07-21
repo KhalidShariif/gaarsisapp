@@ -30,6 +30,7 @@ const ProductsManagement = () => {
     category_id: '',
     description: '',
     unit: 'Units',
+    max_stock_level: '',
     is_active: true,
   });
 
@@ -234,6 +235,7 @@ const ProductsManagement = () => {
       category_id: defaultCatId,
       description: '',
       unit: getDefaultUnitForCategoryName(defaultCategoryName),
+      max_stock_level: '',
       is_active: true,
     });
     setSelectedFile(null);
@@ -252,6 +254,7 @@ const ProductsManagement = () => {
       category_id: product.category_id,
       description: product.description || '',
       unit: product.unit || getDefaultUnitForCategoryName(categoryName),
+      max_stock_level: product.max_stock_level ?? '',
       is_active: product.is_active !== undefined ? Boolean(product.is_active) : true,
     });
     setSelectedFile(null);
@@ -528,6 +531,26 @@ const ProductsManagement = () => {
                   }
                   onChange={e => setFormData({...formData, unit: e.target.value})}
                 />
+              </div>
+              {/* Real maximum capacity — drives the stock/tank fill bars. Left
+                  blank, no percentage is shown rather than a made-up one. */}
+              <div>
+                <label className="block text-xs font-bold uppercase mb-2">
+                  Maximum Capacity <span className="text-on-surface-variant normal-case font-medium">(optional)</span>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
+                  value={formData.max_stock_level ?? ''}
+                  placeholder={`Full capacity in ${formData.unit || 'units'} — e.g. 100`}
+                  onChange={e => setFormData({ ...formData, max_stock_level: e.target.value })}
+                />
+                <p className="text-[11px] text-on-surface-variant mt-1">
+                  Used to calculate the stock fill percentage (current ÷ capacity). Leave blank if this item has no fixed capacity.
+                </p>
+                <FieldErr msg={fieldErrors.max_stock_level} />
               </div>
               <div className="flex items-center gap-3 mt-2">
                 <input
