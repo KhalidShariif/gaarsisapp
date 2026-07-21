@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const { ensureVendorSchema } = require('../utils/vendorSchema');
 const { decryptCredential } = require('../utils/credentialVault');
-const { getWaafiApiUrl, getWaafiTimeoutMs } = require('../config/waafi');
+const { getWaafiApiUrl, getWaafiTimeoutMs, getPendingBlockMs } = require('../config/waafi');
 const { maskSensitiveValue, redactSensitiveData } = require('../utils/sensitiveLog');
 
 const SUCCESS_CODE = '2001';
@@ -164,10 +164,41 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
       };
     }
     const pendingAttempt = existingAttempts.find((attempt) => attempt.status === 'initiated' || attempt.status === 'unknown');
-    if (pendingAttempt) {
+    // Only block while the result could still legitimately be in flight. Without
+    // this window a single dropped connection left the attempt 'initiated'
+    // forever and permanently locked the customer out of paying — every retry
+    // returned 409 with no way to recover.
+    const pendingAgeMs = pendingAttempt
+      ? Date.now() - new Date(pendingAttempt.created_at || 0).getTime()
+      : 0;
+    const isStillInFlight = pendingAttempt && pendingAgeMs < getPendingBlockMs();
+
+    if (pendingAttempt && !isStillInFlight) {
+      // Past the window the provider is not going to answer this request.
+      // Mark it unresolved so it shows up for reconciliation, then fall through
+      // and let the customer retry under a fresh retry-scoped idempotency key.
+      await db.query(
+        `UPDATE payment_attempts
+         SET status = 'unknown',
+             response_message = COALESCE(response_message, 'No provider response within the reconciliation window.')
+         WHERE id = ? AND status IN ('initiated', 'unknown')`,
+        [pendingAttempt.id]
+      );
+      console.warn(
+        `[HURMOOD] Stale attempt released for retry: attemptId=${pendingAttempt.id} ` +
+        `ageMs=${pendingAgeMs} idempotencyKey=${maskSensitiveValue(pendingAttempt.idempotency_key)} ` +
+        '— verify against the provider statement before refunding.'
+      );
+    }
+
+    if (isStillInFlight) {
       console.log(`[HURMOOD] Existing unresolved payment attempt: attemptId=${pendingAttempt.id}`);
-      const error = new Error('The previous payment result is still unknown. Please wait a moment before retrying.');
+      const secondsLeft = Math.max(1, Math.ceil((getPendingBlockMs() - pendingAgeMs) / 1000));
+      const error = new Error(
+        `Your previous payment is still being confirmed. Please wait about ${secondsLeft}s before trying again.`
+      );
       error.statusCode = 409;
+      error.retryAfterSeconds = secondsLeft;
       error.responseCode = pendingAttempt.response_code;
       error.pendingAttempt = {
         id: pendingAttempt.id,
