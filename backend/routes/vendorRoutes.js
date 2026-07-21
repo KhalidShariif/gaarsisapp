@@ -4,79 +4,35 @@ const VendorController = require('../controllers/vendorController');
 const CarWashController = require('../controllers/carWashController');
 const ReportController = require('../controllers/reportController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
-const multer = require('multer');
-const path = require('path');
 const fs = require('fs');
-
-// Multer Config
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/products/');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'product-' + uniqueSuffix + path.extname(file.originalname));
-  }
-});
-
-const upload = multer({ 
-  storage: storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = /jpeg|jpg|png|webp/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-    if (extname && mimetype) return cb(null, true);
-    cb(new Error('Only JPEG, JPG, PNG and WebP images are allowed'));
-  }
-});
+const { secureUpload } = require('../utils/uploadSecurity');
 
 fs.mkdirSync('uploads/vendor-logos/', { recursive: true });
 fs.mkdirSync('uploads/vendor-documents/', { recursive: true });
 
-const logoStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/vendor-logos/');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'logo-' + uniqueSuffix + path.extname(file.originalname));
-  }
+// Every uploader below verifies the file's actual CONTENT (magic bytes), not the
+// client's Content-Type header or filename, and writes it under a random name
+// with an extension derived from the detected type. See utils/uploadSecurity.js.
+const upload = secureUpload({
+  destination: 'uploads/products/',
+  prefix: 'product',
+  allowed: ['jpg', 'png', 'webp'],
+  maxBytes: 5 * 1024 * 1024,
 });
 
-const uploadLogo = multer({ 
-  storage: logoStorage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = /jpeg|jpg|png|webp/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-    if (extname && mimetype) return cb(null, true);
-    cb(new Error('Only JPEG, JPG, PNG and WebP images are allowed'));
-  }
+const uploadLogo = secureUpload({
+  destination: 'uploads/vendor-logos/',
+  prefix: 'logo',
+  allowed: ['jpg', 'png', 'webp'],
+  maxBytes: 5 * 1024 * 1024,
 });
 
-const documentStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, 'uploads/vendor-documents/');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const ext = path.extname(file.originalname || '').toLowerCase() || '.pdf';
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
-  }
-});
-
-const uploadDocuments = multer({
-  storage: documentStorage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit per document
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = /pdf|jpeg|jpg|png/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = /application\/pdf|image\/jpeg|image\/jpg|image\/png/.test(file.mimetype);
-    if (extname && mimetype) return cb(null, true);
-    cb(new Error('Only PDF, JPEG, JPG, and PNG documents are allowed'));
-  }
+// Government patent / NIRA ID / licence documents: PDF or photo only.
+const uploadDocuments = secureUpload({
+  destination: 'uploads/vendor-documents/',
+  prefix: 'document',
+  allowed: ['pdf', 'jpg', 'png'],
+  maxBytes: 10 * 1024 * 1024,
 });
 
 // Public routes

@@ -7,36 +7,20 @@ const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { secureUpload } = require('../utils/uploadSecurity');
 
-// ─── Multer Setup for Customer Photos ────────────────────────────────────────────────────
-const customerPhotoStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const dir = path.join(__dirname, '..', 'uploads', 'customer-photos');
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-    cb(null, `photo-${Date.now()}-${req.user?.id || 'unknown'}${ext}`);
-  },
-});
-const uploadCustomerPhoto = multer({
-  storage: customerPhotoStorage,
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    // Accept by mimetype OR by extension (Flutter sends application/octet-stream)
-    const allowedMimes = /^image\/(png|jpg|jpeg|webp)$/;
-    const allowedExts = /\.(png|jpg|jpeg|webp)$/i;
-    const mimeOk = allowedMimes.test(file.mimetype);
-    const extOk = allowedExts.test(file.originalname);
-    // Also allow octet-stream if extension is valid
-    const isOctetStream = file.mimetype === 'application/octet-stream';
-    if (mimeOk || (extOk && isOctetStream)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files (jpg, png, webp) are allowed'));
-    }
-  },
+// ─── Customer photo upload ───────────────────────────────────────────────────
+// The previous filter trusted the client's mimetype, and explicitly accepted
+// application/octet-stream whenever the *filename* ended in an image extension
+// (a Flutter workaround) — so any file renamed to .png was written to disk.
+// Content verification removes the need for that workaround entirely: the real
+// bytes decide, so octet-stream uploads from Flutter still work when they are
+// genuinely images, and are rejected when they are not.
+const uploadCustomerPhoto = secureUpload({
+  destination: path.join(__dirname, '..', 'uploads', 'customer-photos'),
+  prefix: 'photo',
+  allowed: ['jpg', 'png', 'webp'],
+  maxBytes: 5 * 1024 * 1024,
 });
 
 

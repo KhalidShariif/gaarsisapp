@@ -151,10 +151,44 @@ const Register = () => {
     setSubmitError('');
   };
 
+  // Client-side pre-check for fast feedback only. The backend verifies the file's
+  // actual magic bytes and is the authority — this can be bypassed and is not
+  // relied upon for security.
+  const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_DOCUMENT_EXTS = ['.pdf', '.jpg', '.jpeg', '.png'];
+
   const handleFileChange = (e) => {
+    const field = e.target.id;
     const file = e.target.files?.[0] || null;
-    setFormData((prev) => ({ ...prev, [e.target.id]: file }));
-    setFieldErrors((prev) => ({ ...prev, [e.target.id]: '' }));
+
+    if (file) {
+      const name = file.name || '';
+      const ext = name.slice(name.lastIndexOf('.')).toLowerCase();
+      if (!ALLOWED_DOCUMENT_EXTS.includes(ext)) {
+        e.target.value = '';
+        setFormData((prev) => ({ ...prev, [field]: null }));
+        setFieldErrors((prev) => ({
+          ...prev,
+          [field]: 'Only PDF, JPG, JPEG and PNG files are accepted.',
+        }));
+        return;
+      }
+      if (file.size > MAX_DOCUMENT_BYTES) {
+        e.target.value = '';
+        setFormData((prev) => ({ ...prev, [field]: null }));
+        setFieldErrors((prev) => ({ ...prev, [field]: 'This file is larger than the 10MB limit.' }));
+        return;
+      }
+      if (file.size === 0) {
+        e.target.value = '';
+        setFormData((prev) => ({ ...prev, [field]: null }));
+        setFieldErrors((prev) => ({ ...prev, [field]: 'This file is empty.' }));
+        return;
+      }
+    }
+
+    setFormData((prev) => ({ ...prev, [field]: file }));
+    setFieldErrors((prev) => ({ ...prev, [field]: '' }));
     setSubmitError('');
   };
 

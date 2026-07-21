@@ -137,6 +137,10 @@ class DocumentController {
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      // Defence in depth: even a malformed PDF/image cannot run script, navigate
+      // the parent, or be framed by a third party.
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'self'");
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
       res.sendFile(documentPath);
     } catch (error) {
       console.error('Document preview error:', error);

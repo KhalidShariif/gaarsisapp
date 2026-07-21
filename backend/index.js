@@ -199,6 +199,12 @@ app.use((req, res, next) => {
   res.status(404).json({ message: `Route not found: ${req.method} ${req.path}` });
 });
 
+// ─── Upload errors ────────────────────────────────────────────────────────────
+// Must run before the generic handler so a rejected file returns a clean 400
+// with an explanation rather than a 500 with a stack trace.
+const { uploadErrorHandler } = require('./utils/uploadSecurity');
+app.use(uploadErrorHandler);
+
 // ─── Global error handler ─────────────────────────────────────────────────────
 app.use((err, req, res, next) => {
   console.error('[Server Error]', err.stack);
