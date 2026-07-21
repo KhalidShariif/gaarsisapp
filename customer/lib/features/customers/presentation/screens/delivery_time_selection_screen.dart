@@ -21,16 +21,24 @@ class _DeliveryTimeSelectionScreenState
     extends State<DeliveryTimeSelectionScreen> {
   // ── Time-slot configuration ────────────────────────────────────────────────
   static const int _slotIntervalMinutes = 30; // configurable slot spacing
-  static const int _dayStartHour = 6; // first slot of the day (06:00)
-  static const int _dayEndHour = 23; // last slot at 23:30 (before midnight)
   // Per-slot booking capacity. When a slot's booked count reaches this it is
   // shown as "Fully Booked" and disabled. Booked counts are keyed by an
   // ISO-ish slot key so this can be populated from the backend later.
   static const int _slotCapacity = 10;
   final Map<String, int> _bookedCounts = <String, int>{};
 
+  // Delivery periods. Times are hidden until a period is selected/expanded.
+  // `start`/`end` are 24h boundaries (end is exclusive; 24 = midnight next day).
+  static const List<Map<String, dynamic>> _periods = <Map<String, dynamic>>[
+    {'name': 'Morning', 'emoji': '🌅', 'icon': Icons.wb_twilight, 'start': 6, 'end': 12},
+    {'name': 'Afternoon', 'emoji': '☀️', 'icon': Icons.wb_sunny, 'start': 12, 'end': 18},
+    {'name': 'Evening', 'emoji': '🌙', 'icon': Icons.nightlight_round, 'start': 18, 'end': 24},
+    {'name': 'Midnight', 'emoji': '🌃', 'icon': Icons.bedtime, 'start': 0, 'end': 6},
+  ];
+
   int _selectedDateIndex = 0; // 0 = Today, 1 = Tomorrow
   DateTime? _selectedTime; // the chosen delivery time
+  int _expandedPeriod = -1; // index of the currently expanded period (-1 = none)
 
   // Express is the only delivery option and is always selected.
   final TimeSlotModel _express = TimeSlotModel.slots.firstWhere(
@@ -46,47 +54,51 @@ class _DeliveryTimeSelectionScreenState
   bool _isFullyBooked(DateTime t) =>
       (_bookedCounts[_slotKey(t)] ?? 0) >= _slotCapacity;
 
-  // Generates the day's selectable slots. For today, only times strictly in the
-  // future are returned (rounded up to the next interval).
-  List<DateTime> _slotsForDay(int dayIndex) {
+  // Generates the 30-minute slots for a single period on the given day. For
+  // today, only times strictly in the future are returned.
+  List<DateTime> _slotsForPeriod(int dayIndex, int periodIndex) {
     final now = DateTime.now();
     final base = DateTime(now.year, now.month, now.day).add(
       Duration(days: dayIndex),
     );
+    final p = _periods[periodIndex];
 
-    DateTime cursor = DateTime(base.year, base.month, base.day, _dayStartHour);
+    DateTime cursor = DateTime(
+      base.year,
+      base.month,
+      base.day,
+    ).add(Duration(hours: p['start'] as int));
     final DateTime end = DateTime(
       base.year,
       base.month,
       base.day,
-      _dayEndHour,
-      30,
-    );
-
-    if (dayIndex == 0) {
-      // Start from the next interval boundary after "now".
-      final minutesPastHour = now.minute;
-      final roundedMinute =
-          ((minutesPastHour ~/ _slotIntervalMinutes) + 1) *
-          _slotIntervalMinutes;
-      DateTime firstFuture = DateTime(
-        now.year,
-        now.month,
-        now.day,
-        now.hour,
-      ).add(Duration(minutes: roundedMinute));
-      if (firstFuture.isAfter(cursor)) cursor = firstFuture;
-    }
+    ).add(Duration(hours: p['end'] as int)); // exclusive; handles end == 24
 
     final slots = <DateTime>[];
-    while (!cursor.isAfter(end)) {
-      slots.add(cursor);
+    while (cursor.isBefore(end)) {
+      if (dayIndex != 0 || cursor.isAfter(now)) slots.add(cursor);
       cursor = cursor.add(const Duration(minutes: _slotIntervalMinutes));
     }
     return slots;
   }
 
-  List<DateTime> get _currentSlots => _slotsForDay(_selectedDateIndex);
+  // Period indices that still have at least one slot for the given day.
+  List<int> _visiblePeriods(int dayIndex) {
+    final result = <int>[];
+    for (int p = 0; p < _periods.length; p++) {
+      if (_slotsForPeriod(dayIndex, p).isNotEmpty) result.add(p);
+    }
+    return result;
+  }
+
+  // Which period a given time falls into (Morning/Afternoon/Evening/Midnight).
+  int _periodIndexOf(DateTime t) {
+    final h = t.hour;
+    if (h >= 6 && h < 12) return 0;
+    if (h >= 12 && h < 18) return 1;
+    if (h >= 18) return 2;
+    return 3; // 00:00–05:59
+  }
 
   // 12-hour clock label, e.g. "10:30 AM".
   String _fmtTime(DateTime t) {
@@ -96,23 +108,43 @@ class _DeliveryTimeSelectionScreenState
     return '$hour12:$minute $period';
   }
 
-  // Picks the first bookable slot for the given day, or null if none.
-  DateTime? _firstAvailable(int dayIndex) {
-    for (final t in _slotsForDay(dayIndex)) {
-      if (!_isFullyBooked(t)) return t;
+  // Human range label for a period header, e.g. "6:00 AM – 12:00 PM".
+  String _periodRange(int periodIndex) {
+    final p = _periods[periodIndex];
+    String hourLabel(int h) {
+      final hh = h % 24;
+      final suffix = hh >= 12 ? 'PM' : 'AM';
+      int display = hh % 12;
+      if (display == 0) display = 12;
+      return '$display:00 $suffix';
+    }
+
+    return '${hourLabel(p['start'] as int)} – ${hourLabel(p['end'] as int)}';
+  }
+
+  // Picks the first bookable slot for the given day, with its period index.
+  ({DateTime time, int period})? _firstAvailable(int dayIndex) {
+    for (int p = 0; p < _periods.length; p++) {
+      for (final t in _slotsForPeriod(dayIndex, p)) {
+        if (!_isFullyBooked(t)) return (time: t, period: p);
+      }
     }
     return null;
   }
 
   // Chooses today's first slot; if today is exhausted, switches to tomorrow.
+  // Also expands the period that contains the auto-selected time.
   void _initTimes() {
     final todayFirst = _firstAvailable(0);
     if (todayFirst != null) {
       _selectedDateIndex = 0;
-      _selectedTime = todayFirst;
+      _selectedTime = todayFirst.time;
+      _expandedPeriod = todayFirst.period;
     } else {
       _selectedDateIndex = 1;
-      _selectedTime = _firstAvailable(1);
+      final tomorrowFirst = _firstAvailable(1);
+      _selectedTime = tomorrowFirst?.time;
+      _expandedPeriod = tomorrowFirst?.period ?? -1;
     }
   }
 
@@ -287,7 +319,7 @@ class _DeliveryTimeSelectionScreenState
                     _buildSectionHeader(Icons.bolt, 'Delivery Option'),
                     _buildExpressCard(),
                     _buildSectionHeader(Icons.schedule, 'Select Delivery Time'),
-                    _buildTimeChips(),
+                    _buildPeriodList(),
                     _buildOrderSummaryCard(),
                     const SizedBox(height: 32),
                   ],
@@ -444,8 +476,11 @@ class _DeliveryTimeSelectionScreenState
       child: GestureDetector(
         onTap: () => setState(() {
           _selectedDateIndex = index;
-          // Auto-select the first bookable time for the newly chosen day.
-          _selectedTime = _firstAvailable(index);
+          // Auto-select the first bookable time for the newly chosen day and
+          // expand the period that contains it.
+          final first = _firstAvailable(index);
+          _selectedTime = first?.time;
+          _expandedPeriod = first?.period ?? -1;
         }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
@@ -580,10 +615,12 @@ class _DeliveryTimeSelectionScreenState
 
   // ── Delivery-time chips (dynamic, future-only) ─────────────────────────────
 
-  Widget _buildTimeChips() {
-    final slots = _currentSlots;
+  // Period accordion: each period is a tappable header that expands to reveal
+  // only its own 30-minute slots. Times stay hidden until a period is selected.
+  Widget _buildPeriodList() {
+    final periods = _visiblePeriods(_selectedDateIndex);
 
-    if (slots.isEmpty) {
+    if (periods.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.l,
@@ -608,10 +645,137 @@ class _DeliveryTimeSelectionScreenState
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: slots.map(_buildTimeChip).toList(),
+      child: Column(
+        children: periods.map(_buildPeriodCard).toList(),
+      ),
+    );
+  }
+
+  Widget _buildPeriodCard(int periodIndex) {
+    final p = _periods[periodIndex];
+    final slots = _slotsForPeriod(_selectedDateIndex, periodIndex);
+    final bool isExpanded = _expandedPeriod == periodIndex;
+    final bool holdsSelected =
+        _selectedTime != null &&
+        _periodIndexOf(_selectedTime!) == periodIndex &&
+        slots.any((s) => s.isAtSameMomentAs(_selectedTime!));
+    final bool highlight = isExpanded || holdsSelected;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: highlight
+            ? _kOrange.withOpacity(0.08)
+            : Colors.white.withOpacity(0.04),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: highlight ? _kOrange : Colors.white.withOpacity(0.10),
+          width: highlight ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        children: [
+          // ── Period header ──────────────────────────────────────────────
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(
+                () => _expandedPeriod = isExpanded ? -1 : periodIndex,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: highlight
+                            ? _kOrange.withOpacity(0.20)
+                            : Colors.white.withOpacity(0.06),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        p['icon'] as IconData,
+                        color: highlight ? _kOrange : Colors.white70,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                '${p['emoji']}  ${p['name']}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (holdsSelected) ...[
+                                const SizedBox(width: 8),
+                                const Icon(
+                                  Icons.check_circle,
+                                  color: _kOrange,
+                                  size: 16,
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _periodRange(periodIndex),
+                            style: const TextStyle(
+                              color: Colors.white54,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    AnimatedRotation(
+                      turns: isExpanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: Icon(
+                        Icons.keyboard_arrow_down,
+                        color: highlight ? _kOrange : Colors.white54,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // ── Expanding slot grid ────────────────────────────────────────
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: AnimatedOpacity(
+              opacity: isExpanded ? 1 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: isExpanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: slots.map(_buildTimeChip).toList(),
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ),
+        ],
       ),
     );
   }
