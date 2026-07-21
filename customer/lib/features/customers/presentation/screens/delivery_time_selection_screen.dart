@@ -19,17 +19,108 @@ class DeliveryTimeSelectionScreen extends StatefulWidget {
 
 class _DeliveryTimeSelectionScreenState
     extends State<DeliveryTimeSelectionScreen> {
-  int _selectedDateIndex = 0;
-  int _selectedSlotIndex = 0;
+  // ── Time-slot configuration ────────────────────────────────────────────────
+  static const int _slotIntervalMinutes = 30; // configurable slot spacing
+  static const int _dayStartHour = 6; // first slot of the day (06:00)
+  static const int _dayEndHour = 23; // last slot at 23:30 (before midnight)
+  // Per-slot booking capacity. When a slot's booked count reaches this it is
+  // shown as "Fully Booked" and disabled. Booked counts are keyed by an
+  // ISO-ish slot key so this can be populated from the backend later.
+  static const int _slotCapacity = 10;
+  final Map<String, int> _bookedCounts = <String, int>{};
 
-  // Hardcoded, never null
+  int _selectedDateIndex = 0; // 0 = Today, 1 = Tomorrow
+  DateTime? _selectedTime; // the chosen delivery time
+
+  // Express is the only delivery option and is always selected.
+  final TimeSlotModel _express = TimeSlotModel.slots.firstWhere(
+    (s) => s.isExpress,
+    orElse: () => TimeSlotModel.slots.first,
+  );
+
   final List<String> _dateLabels = const <String>['Today', 'Tomorrow'];
 
-  List<TimeSlotModel> get _availableSlots => _selectedDateIndex == 1
-      ? TimeSlotModel.slots
-            .where((slot) => !slot.isExpress)
-            .toList(growable: false)
-      : TimeSlotModel.slots;
+  String _slotKey(DateTime t) =>
+      '${t.year}-${t.month}-${t.day}-${t.hour}-${t.minute}';
+
+  bool _isFullyBooked(DateTime t) =>
+      (_bookedCounts[_slotKey(t)] ?? 0) >= _slotCapacity;
+
+  // Generates the day's selectable slots. For today, only times strictly in the
+  // future are returned (rounded up to the next interval).
+  List<DateTime> _slotsForDay(int dayIndex) {
+    final now = DateTime.now();
+    final base = DateTime(now.year, now.month, now.day).add(
+      Duration(days: dayIndex),
+    );
+
+    DateTime cursor = DateTime(base.year, base.month, base.day, _dayStartHour);
+    final DateTime end = DateTime(
+      base.year,
+      base.month,
+      base.day,
+      _dayEndHour,
+      30,
+    );
+
+    if (dayIndex == 0) {
+      // Start from the next interval boundary after "now".
+      final minutesPastHour = now.minute;
+      final roundedMinute =
+          ((minutesPastHour ~/ _slotIntervalMinutes) + 1) *
+          _slotIntervalMinutes;
+      DateTime firstFuture = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        now.hour,
+      ).add(Duration(minutes: roundedMinute));
+      if (firstFuture.isAfter(cursor)) cursor = firstFuture;
+    }
+
+    final slots = <DateTime>[];
+    while (!cursor.isAfter(end)) {
+      slots.add(cursor);
+      cursor = cursor.add(const Duration(minutes: _slotIntervalMinutes));
+    }
+    return slots;
+  }
+
+  List<DateTime> get _currentSlots => _slotsForDay(_selectedDateIndex);
+
+  // 12-hour clock label, e.g. "10:30 AM".
+  String _fmtTime(DateTime t) {
+    final hour12 = t.hour == 0 ? 12 : (t.hour > 12 ? t.hour - 12 : t.hour);
+    final minute = t.minute.toString().padLeft(2, '0');
+    final period = t.hour >= 12 ? 'PM' : 'AM';
+    return '$hour12:$minute $period';
+  }
+
+  // Picks the first bookable slot for the given day, or null if none.
+  DateTime? _firstAvailable(int dayIndex) {
+    for (final t in _slotsForDay(dayIndex)) {
+      if (!_isFullyBooked(t)) return t;
+    }
+    return null;
+  }
+
+  // Chooses today's first slot; if today is exhausted, switches to tomorrow.
+  void _initTimes() {
+    final todayFirst = _firstAvailable(0);
+    if (todayFirst != null) {
+      _selectedDateIndex = 0;
+      _selectedTime = todayFirst;
+    } else {
+      _selectedDateIndex = 1;
+      _selectedTime = _firstAvailable(1);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _initTimes();
+  }
 
   // Safe, typed fields extracted from route args
   Map<String, dynamic> _args = <String, dynamic>{};
@@ -193,8 +284,10 @@ class _DeliveryTimeSelectionScreenState
                     _buildSectionHeader(Icons.calendar_today, 'Select Date'),
                     _buildDateSelector(),
                     const SizedBox(height: AppSpacing.s),
-                    _buildSectionHeader(Icons.schedule, 'Select Time Slot'),
-                    _buildSlotList(),
+                    _buildSectionHeader(Icons.bolt, 'Delivery Option'),
+                    _buildExpressCard(),
+                    _buildSectionHeader(Icons.schedule, 'Select Delivery Time'),
+                    _buildTimeChips(),
                     _buildOrderSummaryCard(),
                     const SizedBox(height: 32),
                   ],
@@ -351,7 +444,8 @@ class _DeliveryTimeSelectionScreenState
       child: GestureDetector(
         onTap: () => setState(() {
           _selectedDateIndex = index;
-          _selectedSlotIndex = 0;
+          // Auto-select the first bookable time for the newly chosen day.
+          _selectedTime = _firstAvailable(index);
         }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
@@ -371,7 +465,7 @@ class _DeliveryTimeSelectionScreenState
           ),
           child: Center(
             child: Text(
-              (label ?? '').toString(),
+              label,
               style: TextStyle(
                 color: isSelected ? Colors.white : Colors.white54,
                 fontWeight: FontWeight.w600,
@@ -384,50 +478,24 @@ class _DeliveryTimeSelectionScreenState
     );
   }
 
-  // ── Slot cards ───────────────────────────────────────────────────────────
+  // ── Express card (single, always-selected delivery option) ─────────────────
 
-  Widget _buildSlotList() {
-    final slots = _availableSlots;
+  Widget _buildExpressCard() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
-      child: Column(
-        children: List.generate(
-          slots.length,
-          (i) => _buildSlotCard(i, slots[i]),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSlotCard(int index, TimeSlotModel slot) {
-    final bool isSelected = _selectedSlotIndex == index;
-    final Color accent = slot.isExpress ? _kOrange : AppColors.primary;
-
-    return GestureDetector(
-      onTap: () => setState(() => _selectedSlotIndex = index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-        margin: const EdgeInsets.only(bottom: 12),
+      child: Container(
         padding: const EdgeInsets.all(AppSpacing.l),
         decoration: BoxDecoration(
-          color: isSelected
-              ? accent.withOpacity(0.08)
-              : Colors.white.withOpacity(0.04),
+          color: _kOrange.withOpacity(0.08),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? accent : Colors.white.withOpacity(0.1),
-            width: isSelected ? 2 : 1,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: accent.withOpacity(0.18),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
-              : null,
+          border: Border.all(color: _kOrange, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: _kOrange.withOpacity(0.18),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Row(
           children: [
@@ -435,16 +503,10 @@ class _DeliveryTimeSelectionScreenState
               width: 46,
               height: 46,
               decoration: BoxDecoration(
-                color: isSelected
-                    ? accent.withOpacity(0.18)
-                    : Colors.white.withOpacity(0.07),
+                color: _kOrange.withOpacity(0.18),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(
-                slot.icon,
-                color: isSelected ? accent : Colors.white60,
-                size: 22,
-              ),
+              child: const Icon(Icons.bolt, color: _kOrange, size: 22),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -453,72 +515,62 @@ class _DeliveryTimeSelectionScreenState
                 children: [
                   Row(
                     children: [
-                      Text(
-                        (slot.label ?? '').toString(),
-                        style: const TextStyle(
+                      const Text(
+                        'Express',
+                        style: TextStyle(
                           color: Colors.white,
-                          fontSize: 15,
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      if (slot.tag != null) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _kOrange,
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: Text(
-                            (slot.tag ?? '').toString(),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _kOrange,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'FASTEST',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.3,
                           ),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    (slot.timeRange ?? '').toString(),
-                    style: const TextStyle(
-                      color: Colors.white54,
-                      fontSize: 12.5,
-                    ),
+                    _express.timeRange,
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                 ],
               ),
             ),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
+            // Always selected radio.
+            Container(
               width: 22,
               height: 22,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: isSelected ? accent : Colors.white30,
-                  width: 2,
+                border: Border.all(color: _kOrange, width: 2),
+              ),
+              child: Center(
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _kOrange,
+                  ),
                 ),
               ),
-              child: isSelected
-                  ? Center(
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: accent,
-                        ),
-                      ),
-                    )
-                  : null,
             ),
           ],
         ),
@@ -526,19 +578,120 @@ class _DeliveryTimeSelectionScreenState
     );
   }
 
+  // ── Delivery-time chips (dynamic, future-only) ─────────────────────────────
+
+  Widget _buildTimeChips() {
+    final slots = _currentSlots;
+
+    if (slots.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.l,
+          vertical: AppSpacing.m,
+        ),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppSpacing.l),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.04),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white.withOpacity(0.08)),
+          ),
+          child: const Text(
+            'No delivery times left for this day. Please choose Tomorrow.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white54, fontSize: 13),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: slots.map(_buildTimeChip).toList(),
+      ),
+    );
+  }
+
+  Widget _buildTimeChip(DateTime time) {
+    final bool fullyBooked = _isFullyBooked(time);
+    final bool isSelected =
+        _selectedTime != null && _selectedTime!.isAtSameMomentAs(time);
+    final String label = _fmtTime(time);
+
+    return GestureDetector(
+      onTap: fullyBooked
+          ? null
+          : () => setState(() => _selectedTime = time),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        decoration: BoxDecoration(
+          color: fullyBooked
+              ? Colors.white.withOpacity(0.03)
+              : isSelected
+              ? _kOrange
+              : Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: fullyBooked
+                ? Colors.white.withOpacity(0.06)
+                : isSelected
+                ? _kOrange
+                : Colors.white.withOpacity(0.12),
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: fullyBooked
+                    ? Colors.white24
+                    : isSelected
+                    ? Colors.white
+                    : Colors.white70,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                decoration: fullyBooked
+                    ? TextDecoration.lineThrough
+                    : TextDecoration.none,
+              ),
+            ),
+            if (fullyBooked)
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Text(
+                  'Fully Booked',
+                  style: TextStyle(
+                    color: Colors.redAccent,
+                    fontSize: 9,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+
   // ── Order Summary card ───────────────────────────────────────────────────
 
   Widget _buildOrderSummaryCard() {
-    final slots = _availableSlots;
     final String dateLabel =
         (_selectedDateIndex >= 0 && _selectedDateIndex < _dateLabels.length)
         ? _dateLabels[_selectedDateIndex]
         : 'Today';
-
-    final TimeSlotModel? slot =
-        (_selectedSlotIndex >= 0 && _selectedSlotIndex < slots.length)
-        ? slots[_selectedSlotIndex]
-        : null;
+    final String timeLabel = _selectedTime != null
+        ? _fmtTime(_selectedTime!)
+        : 'No time available';
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -588,14 +741,13 @@ class _DeliveryTimeSelectionScreenState
             _summaryRow(
               icon: Icons.calendar_today,
               label: 'Delivery Date',
-              value: (dateLabel ?? '').toString(),
+              value: dateLabel,
             ),
             const SizedBox(height: 8),
             _summaryRow(
-              icon: Icons.schedule,
-              label: 'Time Slot',
-              value:
-                  '${(slot?.label ?? '').toString()}  •  ${(slot?.timeRange ?? '').toString()}',
+              icon: Icons.bolt,
+              label: 'Delivery',
+              value: 'Express  •  $timeLabel',
               valueColor: _kOrange,
             ),
             const SizedBox(height: 8),
@@ -672,29 +824,30 @@ class _DeliveryTimeSelectionScreenState
             width: double.infinity,
             height: 54,
             child: ElevatedButton(
-              onPressed: () {
-                // Attach selected scheduling data to args before navigating
-                final scheduledArgs = Map<String, dynamic>.from(_args);
-                final slots = _availableSlots;
-                final dateLabel =
-                    (_selectedDateIndex >= 0 &&
-                        _selectedDateIndex < _dateLabels.length)
-                    ? _dateLabels[_selectedDateIndex]
-                    : 'Today';
-                final slot =
-                    (_selectedSlotIndex >= 0 &&
-                        _selectedSlotIndex < slots.length)
-                    ? slots[_selectedSlotIndex]
-                    : slots.first;
-                scheduledArgs['delivery_date'] = dateLabel;
-                scheduledArgs['delivery_slot'] = slot.label;
-                scheduledArgs['delivery_time_range'] = slot.timeRange;
-                Navigator.pushNamed(
-                  context,
-                  AppRoutes.deliveryLocationChoice,
-                  arguments: scheduledArgs,
-                );
-              },
+              onPressed: _selectedTime == null
+                  ? null
+                  : () {
+                      // Attach selected scheduling data to args before navigating.
+                      final scheduledArgs = Map<String, dynamic>.from(_args);
+                      final dateLabel =
+                          (_selectedDateIndex >= 0 &&
+                              _selectedDateIndex < _dateLabels.length)
+                          ? _dateLabels[_selectedDateIndex]
+                          : 'Today';
+                      final timeLabel = _fmtTime(_selectedTime!);
+                      scheduledArgs['delivery_date'] = dateLabel;
+                      scheduledArgs['delivery_slot'] = 'Express';
+                      scheduledArgs['delivery_time'] = timeLabel;
+                      scheduledArgs['delivery_time_iso'] = _selectedTime!
+                          .toIso8601String();
+                      scheduledArgs['delivery_time_range'] =
+                          '$dateLabel, $timeLabel';
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.deliveryLocationChoice,
+                        arguments: scheduledArgs,
+                      );
+                    },
               style: ElevatedButton.styleFrom(
                 backgroundColor: _kOrange,
                 shape: RoundedRectangleBorder(

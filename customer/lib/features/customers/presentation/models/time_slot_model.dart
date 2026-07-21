@@ -17,6 +17,9 @@ class TimeSlotModel {
     this.isExpress = false,
   });
 
+  // Express is the only delivery option. The predefined Morning/Afternoon/
+  // Evening/Midnight slots were removed — delivery times are now generated
+  // dynamically from the device clock in the Delivery Schedule screen.
   static const List<TimeSlotModel> slots = [
     TimeSlotModel(
       id: 'express',
@@ -25,30 +28,6 @@ class TimeSlotModel {
       icon: Icons.bolt,
       tag: 'FASTEST',
       isExpress: true,
-    ),
-    TimeSlotModel(
-      id: 'morning',
-      label: 'Morning',
-      timeRange: '6:00 AM - 12:00 PM',
-      icon: Icons.light_mode,
-    ),
-    TimeSlotModel(
-      id: 'afternoon',
-      label: 'Afternoon',
-      timeRange: '12:00 PM - 6:00 PM',
-      icon: Icons.wb_sunny,
-    ),
-    TimeSlotModel(
-      id: 'evening',
-      label: 'Evening',
-      timeRange: '6:00 PM - 12:00 AM',
-      icon: Icons.bedtime,
-    ),
-    TimeSlotModel(
-      id: 'midnight',
-      label: 'Midnight',
-      timeRange: '12:00 AM - 6:00 AM',
-      icon: Icons.nightlight_round,
     ),
   ];
 }
