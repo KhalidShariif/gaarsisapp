@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const CustomerController = require('../controllers/customerController');
+const CheckoutController = require('../controllers/checkoutController');
 const CustomerCarWashController = require('../controllers/customerCarWashController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 
@@ -47,6 +48,11 @@ router.delete('/vendors/:vendorId/favorite', CustomerController.unfavoriteVendor
 router.get('/vendors/:vendorId/products', CustomerController.getProductsByVendor);
 router.get('/orders', CustomerController.getOrders);
 router.post('/orders', CustomerController.createOrder);
+
+// Async checkout: start returns immediately, the app polls for the real result.
+router.post('/checkout', CheckoutController.start);
+router.get('/checkout/:reference', CheckoutController.status);
+router.patch('/checkout/:reference/cancel', CheckoutController.cancel);
 router.post('/orders/:id/review', CustomerController.createOrderReview);
 router.get('/deliveries/:id/tracking', CustomerController.getDeliveryTracking);
 router.get('/orders/:id/tracking', CustomerController.getOrderTracking);

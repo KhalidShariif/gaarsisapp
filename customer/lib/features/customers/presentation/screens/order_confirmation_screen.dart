@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:deliveryapp/core/theme/theme_provider.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
+import '../widgets/checkout_progress.dart';
 import '../../../../shared/widgets/custom_button.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
@@ -31,8 +32,205 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   String _newCheckoutRequestId() =>
       'checkout-${DateTime.now().microsecondsSinceEpoch}';
 
+  // ─── Async checkout state ──────────────────────────────────────────────────
+  CheckoutStage _stage = CheckoutStage.sending;
+  String? _stageFailReason;
+  String? _activeCheckoutRef;
+  Timer? _pollTimer;
+  bool _pollInFlight = false;
+
+  /// Starts a checkout and polls until the server reports a terminal status.
+  ///
+  /// The reference is reused across retries of the SAME attempt, so a double tap
+  /// or a resent request resolves to the existing checkout rather than starting
+  /// a second payment.
+  Future<void> _runAsyncCheckout(Map<String, dynamic> payload) async {
+    final String reference =
+        _activeCheckoutRef ?? payload['checkout_request_id'].toString();
+    _activeCheckoutRef = reference;
+    payload['checkout_request_id'] = reference;
+
+    if (!mounted) return;
+    setState(() {
+      _stage = CheckoutStage.sending;
+      _stageFailReason = null;
+    });
+
+    try {
+      final response = await ApiService.post('/customer/checkout', payload);
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+
+      if (response.statusCode != 202 && response.statusCode != 200) {
+        _finishWithFailure(
+          CheckoutStage.failed,
+          body['message']?.toString() ?? 'Could not start the payment.',
+        );
+        return;
+      }
+      // An already-terminal duplicate (e.g. the user retried a finished
+      // checkout) is handled immediately without polling.
+      if (body['terminal'] == true) {
+        await _applyCheckoutState(body);
+        return;
+      }
+    } catch (e) {
+      // Losing the network while STARTING means nothing was charged.
+      _finishWithFailure(
+        CheckoutStage.failed,
+        'We could not reach the server. Please check your connection and try again.',
+      );
+      return;
+    }
+
+    _startPolling(reference);
+  }
+
+  void _startPolling(String reference) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_pollInFlight) return; // never overlap requests
+      _pollInFlight = true;
+      try {
+        final res = await ApiService.get('/customer/checkout/$reference');
+        if (!mounted) {
+          timer.cancel();
+          return;
+        }
+        if (res.statusCode == 200) {
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          final done = await _applyCheckoutState(body);
+          if (done) timer.cancel();
+        }
+        // A transient non-200 is ignored: the server-side timeout is the
+        // authority on when to give up, so a dropped poll never loses the order.
+      } catch (_) {
+        // Connectivity blip mid-payment — keep polling; the payment continues
+        // server-side regardless of this device.
+      } finally {
+        _pollInFlight = false;
+      }
+    });
+  }
+
+  /// Applies a status payload. Returns true when polling should stop.
+  Future<bool> _applyCheckoutState(Map<String, dynamic> body) async {
+    final stage = checkoutStageFrom(body['stage']?.toString());
+    final status = body['status']?.toString();
+
+    if (mounted) setState(() => _stage = stage);
+
+    if (status == 'completed') {
+      _pollTimer?.cancel();
+      await CartService.clearCart();
+      final order = body['order'] as Map<String, dynamic>?;
+      if (!mounted) return true;
+      setState(() {
+        _isProcessing = false;
+        _isOrderCreated = true;
+        _createdOrderId = body['order_id'];
+        _successBannerMessage = 'Payment successful';
+        _stage = CheckoutStage.completed;
+        _lastOrderSummary = order;
+      });
+      return true;
+    }
+
+    if (status == 'failed' || status == 'cancelled') {
+      _finishWithFailure(
+        stage,
+        body['fail_reason']?.toString() ?? 'The payment did not complete.',
+      );
+      return true;
+    }
+    return false;
+  }
+
+  void _finishWithFailure(CheckoutStage stage, String reason) {
+    _pollTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _stage = stage;
+      _stageFailReason = reason;
+      // Stay on the progress view so Retry / Check status are reachable — the
+      // old flow dropped a modal and left the customer with nowhere to go.
+      _isProcessing = true;
+    });
+  }
+
+  /// Re-checks a checkout the customer was unsure about (used by "Check payment
+  /// status" after a timeout).
+  Future<void> _recheckCheckout() async {
+    final reference = _activeCheckoutRef;
+    if (reference == null) return;
+    setState(() {
+      _stage = CheckoutStage.verifying;
+      _stageFailReason = null;
+    });
+    try {
+      final res = await ApiService.get('/customer/checkout/$reference');
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final done = await _applyCheckoutState(body);
+        if (!done) _startPolling(reference);
+        return;
+      }
+    } catch (_) {/* fall through */}
+    _finishWithFailure(
+      CheckoutStage.timedOut,
+      'We still could not confirm this payment. Check Order History in a moment.',
+    );
+  }
+
+  /// Fresh attempt with a NEW reference — only offered when nothing was charged,
+  /// so a retry can never double-charge an approved payment.
+  Future<void> _retryCheckout() async {
+    final args = _lastCheckoutArgs;
+    if (args == null) {
+      setState(() => _isProcessing = false);
+      return;
+    }
+    _activeCheckoutRef = null;
+    setState(() => _stageFailReason = null);
+    await _confirmAndPlaceOrder(args);
+  }
+
+  Map<String, dynamic>? _lastCheckoutArgs;
+
+  Map<String, dynamic>? _lastOrderSummary;
+
+  Widget _receiptRow(String label, String value, Color labelColor, Color valueColor,
+      {bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: labelColor, fontSize: 13)),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: valueColor,
+                fontSize: 13.5,
+                fontWeight: bold ? FontWeight.bold : FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _successRedirectTimer?.cancel();
     super.dispose();
   }
@@ -506,6 +704,11 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   }
 
   Future<void> _confirmAndPlaceOrder(Map<String, dynamic> args) async {
+    // Re-entrancy guard: a second tap (or a fast double tap) can never start a
+    // second checkout. Combined with the server-side idempotency key this makes
+    // duplicate orders impossible even if the UI is bypassed.
+    if (_isProcessing || _isOrderCreated) return;
+    _lastCheckoutArgs = args; // remembered so Retry can re-run the same order
     _cancelSuccessRedirect();
     setState(() {
       _isProcessing = true;
@@ -562,92 +765,11 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       };
 
       if (isOnlinePayment) {
-        final response = await ApiService.post(
-          '/payment/hurmood/create',
-          payload,
-        );
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          final resBody = jsonDecode(response.body);
-          final transactionId = resBody['transactionId'];
-
-          setState(() {
-            _processingStep =
-                'Waiting for payment approval...\nPlease check your phone and tap Approve/OK.';
-          });
-
-          int pollCount = 0;
-          const maxPolls = 24; // ~1 minute max (2.5 seconds * 24)
-          Timer.periodic(const Duration(milliseconds: 2500), (timer) async {
-            pollCount++;
-            if (!mounted) {
-              timer.cancel();
-              return;
-            }
-
-            if (pollCount > maxPolls) {
-              timer.cancel();
-              setState(() => _isProcessing = false);
-              _showPaymentInfoDialog(
-                'Payment still processing',
-                'If you already approved the payment, it may still complete in the background. Please check Orders History or wait for the notification.',
-              );
-              return;
-            }
-
-            try {
-              final statusRes = await ApiService.get(
-                '/payment/status/$transactionId',
-              );
-              if (!mounted) {
-                timer.cancel();
-                return;
-              }
-
-              if (statusRes.statusCode == 200) {
-                final statusBody = jsonDecode(statusRes.body);
-                final status = statusBody['status']?.toString().toUpperCase();
-                final orderId = statusBody['orderId'];
-
-                if (status == 'SUCCESS') {
-                  timer.cancel();
-                  await CartService.clearCart();
-                  setState(() {
-                    _isProcessing = false;
-                    _isOrderCreated = true;
-                    _createdOrderId = orderId;
-                  });
-                  final successMessage = isOnlinePayment
-                      ? 'Payment successful. Your order has been placed.'
-                      : 'Order placed successfully.';
-                  if (isOnlinePayment) {
-                    _scheduleHomeRedirect(message: successMessage);
-                  } else {
-                    _successBannerMessage = successMessage;
-                  }
-                } else if (status == 'FAILED' || status == 'CANCELLED') {
-                  timer.cancel();
-                  setState(() => _isProcessing = false);
-                  _showPaymentErrorDialog(
-                    'Payment was declined or cancelled. Please try again.',
-                  );
-                }
-              }
-            } catch (e) {
-              debugPrint('Error polling status: $e');
-            }
-          });
-        } else {
-          String errMsg = 'Failed to initiate payment. Please try again.';
-          try {
-            final resBody = jsonDecode(response.body);
-            if (resBody['message'] != null) {
-              errMsg = resBody['message'];
-            }
-          } catch (_) {}
-          setState(() => _isProcessing = false);
-          _showPaymentErrorDialog(errMsg);
-        }
+        // Async checkout: the server answers immediately with a reference and
+        // we poll for the real result. Previously this request blocked for up to
+        // 30s server-side while the app gave up at 15s, so a payment the customer
+        // had already approved surfaced as "Payment still processing".
+        await _runAsyncCheckout(payload);
       } else {
         // Fallback cash payment path - create order immediately
         final response = await ApiService.post('/customer/orders', payload);
@@ -712,44 +834,23 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     if (_isProcessing) {
       return Scaffold(
         backgroundColor: bgColor,
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 140,
-                height: 140,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withAlpha(20),
-                  shape: BoxShape.circle,
-                ),
-                child: const CircularProgressIndicator(
-                  strokeWidth: 4,
-                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xxl),
-              Text(
-                'Processing Order',
-                style: TextStyle(
-                  color: textPrimary,
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 8),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Text(
-                  _processingStep,
-                  key: ValueKey<String>(_processingStep),
-                  style: TextStyle(color: textSecondary, fontSize: 15),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
-          ),
+        // A live checklist instead of an indefinite spinner: the customer can
+        // see which step they are on, and a failure leaves them with actions
+        // rather than a dead-end modal.
+        body: CheckoutProgressView(
+          stage: _stage,
+          failReason: _stageFailReason,
+          // Only offer a fresh attempt when nothing could have been charged.
+          canRetry: _stage == CheckoutStage.failed || _stage == CheckoutStage.cancelled,
+          onRetry: _retryCheckout,
+          onCheckStatus: _activeCheckoutRef == null ? null : _recheckCheckout,
+          onCancel: () {
+            _pollTimer?.cancel();
+            setState(() {
+              _isProcessing = false;
+              _stageFailReason = null;
+            });
+          },
         ),
       );
     }
@@ -1168,7 +1269,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                 ),
                 child: CustomButton(
                   text: 'Confirm & Place Order',
-                  onPressed: () => _confirmAndPlaceOrder(args),
+                  onPressed: _isProcessing ? null : () => _confirmAndPlaceOrder(args),
                   icon: const Icon(
                     Icons.check_circle_outline,
                     color: Colors.white,
@@ -1257,6 +1358,42 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+
+              // Receipt: the confirmed figures the server returned, so the
+              // customer sees exactly what was charged and by whom.
+              if (_lastOrderSummary != null) ...[
+                const SizedBox(height: AppSpacing.l),
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.l),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.surfaceDark : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderCol.withAlpha(76)),
+                  ),
+                  child: Column(
+                    children: [
+                      _receiptRow('Payment', 'Successful', textSecondary,
+                          AppColors.success, bold: true),
+                      _receiptRow('Order ID', '#${orderId ?? '—'}', textSecondary, textPrimary),
+                      if (_lastOrderSummary!['vendor_name'] != null)
+                        _receiptRow('Vendor', '${_lastOrderSummary!['vendor_name']}',
+                            textSecondary, textPrimary),
+                      _receiptRow(
+                        'Amount paid',
+                        '\$${(_lastOrderSummary!['total_amount'] ?? 0).toStringAsFixed(2)}',
+                        textSecondary, textPrimary, bold: true,
+                      ),
+                      if (_lastOrderSummary!['payment_method'] != null)
+                        _receiptRow('Payment method',
+                            '${_lastOrderSummary!['payment_method']}'.toUpperCase(),
+                            textSecondary, textPrimary),
+                      if (_lastOrderSummary!['delivery_otp'] != null)
+                        _receiptRow('Delivery code', '${_lastOrderSummary!['delivery_otp']}',
+                            textSecondary, textPrimary, bold: true),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 'Your order is being processed and will be delivered shortly to your location.',
