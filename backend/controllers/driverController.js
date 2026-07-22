@@ -1300,6 +1300,46 @@ class DriverController {
       return res.status(500).json({ success: false, message: 'Failed to fetch pending offers.' });
     }
   }
+
+  /**
+   * POST /driver/heartbeat
+   * Updates last_seen_at and ensures driver is marked online
+   */
+  static async heartbeat(req, res) {
+    const driverId = req.user?.driver_id;
+    if (!driverId) {
+      return res.status(401).json({ success: false, message: 'Driver identity not found in token.' });
+    }
+
+    try {
+      const DriverModel = require('../models/driverModel');
+      await DriverModel.heartbeat(driverId);
+      return res.json({
+        success: true,
+        message: 'Driver online status updated',
+      });
+    } catch (error) {
+      console.error('[HEARTBEAT] error:', error);
+      return res.status(500).json({ success: false, message: 'Failed to update heartbeat.' });
+    }
+  }
+
+  /**
+   * POST /driver/logout
+   * Marks driver offline
+   */
+  static async logout(req, res) {
+    const driverId = req.user?.driver_id;
+    if (driverId) {
+      try {
+        const DriverModel = require('../models/driverModel');
+        await DriverModel.markOffline(driverId);
+      } catch (err) {
+        console.error('[LOGOUT] error:', err);
+      }
+    }
+    return res.json({ success: true, message: 'Logged out successfully' });
+  }
 }
 
 module.exports = DriverController;

@@ -47,4 +47,8 @@ router.patch('/online-status', DriverController.toggleOnlineStatus);
 router.get('/offers/pending', DriverController.getPendingOffers);
 router.patch('/offers/:offerId/respond', DriverController.respondToOffer);
 
+// ─── Presence & Heartbeat routes ────────────────────────────────────────────
+router.post('/heartbeat', DriverController.heartbeat);
+router.post('/logout', DriverController.logout);
+
 module.exports = router;

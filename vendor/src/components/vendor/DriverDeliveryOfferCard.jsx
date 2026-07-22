@@ -124,7 +124,10 @@ const DriverDeliveryOfferCard = ({
         if (onRefreshOrder) onRefreshOrder();
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to send delivery offer.');
+      const msg = err.response?.data?.message || 'Failed to send delivery offer.';
+      setError(msg);
+      setSelectedDriverId('');
+      await fetchAvailableDrivers();
     } finally {
       setSending(false);
     }
