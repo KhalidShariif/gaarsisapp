@@ -209,7 +209,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
               children: [
                 Row(
                   children: [
-                    WorkerAvatar(name: _workerName, size: 48, ring: true),
+                    WorkerAvatar(name: _workerName, imageUrl: _profile?['profile_image']?.toString(), size: 48, ring: true),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

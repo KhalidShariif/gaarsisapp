@@ -1,4 +1,7 @@
 const CarWashModel = require('../models/carWashModel');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const jwtSecret = require('../config/jwt');
 const {
   notifyCustomerStatus,
   notifyVendor,
@@ -20,6 +23,99 @@ const fail = (res, error, message) => {
 };
 
 class WorkerController {
+  // ─── Public: Car Wash Worker login ─────────────────────────────────────────
+  // Accepts email OR username. Only car_wash_worker accounts may authenticate
+  // here — admin/vendor accounts are explicitly rejected.
+  static async login(req, res) {
+    const identifier = String(req.body?.email || req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!identifier || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email (or username) and password are required.',
+      });
+    }
+
+    try {
+      const worker = await CarWashModel.findWorkerForLogin(identifier);
+
+      if (!worker) {
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid email/username or password.',
+        });
+      }
+
+      const passwordOk = worker.password_hash
+        ? await bcrypt.compare(password, worker.password_hash)
+        : false;
+
+      if (!passwordOk) {
+        return res.status(401).json({
+          success: false,
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid email/username or password.',
+        });
+      }
+
+      const isActive =
+        Number(worker.is_active) === 1 &&
+        String(worker.worker_status || 'active') === 'active';
+      if (!isActive) {
+        return res.status(403).json({
+          success: false,
+          code: 'WORKER_INACTIVE',
+          message: 'Your worker account is inactive. Please contact your vendor.',
+        });
+      }
+
+      if (Number(worker.login_enabled) === 0) {
+        return res.status(403).json({
+          success: false,
+          code: 'WORKER_LOGIN_DISABLED',
+          message: 'Login access for this account has been disabled. Please contact your vendor.',
+        });
+      }
+
+      const token = jwt.sign(
+        {
+          id: worker.id,
+          worker_id: worker.id,
+          vendor_id: worker.vendor_id,
+          role: 'car_wash_worker',
+        },
+        jwtSecret,
+        { expiresIn: '24h' }
+      );
+
+      await CarWashModel.recordWorkerLogin(worker.id);
+
+      return res.json({
+        success: true,
+        role: 'car_wash_worker',
+        token,
+        must_change_password: Boolean(worker.must_change_password),
+        worker: {
+          id: worker.id,
+          vendor_id: worker.vendor_id,
+          first_name: worker.first_name,
+          last_name: worker.last_name,
+          name: worker.name,
+          email: worker.email,
+          username: worker.username,
+          phone: worker.phone,
+          profile_image: worker.profile_image,
+          vendor_business_name: worker.vendor_business_name || worker.vendor_name || '',
+        },
+      });
+    } catch (error) {
+      console.error('[WORKER] login', error);
+      return res.status(500).json({ success: false, message: 'Login failed. Please try again.' });
+    }
+  }
+
   static async getProfile(req, res) {
     try {
       const profile = await CarWashModel.getWorkerProfile(getWorkerId(req));
@@ -114,7 +210,65 @@ class WorkerController {
       res.status(500).json({ success: false, message: 'Server error' });
     }
   }
+
+  static async toggleAvailability(req, res) {
+    try {
+      const status = String(req.body?.availability_status || req.body?.status || '').toLowerCase();
+      const result = await CarWashModel.updateWorkerAvailability(getWorkerId(req), status);
+      if (result.error) {
+        return res.status(400).json({ success: false, code: result.error, message: result.message });
+      }
+      res.json({ success: true, data: result });
+    } catch (error) {
+      console.error('[WORKER] toggleAvailability', error);
+      res.status(500).json({ success: false, message: 'Server error' });
+    }
+  }
+
+  static async updateProfile(req, res) {
+    try {
+      const updated = await CarWashModel.updateWorkerSelfProfile(getWorkerId(req), req.body);
+      if (updated.error) {
+        return res.status(400).json({ success: false, code: updated.error, message: updated.message });
+      }
+      res.json({ success: true, data: updated });
+    } catch (error) {
+      console.error('[WORKER] updateProfile', error);
+      res.status(500).json({ success: false, message: 'Server error' });
+    }
+  }
+
+  static async uploadProfileImage(req, res) {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ success: false, message: 'No image uploaded.' });
+      }
+      // The file was already content-verified (magic bytes) and written under a
+      // random name by secureUpload — we only persist its public path.
+      const imageUrl = `/uploads/worker-photos/${req.file.filename}`;
+      const result = await CarWashModel.setWorkerPhoto(getWorkerId(req), imageUrl);
+      if (result.error) {
+        return res.status(404).json({ success: false, message: result.message });
+      }
+      res.json({ success: true, message: 'Profile photo updated.', profile_image: imageUrl });
+    } catch (error) {
+      console.error('[WORKER] uploadProfileImage', error);
+      res.status(500).json({ success: false, message: 'Server error' });
+    }
+  }
+
+  static async getNotifications(req, res) {
+    try {
+      const list = await CarWashModel.getWorkerNotifications(getWorkerId(req));
+      res.json({ success: true, data: list });
+    } catch (error) {
+      console.error('[WORKER] getNotifications', error);
+      res.status(500).json({ success: false, message: 'Server error' });
+    }
+  }
 }
+
+
 
 // Bind the pipeline actions to concrete handlers.
 WorkerController.acceptJob = WorkerController._transition('accept');

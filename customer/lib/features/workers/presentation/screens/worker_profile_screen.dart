@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/routes/app_routes.dart';
@@ -19,6 +20,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   Map<String, dynamic>? _stats;
   bool _isLoading = true;
   bool _hasError = false;
+  bool _uploadingPhoto = false;
+  final ImagePicker _picker = ImagePicker();
 
   @override
   void initState() {
@@ -60,6 +63,71 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
     if (mounted) {
       Navigator.pushNamedAndRemoveUntil(context, AppRoutes.login, (route) => false);
     }
+  }
+
+  // ── Profile photo upload ──
+  void _showPhotoOptions() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(width: 40, height: 4, margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2))),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined, color: WorkerColors.blue),
+                title: const Text('Choose from gallery', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () { Navigator.pop(ctx); _pickAndUpload(ImageSource.gallery); },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_camera_outlined, color: WorkerColors.blue),
+                title: const Text('Take a photo', style: TextStyle(fontWeight: FontWeight.w600)),
+                onTap: () { Navigator.pop(ctx); _pickAndUpload(ImageSource.camera); },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUpload(ImageSource source) async {
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: source, maxWidth: 1024, maxHeight: 1024, imageQuality: 85);
+      if (image == null) return;
+      final bytes = await image.readAsBytes();
+
+      setState(() => _uploadingPhoto = true);
+      final res = await ApiService.uploadFileBytes(
+        '/worker/upload-profile-image', 'image', bytes, image.name);
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data['success'] == true) {
+        if (mounted) {
+          setState(() => _profile?['profile_image'] = data['profile_image']);
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Profile photo updated.'), backgroundColor: WorkerColors.green));
+        }
+      } else {
+        _snack(data['message']?.toString() ?? 'Could not upload the photo.', error: true);
+      }
+    } catch (_) {
+      _snack('Could not upload the photo.', error: true);
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
+
+  void _snack(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: error ? WorkerColors.rose : WorkerColors.green));
   }
 
   @override
@@ -104,7 +172,41 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 children: [
                   const Text('Profile', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 16),
-                  WorkerAvatar(name: name.isEmpty ? 'Worker' : name, size: 84, ring: true),
+                  // Tappable avatar with an edit badge → pick + upload a photo.
+                  GestureDetector(
+                    onTap: _uploadingPhoto ? null : _showPhotoOptions,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        WorkerAvatar(
+                          name: name.isEmpty ? 'Worker' : name,
+                          imageUrl: p['profile_image']?.toString(),
+                          size: 84, ring: true,
+                        ),
+                        if (_uploadingPhoto)
+                          Positioned.fill(
+                            child: Container(
+                              decoration: BoxDecoration(color: Colors.black.withOpacity(0.35), shape: BoxShape.circle),
+                              child: const Center(
+                                child: SizedBox(width: 22, height: 22,
+                                    child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)),
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          right: 0, bottom: 0,
+                          child: Container(
+                            width: 28, height: 28, alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: WorkerColors.green, shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                            child: const Icon(Icons.camera_alt, color: Colors.white, size: 14),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Text(name.isEmpty ? 'Worker' : name,
                       style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),

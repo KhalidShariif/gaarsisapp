@@ -123,7 +123,7 @@ const uploadStaticOptions = {
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; sandbox");
   },
 };
-for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos']) {
+for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos', 'worker-photos']) {
   app.use(
     `/uploads/${folder}`,
     express.static(path.join(__dirname, 'uploads', folder), uploadStaticOptions)

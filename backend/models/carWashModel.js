@@ -127,11 +127,26 @@ const validateWorkerInput = (data, { partial = false } = {}) => {
       errors.email = 'Enter a valid email address.';
     }
   }
+  if (!partial || given('skills')) {
+    let skillArr = [];
+    if (Array.isArray(data.skills)) skillArr = data.skills;
+    else if (typeof data.skills === 'string' && data.skills.trim()) {
+      try { skillArr = JSON.parse(data.skills); } catch { skillArr = []; }
+    }
+    if (!Array.isArray(skillArr) || skillArr.length === 0) {
+      errors.skills = 'At least one Car Wash service/skill must be selected.';
+    }
+  }
   if (given('worker_status') && !['active', 'inactive'].includes(String(data.worker_status))) {
     errors.worker_status = 'Worker status must be active or inactive.';
   }
   if (given('availability_status') && !['available', 'busy', 'offline'].includes(String(data.availability_status))) {
     errors.availability_status = 'Availability status must be available, busy, or offline.';
+  }
+  if (given('password') && String(data.password || '').trim()) {
+    if (String(data.password).trim().length < 6) {
+      errors.password = 'Password must be at least 6 characters long.';
+    }
   }
   return errors;
 };
@@ -688,8 +703,9 @@ const CarWashModel = {
     await ensureCarWashSchema();
     const [rows] = await db.query(
       `SELECT w.id, w.vendor_id, w.first_name, w.last_name, w.name, w.email, w.username,
-              w.phone, w.profile_image, w.worker_status, w.availability_status,
+              w.phone, w.profile_image, w.worker_status, w.availability_status, w.is_online,
               w.skills, w.rating, w.last_login, w.must_change_password, w.login_enabled,
+              (SELECT COUNT(*) FROM car_wash_bookings b WHERE b.worker_id = w.id AND b.status = 'completed') AS completed_jobs_count,
               v.business_name AS vendor_business_name, v.name AS vendor_name
        FROM car_wash_workers w
        JOIN vendors v ON v.id = w.vendor_id
@@ -698,6 +714,78 @@ const CarWashModel = {
     );
     return rows[0] || null;
   },
+
+  async updateWorkerAvailability(workerId, availabilityStatus) {
+    await ensureCarWashSchema();
+    const status = ['available', 'offline'].includes(availabilityStatus) ? availabilityStatus : 'available';
+    
+    if (status === 'offline') {
+      const [[busyOn]] = await db.query(
+        `SELECT COUNT(*) AS n FROM car_wash_bookings
+         WHERE worker_id = ? AND status IN (${OCCUPYING_STATUSES.map(() => '?').join(',')})`,
+        [workerId, ...OCCUPYING_STATUSES]
+      );
+      if (Number(busyOn.n) > 0) {
+        return modelError('busy_job', 'Cannot go offline while you have an active job in progress.');
+      }
+    }
+
+    const isOnline = status === 'available' ? 1 : 0;
+    await db.query(
+      'UPDATE car_wash_workers SET availability_status = ?, status = ?, is_online = ? WHERE id = ?',
+      [status, status, isOnline, workerId]
+    );
+    return { success: true, availability_status: status, is_online: isOnline };
+  },
+
+  async updateWorkerSelfProfile(workerId, data) {
+    await ensureCarWashSchema();
+    const [existingRows] = await db.query('SELECT * FROM car_wash_workers WHERE id = ?', [workerId]);
+    const existing = existingRows[0];
+    if (!existing) return modelError('not_found', 'Worker not found.');
+
+    const first_name = data.first_name !== undefined ? String(data.first_name).trim() : existing.first_name;
+    const last_name = data.last_name !== undefined ? String(data.last_name).trim() : existing.last_name;
+    const name = `${first_name} ${last_name}`.trim();
+    const phone = data.phone !== undefined ? String(data.phone).replace(/\D/g, '') : existing.phone;
+    const email = data.email !== undefined ? (String(data.email).trim() || null) : existing.email;
+
+    await db.query(
+      `UPDATE car_wash_workers SET name = ?, first_name = ?, last_name = ?, phone = ?, email = ?
+       WHERE id = ?`,
+      [name, first_name, last_name, phone, email, workerId]
+    );
+
+    return this.getWorkerProfile(workerId);
+  },
+
+  // Sets the worker's own profile photo (path already vetted by the upload layer).
+  async setWorkerPhoto(workerId, imagePath) {
+    await ensureCarWashSchema();
+    const [result] = await db.query(
+      'UPDATE car_wash_workers SET profile_image = ?, photo = ? WHERE id = ?',
+      [imagePath, imagePath, workerId]
+    );
+    if (result.affectedRows !== 1) return modelError('not_found', 'Worker not found.');
+    return { success: true, profile_image: imagePath };
+  },
+
+  async getWorkerNotifications(workerId) {
+    await ensureCarWashSchema();
+    const [rows] = await db.query(
+      `SELECT h.id, h.booking_id, h.from_status, h.status, h.actor_type, h.created_at,
+              b.booking_code, b.service_name, b.customer_name
+       FROM car_wash_booking_status_history h
+       JOIN car_wash_bookings b ON b.id = h.booking_id
+       WHERE b.worker_id = ?
+       ORDER BY h.created_at DESC
+       LIMIT 30`,
+      [workerId]
+    );
+    return rows;
+  },
+
+
 
   // Attaches the chosen add-ons to a set of booking rows (in place).
   async _attachBookingAddons(bookings) {

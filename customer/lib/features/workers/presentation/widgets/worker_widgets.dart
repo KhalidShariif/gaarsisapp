@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/utils/api_service.dart';
+
 // ─── Car Wash Worker design kit ───────────────────────────────────────────────
 // Reusable Flutter widgets + palette shared by every worker screen. Blue / white
 // / green, rounded cards, soft shadows — matching the provided mobile design.
@@ -155,31 +157,63 @@ List<String> workerParseSkills(dynamic skills) {
 }
 
 // ── Avatar ────────────────────────────────────────────────────────────────────
+// Turns a stored relative path like "/uploads/worker-photos/x.png" into a full
+// URL against the resolved API host (base URL minus its trailing "/api").
+String? workerPhotoUrl(String? path) {
+  final p = (path ?? '').trim();
+  if (p.isEmpty) return null;
+  if (p.startsWith('http://') || p.startsWith('https://')) return p;
+  final origin = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+  return '$origin$p';
+}
+
 class WorkerAvatar extends StatelessWidget {
   final String? name;
+  final String? imageUrl;
   final double size;
   final bool ring;
-  const WorkerAvatar({super.key, this.name, this.size = 44, this.ring = false});
+  const WorkerAvatar({super.key, this.name, this.imageUrl, this.size = 44, this.ring = false});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final url = workerPhotoUrl(imageUrl);
+    final initials = Container(
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: const Color(0xFFDBEAFE),
-        shape: BoxShape.circle,
-        border: ring ? Border.all(color: Colors.white.withOpacity(0.7), width: 2) : null,
-      ),
+      decoration: const BoxDecoration(color: Color(0xFFDBEAFE), shape: BoxShape.circle),
       child: Text(
         workerInitials(name),
-        style: TextStyle(
-          color: WorkerColors.blue,
-          fontWeight: FontWeight.w800,
-          fontSize: size * 0.36,
-        ),
+        style: TextStyle(color: WorkerColors.blue, fontWeight: FontWeight.w800, fontSize: size * 0.36),
       ),
+    );
+
+    Widget inner;
+    if (url == null) {
+      inner = initials;
+    } else {
+      inner = ClipOval(
+        child: Image.network(
+          url,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          // Show initials while loading and on any failure.
+          loadingBuilder: (context, child, progress) => progress == null ? child : initials,
+          errorBuilder: (context, error, stack) => initials,
+        ),
+      );
+    }
+
+    if (!ring) return inner;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white.withOpacity(0.7), width: 2),
+      ),
+      child: ClipOval(child: inner),
     );
   }
 }
