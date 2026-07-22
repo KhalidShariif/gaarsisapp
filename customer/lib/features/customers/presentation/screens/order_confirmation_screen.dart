@@ -117,12 +117,21 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   }
 
   /// Applies a status payload. Returns true when polling should stop.
+  ///
+  /// Handles all terminal states from the backend:
+  ///   status='completed'                     → success
+  ///   status='failed'  / stage='failed'      → payment rejected
+  ///   status='cancelled' / stage='cancelled' → customer cancelled
+  ///   stage='timed_out'                      → no confirmation in time
   Future<bool> _applyCheckoutState(Map<String, dynamic> body) async {
     final stage = checkoutStageFrom(body['stage']?.toString());
     final status = body['status']?.toString();
 
+    // Always update the displayed stage so the progress indicator matches
+    // the backend reality before we decide what to do next.
     if (mounted) setState(() => _stage = stage);
 
+    // ── Success ────────────────────────────────────────────────────────────
     if (status == 'completed') {
       _pollTimer?.cancel();
       await CartService.clearCart();
@@ -139,13 +148,26 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       return true;
     }
 
-    if (status == 'failed' || status == 'cancelled') {
-      _finishWithFailure(
-        stage,
-        body['fail_reason']?.toString() ?? 'The payment did not complete.',
-      );
+    // ── Failure / cancellation / timeout ───────────────────────────────────
+    // The backend uses status='failed' for rejected payments and status='cancelled'
+    // for customer-cancelled ones. Timeout sessions are marked stage='timed_out'
+    // (status='failed'). We also check the stage enum directly so that even if
+    // the status field changes, failure is never missed.
+    final isTerminalFailure =
+        status == 'failed' ||
+        status == 'cancelled' ||
+        stage == CheckoutStage.failed ||
+        stage == CheckoutStage.cancelled ||
+        stage == CheckoutStage.timedOut;
+
+    if (isTerminalFailure) {
+      final rawReason = body['fail_reason']?.toString() ??
+          body['message']?.toString() ??
+          'The payment did not complete.';
+      _finishWithFailure(stage, rawReason);
       return true;
     }
+
     return false;
   }
 
@@ -840,8 +862,15 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         body: CheckoutProgressView(
           stage: _stage,
           failReason: _stageFailReason,
-          // Only offer a fresh attempt when nothing could have been charged.
-          canRetry: _stage == CheckoutStage.failed || _stage == CheckoutStage.cancelled,
+          // Offer a fresh attempt only when we are certain nothing was charged:
+          // • failed   → payment was rejected by provider (safe to retry)
+          // • cancelled → customer declined on phone       (safe to retry)
+          // • timedOut  → no answer from provider          (safe to retry with new ref)
+          // We do NOT offer retry after verifying fails mid-processing to avoid
+          // potential double-charge if the callback arrives late.
+          canRetry: _stage == CheckoutStage.failed ||
+              _stage == CheckoutStage.cancelled ||
+              _stage == CheckoutStage.timedOut,
           onRetry: _retryCheckout,
           onCheckStatus: _activeCheckoutRef == null ? null : _recheckCheckout,
           onCancel: () {

@@ -49,8 +49,17 @@ class CarWashController {
 
   // ─── Services ─────────────────────────────────────────────────────────────
   static async listServices(req, res) {
-    try { res.json({ success: true, data: await CarWashModel.listServices(await resolveVendor(req)) }); }
-    catch (err) { fail(res, err); }
+    try {
+      const vendorId = await resolveVendor(req);
+      const activeOnly = String(req.query.active || '').toLowerCase() === 'true';
+      let services = await CarWashModel.listServices(vendorId);
+      if (activeOnly) {
+        services = services.filter(
+          (s) => String(s.status || 'active') === 'active' && (s.is_available === 1 || s.is_available === true)
+        );
+      }
+      res.json({ success: true, data: services });
+    } catch (err) { fail(res, err); }
   }
   static async createService(req, res) {
     try {
@@ -237,6 +246,27 @@ class CarWashController {
       res.json({ success: true, data });
     } catch (err) { fail(res, err); }
   }
+
+  // Single booking detail — vendor-scoped (another vendor's ID returns 404).
+  static async getBookingDetail(req, res) {
+    try {
+      const vendorId = await resolveVendor(req);
+      const bookingId = Number.parseInt(req.params.id, 10);
+      if (!Number.isInteger(bookingId) || bookingId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid booking ID.' });
+      }
+      // Re-use listBookings with an id filter so addons & history are loaded.
+      // The vendor_id = vendorId clause inside CarWashModel.listBookings ensures
+      // no cross-vendor leakage.
+      const all = await CarWashModel.listBookings(vendorId, {});
+      const booking = all.find((b) => String(b.id) === String(bookingId));
+      if (!booking) {
+        return res.status(404).json({ success: false, message: 'Booking not found.' });
+      }
+      res.json({ success: true, data: booking });
+    } catch (err) { fail(res, err); }
+  }
+
   static async createBooking(req, res) {
     try {
       const vendorId = await resolveVendor(req);

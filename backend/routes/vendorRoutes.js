@@ -59,6 +59,7 @@ router.post('/products', upload.single('image'), VendorController.createProduct)
 router.put('/products/:id', upload.single('image'), VendorController.updateProduct);
 router.delete('/products/:id', VendorController.deleteProduct);
 router.get('/orders', VendorController.getOrders);
+router.get('/orders/:id', VendorController.getOrderDetail);
 router.get('/stats', VendorController.getDashboardStats);
 router.get('/notifications', VendorController.getNotifications);
 router.patch('/notifications/:id/read', VendorController.markNotificationRead);
@@ -96,10 +97,16 @@ router.post('/upload-logo', uploadLogo.single('logo'), VendorController.uploadLo
 
 // Driver management
 router.get('/drivers', VendorController.getDrivers);
+router.get('/drivers/available', VendorController.getAvailableDrivers);
 router.post('/drivers', VendorController.createDriver);
 router.put('/drivers/:id', VendorController.updateDriver);
 router.post('/orders/:orderId/assign-driver', VendorController.assignDriver);
 router.get('/orders/:orderId/rejections', VendorController.getOrderRejections);
+
+// ─── Delivery Offer routes ──────────────────────────────────────────────────
+router.post('/orders/:orderId/send-offer', VendorController.sendDeliveryOffer);
+router.get('/orders/:orderId/offer', VendorController.getDeliveryOffer);
+
 router.get('/sales/summary', VendorController.getSalesSummary);
 router.get('/commissions', VendorController.getCommissions);
 router.get('/lpg-monitoring', VendorController.getLpgMonitoring);
@@ -148,6 +155,7 @@ router.patch('/car-wash/workers/:id/login-access', CarWashController.setWorkerLo
 router.delete('/car-wash/workers/:id', CarWashController.deleteWorker);
 
 router.get('/car-wash/bookings', CarWashController.listBookings);
+router.get('/car-wash/bookings/:id', CarWashController.getBookingDetail);
 router.post('/car-wash/bookings', CarWashController.createBooking);
 router.patch('/car-wash/bookings/:id/status', CarWashController.updateBookingStatus);
 

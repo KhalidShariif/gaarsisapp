@@ -95,12 +95,23 @@ class InitializationService {
         }
         return AppRoutes.login;
       }
+
+      if (role == 'car_wash_worker' || role == 'worker') {
+        final response = await ApiService.get(
+          '/worker/profile',
+        ).timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          return AppRoutes.workerDashboard;
+        }
+        return AppRoutes.login;
+      }
     } catch (e) {
       debugPrint('Auth validation fallback: $e');
     }
 
     return AppRoutes.login;
   }
+
 
   Future<void> _preloadLocationPermission() async {
     try {

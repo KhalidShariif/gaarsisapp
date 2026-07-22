@@ -43,4 +43,8 @@ router.post('/deliveries/:id/verify-code', DriverController.verifyCode);
 router.post('/deliveries/:id/upload-proof', DriverController.uploadProof);
 router.patch('/online-status', DriverController.toggleOnlineStatus);
 
+// ─── Delivery Offer routes ──────────────────────────────────────────────────
+router.get('/offers/pending', DriverController.getPendingOffers);
+router.patch('/offers/:offerId/respond', DriverController.respondToOffer);
+
 module.exports = router;

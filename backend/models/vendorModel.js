@@ -136,15 +136,32 @@ class VendorModel {
   }
 
   static async getOrders(vendorId) {
+    // Return ALL orders for this vendor — the payment-method filter previously
+    // made online-paid orders invisible. The frontend renders all statuses and
+    // lets the vendor filter if needed.
     const [rows] = await db.query(`
-      SELECT o.*, u.username as customer_name 
+      SELECT
+        o.id,
+        o.customer_id,
+        o.vendor_id,
+        o.delivery_address,
+        o.total_amount,
+        o.status,
+        o.payment_method,
+        o.payment_status,
+        o.delivery_fee,
+        o.distance_km,
+        o.delivery_otp,
+        o.created_at,
+        o.vendor_assigned_at,
+        o.vendor_responded_at,
+        COALESCE(NULLIF(TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, ''))), ''), u.username, u.phone, 'Guest') AS customer_name,
+        u.phone                   AS customer_phone,
+        u.email                   AS customer_email
       FROM orders o
-      JOIN customers c ON o.customer_id = c.id
-      JOIN users u ON c.user_id = u.id
-      WHERE o.vendor_id = ? AND (
-        LOWER(o.payment_method) IN ('cod', 'cash_on_delivery', 'cash on delivery')
-        OR LOWER(o.payment_status) = 'paid'
-      )
+      JOIN customers c ON c.id = o.customer_id
+      JOIN users     u ON u.id = c.user_id
+      WHERE o.vendor_id = ?
       ORDER BY o.created_at DESC
     `, [vendorId]);
     return rows;

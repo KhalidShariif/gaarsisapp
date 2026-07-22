@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Lock, Mail, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff } from 'lucide-react';
+import { Lock, AtSign, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff, User } from 'lucide-react';
 import api from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 import { roleHome } from '../../utils/auth';
@@ -108,7 +108,8 @@ const Login = () => {
             
           
             <p className="text-on-surface-variant font-medium text-sm">
-              Sign in to your admin or vendor workspace.
+              Sign in to your workspace. Vendors and admins use their email.
+              Car wash workers may use their username.
             </p>
           </header>
 
@@ -117,21 +118,21 @@ const Login = () => {
           <form onSubmit={handleLogin} className="space-y-6 relative z-10">
             <div className="space-y-2">
               <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1" htmlFor="email">
-                Email Address
+                Email or Username
               </label>
               <div className="relative group">
                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-on-surface-variant">
-                  <Mail size={20} aria-hidden="true" />
+                  <AtSign size={20} aria-hidden="true" />
                 </div>
                 <input
                   className="block w-full pl-12 pr-4 py-3.5 bg-surface-container-low border border-outline-variant/10 rounded-2xl text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium"
                   id="email"
-                  autoComplete="email"
-                  placeholder="name@company.com"
+                  autoComplete="username"
+                  placeholder="name@company.com or username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  type="email"
+                  type="text"
                 />
               </div>
             </div>

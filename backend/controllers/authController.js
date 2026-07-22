@@ -76,53 +76,131 @@ class AuthController {
   static async login(req, res) {
     const { email, password } = req.body;
     // 'email' field in request can be email, username, or phone
-    
+
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Identifier and password are required' });
     }
 
     try {
-      // Find user by email, username, or phone
+      // ─── Step 1: check users table (customer / driver) ────────────────────
       const [users] = await db.query(
         'SELECT u.*, r.name as role_name FROM users u JOIN roles r ON u.role_id = r.id WHERE u.email = ? OR u.phone = ? OR u.username = ?',
         [email, email, email]
       );
 
-      if (users.length === 0) {
-        return res.status(401).json({ success: false, message: 'Invalid credentials' });
-      }
-
       const user = users[0];
 
-      // Check if role is allowed (Customer or Driver only)
-      if (user.role_name !== 'customer' && user.role_name !== 'driver') {
-        return res.status(403).json({ success: false, message: 'Access denied. Please use the appropriate portal.' });
+      if (user && (user.role_name === 'customer' || user.role_name === 'driver')) {
+        // Verify password
+        const isMatch = await bcrypt.compare(password, user.password_hash);
+        if (!isMatch) {
+          return res.status(401).json({ success: false, message: 'Invalid credentials' });
+        }
+
+        // Fetch profile data based on role
+        let profileData = {};
+        if (user.role_name === 'customer') {
+          const [customers] = await db.query('SELECT * FROM customers WHERE user_id = ?', [user.id]);
+          profileData = customers[0] || {};
+        } else if (user.role_name === 'driver') {
+          const [drivers] = await db.query('SELECT * FROM drivers WHERE user_id = ?', [user.id]);
+          profileData = drivers[0] || {};
+        }
+
+        const loginResponse = await AuthController.buildLoginResponse(user, profileData);
+        console.log(`DEBUG LOGIN: auth login user id = ${user.id}, role = ${user.role_name}`);
+        return res.json(loginResponse);
       }
 
-      // Verify password
-      const isMatch = await bcrypt.compare(password, user.password_hash);
-      if (!isMatch) {
-        return res.status(401).json({ success: false, message: 'Invalid credentials' });
+      // ─── Step 2: check car_wash_workers table (email OR username) ────────
+      const CarWashModel = require('../models/carWashModel');
+      const worker = await CarWashModel.findWorkerForLogin(email);
+
+      if (worker) {
+        const workerPasswordOk = worker.password_hash
+          ? await bcrypt.compare(password, worker.password_hash)
+          : false;
+
+        if (!workerPasswordOk) {
+          return res.status(401).json({ success: false, message: 'Invalid credentials' });
+        }
+
+        const isActive = Number(worker.is_active) === 1 &&
+          String(worker.worker_status || 'active') === 'active';
+        if (!isActive) {
+          return res.status(403).json({
+            success: false,
+            code: 'WORKER_INACTIVE',
+            message: 'Your worker account is inactive. Please contact your vendor.',
+          });
+        }
+
+        if (Number(worker.login_enabled) === 0) {
+          return res.status(403).json({
+            success: false,
+            code: 'WORKER_LOGIN_DISABLED',
+            message: 'Login access for this account has been disabled. Please contact your vendor.',
+          });
+        }
+
+        const jwt_module = require('jsonwebtoken');
+        const token = jwt_module.sign(
+          {
+            id: worker.id,
+            worker_id: worker.id,
+            vendor_id: worker.vendor_id,
+            role: 'car_wash_worker',
+          },
+          jwtSecret,
+          { expiresIn: '24h' }
+        );
+
+        await CarWashModel.recordWorkerLogin(worker.id);
+
+        return res.json({
+          success: true,
+          token,
+          role: 'car_wash_worker',
+          must_change_password: Boolean(worker.must_change_password),
+          user: {
+            id: worker.id,
+            profile_id: worker.id,
+            name: `${worker.first_name || ''} ${worker.last_name || ''}`.trim() || worker.name || 'Worker',
+            email: worker.email,
+            phone: worker.phone,
+            role: 'car_wash_worker',
+            vendor_id: worker.vendor_id,
+            vendor_business_name: worker.vendor_business_name || worker.vendor_name || '',
+            profile_image: worker.profile_image,
+            username: worker.username,
+            profile: {
+              id: worker.id,
+              first_name: worker.first_name,
+              last_name: worker.last_name,
+              name: worker.name,
+              phone: worker.phone,
+              email: worker.email,
+              username: worker.username,
+              availability_status: worker.availability_status,
+              worker_status: worker.worker_status,
+              skills: worker.skills,
+              profile_image: worker.profile_image,
+              vendor_id: worker.vendor_id,
+              vendor_business_name: worker.vendor_business_name || worker.vendor_name || '',
+            },
+          },
+        });
       }
 
-      // Fetch profile data based on role
-      let profileData = {};
-      if (user.role_name === 'customer') {
-        const [customers] = await db.query('SELECT * FROM customers WHERE user_id = ?', [user.id]);
-        profileData = customers[0] || {};
-      } else if (user.role_name === 'driver') {
-        const [drivers] = await db.query('SELECT * FROM drivers WHERE user_id = ?', [user.id]);
-        profileData = drivers[0] || {};
-      }
+      // ─── No match found ────────────────────────────────────────────────────
+      return res.status(401).json({ success: false, message: 'Invalid credentials' });
 
-      const loginResponse = await AuthController.buildLoginResponse(user, profileData);
-      console.log(`DEBUG LOGIN: auth login user id = ${user.id}, is_online updated result = 1, last_seen value = NOW()`);
-      res.json(loginResponse);
     } catch (error) {
       console.error('Unified Login Error:', error);
       res.status(500).json({ success: false, message: 'Internal server error' });
     }
   }
+
 
   static async googleLogin(req, res) {
     const { id_token } = req.body;

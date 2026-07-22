@@ -1,12 +1,11 @@
 import React, { useCallback, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import { io } from 'socket.io-client';
 import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
 import CarWashBookings from './CarWashBookings';
+import OrderDetailsModal from '../../components/vendor/OrderDetailsModal';
 
 const OrdersList = () => {
-  const navigate = useNavigate();
   const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
   const businessTypes = resolveBusinessTypes(null, user);
   const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
@@ -21,6 +20,10 @@ const OrdersList = () => {
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [selectedDriverId, setSelectedDriverId] = useState('');
+
+  // Order Details Modal state (product orders only — never car wash)
+  const [detailOrderId, setDetailOrderId] = useState(null);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -227,15 +230,15 @@ const OrdersList = () => {
                   <td className="px-6 py-5">
                     <span className="font-bold text-on-surface">{order.customer_name ?? 'Guest'}</span>
                   </td>
-                  <td className="px-6 py-5 text-xs text-on-surface-variant">
-                    <div>Assigned: {order.vendor_assigned_at ? new Date(order.vendor_assigned_at).toLocaleString() : 'N/A'}</div>
-                    <div>Response: {order.vendor_responded_at ? new Date(order.vendor_responded_at).toLocaleString() : 'Waiting'}</div>
-                  </td>
                   <td className="px-6 py-5 font-bold text-on-surface">${order.total_amount}</td>
                   <td className="px-6 py-5">
                     <span className={`inline-flex items-center px-3 py-1 rounded-full ${getStatusColor(order.status)} text-[10px] font-bold uppercase tracking-wider border border-outline-variant/10`}>
                       {order.status}
                     </span>
+                  </td>
+                  <td className="px-6 py-5 text-xs text-on-surface-variant">
+                    <div>Assigned: {order.vendor_assigned_at ? new Date(order.vendor_assigned_at).toLocaleString() : 'N/A'}</div>
+                    <div>Response: {order.vendor_responded_at ? new Date(order.vendor_responded_at).toLocaleString() : 'Waiting'}</div>
                   </td>
                   <td className="px-8 py-5 text-right">
                     <div className="flex justify-end gap-2">
@@ -262,8 +265,14 @@ const OrdersList = () => {
                         <span className="text-[10px] font-bold text-on-surface-variant italic">Waiting for Driver...</span>
                       )}
                       <button 
-                        onClick={() => navigate(`/delivery_tracking`)}
+                        onClick={() => {
+                          if (order && order.id) {
+                            setDetailOrderId(order.id);
+                            setIsDetailsModalOpen(true);
+                          }
+                        }}
                         className="p-2 text-on-surface-variant hover:text-primary transition-colors"
+                        title="View order details"
                       >
                         <span className="material-symbols-outlined text-xl">visibility</span>
                       </button>
@@ -316,6 +325,14 @@ const OrdersList = () => {
           </div>
         </div>
       )}
+
+      {/* ── Order Details Modal (product orders only) ── */}
+      <OrderDetailsModal
+        isOpen={isDetailsModalOpen}
+        orderId={detailOrderId}
+        onClose={() => setIsDetailsModalOpen(false)}
+        onRefreshList={fetchOrders}
+      />
     </div>
   );
 };

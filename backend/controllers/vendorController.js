@@ -212,6 +212,124 @@ class VendorController {
     }
   }
 
+  // ─── Single order detail (vendor-scoped) ─────────────────────────────────────
+  static async getOrderDetail(req, res) {
+    try {
+      const vendorId = await VendorController.resolveVendorId(req);
+      const rawId = req.params.id;
+
+      if (!rawId) {
+        return res.status(400).json({ success: false, message: 'Order ID is required.' });
+      }
+
+      // Support numeric ID (15) or reference format ("ORD-0015", "ORD-15")
+      const cleanDigits = String(rawId).replace(/\D/g, '');
+      const orderId = Number.parseInt(cleanDigits, 10);
+
+      if (!Number.isInteger(orderId) || orderId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid order ID format.' });
+      }
+
+      // Step 1: Check if the order exists in the database
+      const [existing] = await db.query(
+        'SELECT id, vendor_id FROM orders WHERE id = ?',
+        [orderId]
+      );
+
+      if (existing.length === 0) {
+        return res.status(404).json({ success: false, message: `Order #${String(orderId).padStart(4, '0')} was not found.` });
+      }
+
+      const orderRecord = existing[0];
+
+      // Step 2: Check vendor ownership strictly
+      if (String(orderRecord.vendor_id) !== String(vendorId)) {
+        return res.status(403).json({ success: false, message: 'Unauthorized: Order belongs to another vendor.' });
+      }
+
+      // Step 3: Fetch full base order with customer, delivery, and driver info
+      const [orders] = await db.query(
+        `SELECT o.*,
+                CONCAT('ORD-', LPAD(o.id, 4, '0')) AS order_reference,
+                COALESCE(
+                  NULLIF(TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, ''))), ''),
+                  u.username,
+                  u.phone,
+                  'Guest'
+                ) AS customer_name,
+                u.phone AS customer_phone,
+                u.email AS customer_email,
+                addr.area AS landmark,
+                COALESCE(o.delivery_address, addr.address_line) AS resolved_delivery_address,
+                del.id  AS delivery_id,
+                del.status AS delivery_status,
+                del.created_at AS delivery_assigned_at,
+                d.id         AS driver_id,
+                d.first_name AS driver_first_name,
+                d.last_name  AS driver_last_name,
+                COALESCE(du.phone, d.emergency_contact_phone) AS driver_phone,
+                d.vehicle_type AS driver_vehicle
+         FROM orders o
+         LEFT JOIN customers c    ON c.id  = o.customer_id
+         LEFT JOIN users     u    ON u.id  = c.user_id
+         LEFT JOIN addresses addr ON addr.id = o.address_id
+         LEFT JOIN deliveries del ON del.order_id = o.id
+         LEFT JOIN drivers    d   ON d.id  = del.driver_id
+         LEFT JOIN users     du   ON du.id = d.user_id
+         WHERE o.id = ? AND o.vendor_id = ?`,
+        [orderId, vendorId]
+      );
+
+      if (orders.length === 0) {
+        return res.status(404).json({ success: false, message: 'Order details not found.' });
+      }
+
+      const order = orders[0];
+
+      if (!order.delivery_address && order.resolved_delivery_address) {
+        order.delivery_address = order.resolved_delivery_address;
+      }
+
+      // Fetch order items with product names.
+      const [items] = await db.query(
+        `SELECT oi.id,
+                oi.product_id,
+                p.name AS product_name,
+                oi.quantity,
+                COALESCE(oi.unit_price, 0) AS price,
+                oi.original_price,
+                oi.discount_amount,
+                oi.subtotal
+         FROM order_items oi
+         LEFT JOIN products p ON p.id = oi.product_id
+         WHERE oi.order_id = ?`,
+        [orderId]
+      );
+
+      // Fetch multi-stop destinations if present.
+      const [destinations] = await db.query(
+        `SELECT id, address_line AS address, phone, latitude, longitude, sequence
+         FROM order_destinations
+         WHERE order_id = ?
+         ORDER BY sequence ASC`,
+        [orderId]
+      ).catch(() => [[]]);
+
+      res.json({
+        success: true,
+        data: {
+          ...order,
+          items,
+          destinations,
+        },
+      });
+    } catch (error) {
+      console.error('[VENDOR] getOrderDetail error:', error);
+      const status = error.statusCode || 500;
+      res.status(status).json({ success: false, message: status < 500 ? error.message : 'Failed to fetch order detail.' });
+    }
+  }
+
   static async acceptOrder(req, res) {
     const { id } = req.params;
     const vendorId = await VendorController.resolveVendorId(req);
@@ -500,6 +618,18 @@ class VendorController {
     }
   }
 
+  static async getAvailableDrivers(req, res) {
+    const vendorId = await VendorController.resolveVendorId(req);
+    try {
+      const DriverModel = require('../models/driverModel');
+      const drivers = await DriverModel.getAllAvailableDrivers(vendorId);
+      res.json({ success: true, drivers });
+    } catch (error) {
+      console.error('Vendor Get Available Drivers Error:', error);
+      res.status(500).json({ success: false, message: 'Failed to fetch available drivers' });
+    }
+  }
+
   static async createDriver(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
     const { 
@@ -638,6 +768,166 @@ class VendorController {
     } catch (error) {
       console.error('Vendor Assign Driver Error:', error);
       res.status(500).json({ success: false, message: 'Failed to assign driver' });
+    }
+  }
+
+  // ─── DELIVERY OFFERS ──────────────────────────────────────────────────────────
+
+  static async sendDeliveryOffer(req, res) {
+    const { orderId } = req.params;
+    const { driverId, offeredAmount } = req.body;
+    const vendorId = await VendorController.resolveVendorId(req);
+
+    // Validate input
+    const amount = parseFloat(offeredAmount);
+    if (!driverId) {
+      return res.status(400).json({ success: false, message: 'Driver is required.' });
+    }
+    if (!offeredAmount || isNaN(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Driver earning must be a positive number.' });
+    }
+    // Max 2 decimal places
+    if (!/^\d+(\.\d{1,2})?$/.test(String(offeredAmount).trim())) {
+      return res.status(400).json({ success: false, message: 'Amount may have at most 2 decimal places.' });
+    }
+
+    try {
+      // Verify order belongs to vendor
+      const [orderRows] = await db.query(
+        `SELECT o.id, o.status, o.delivery_address, o.distance_km,
+                o.delivery_fee, o.distance_km as estimated_distance,
+                COALESCE(v.business_name, v.name, 'Vendor') as vendor_name,
+                v.address as vendor_address,
+                CONCAT(c.first_name, ' ', c.last_name) as customer_name,
+                c.id as customer_id
+         FROM orders o
+         JOIN vendors v ON v.id = o.vendor_id
+         JOIN customers c ON c.id = o.customer_id
+         WHERE o.id = ? AND o.vendor_id = ?`,
+        [orderId, vendorId]
+      );
+      if (orderRows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Order not found for this vendor.' });
+      }
+      const order = orderRows[0];
+      if (['delivered', 'cancelled'].includes((order.status || '').toLowerCase())) {
+        return res.status(409).json({ success: false, message: 'Cannot send offer: order is already ' + order.status + '.' });
+      }
+
+      // Verify driver satisfies all availability conditions
+      const DriverModel = require('../models/driverModel');
+      const [driverRows] = await db.query(
+        `SELECT d.id, d.first_name, d.last_name, d.vehicle_type, d.is_online,
+                d.vendor_id as driver_vendor_id, u.id as user_id
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id
+         WHERE d.id = ? AND (d.vendor_id = ? OR d.vendor_id IS NULL)
+           AND COALESCE(d.is_active, 1) = 1
+           AND u.status = 'active'
+           AND d.is_online = 1
+           AND COALESCE(d.availability_status, d.status) = 'available'
+           AND COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) = 'approved'
+           AND d.current_order_id IS NULL
+           AND (COALESCE(d.last_seen_at, d.last_seen) IS NOT NULL 
+                AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE))`,
+        [driverId, vendorId]
+      );
+      if (driverRows.length === 0) {
+        return res.status(409).json({
+          success: false,
+          message: 'This driver is no longer available. Please select another driver.',
+        });
+      }
+      const driver = driverRows[0];
+
+      // Create the offer
+      const offerId = await DriverModel.createOffer({
+        orderId: Number(orderId),
+        driverId: Number(driverId),
+        vendorId: Number(vendorId),
+        offeredAmount: amount,
+      });
+
+      // Build notification message
+      const orderLabel = `#ORD-${String(orderId).padStart(4, '0')}`;
+      const driverName = `${driver.first_name} ${driver.last_name}`.trim();
+      const notificationTitle = '🚚 NEW DELIVERY OFFER';
+      const notificationBody =
+        `Order ${orderLabel}\n` +
+        `Pickup: ${order.vendor_address || 'Vendor location'}\n` +
+        `Drop-off: ${order.delivery_address || 'Customer location'}\n` +
+        (order.estimated_distance ? `Distance: ${order.estimated_distance} km\n` : '') +
+        `You will earn: $${amount.toFixed(2)}\n\n` +
+        `Would you like to accept this delivery?`;
+
+      // Real-time Socket.IO notification to driver
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`driver-${driverId}`).emit('delivery-offer', {
+          offer_id: offerId,
+          order_id: Number(orderId),
+          order_label: orderLabel,
+          vendor_name: order.vendor_name,
+          pickup_location: order.vendor_address,
+          customer_destination: order.delivery_address,
+          estimated_distance: order.estimated_distance,
+          offered_amount: amount,
+          title: notificationTitle,
+          message: notificationBody,
+          type: 'delivery_offer',
+        });
+        console.log(`[OFFER] Socket.IO event sent to driver-${driverId} for offer #${offerId}`);
+      }
+
+      // FCM push notification to driver
+      const NotificationModel = require('../models/notificationModel');
+      NotificationModel.sendDriverPushNotification(
+        Number(driverId),
+        notificationTitle,
+        `Order ${orderLabel} — You will earn: $${amount.toFixed(2)}`,
+        {
+          type: 'delivery_offer',
+          offer_id: String(offerId),
+          order_id: String(orderId),
+          offered_amount: String(amount.toFixed(2)),
+        }
+      ).catch((err) => console.error('[OFFER] FCM push failed:', err.message));
+
+      const driverFullName = `${driver.first_name} ${driver.last_name}`.trim();
+      return res.json({
+        success: true,
+        message: `Delivery offer sent successfully to ${driverFullName} for $${amount.toFixed(2)}.`,
+        offer_id: offerId,
+        driver_name: driverFullName,
+        offered_amount: amount,
+      });
+    } catch (error) {
+      console.error('[OFFER] sendDeliveryOffer error:', error);
+      const status = error.statusCode || 500;
+      return res.status(status).json({ success: false, message: error.message || 'Failed to send delivery offer.' });
+    }
+  }
+
+  static async getDeliveryOffer(req, res) {
+    const { orderId } = req.params;
+    const vendorId = await VendorController.resolveVendorId(req);
+
+    try {
+      // Verify order belongs to vendor
+      const [orderCheck] = await db.query(
+        'SELECT id FROM orders WHERE id = ? AND vendor_id = ?',
+        [orderId, vendorId]
+      );
+      if (orderCheck.length === 0) {
+        return res.status(404).json({ success: false, message: 'Order not found.' });
+      }
+
+      const DriverModel = require('../models/driverModel');
+      const offer = await DriverModel.getOrderOffer(orderId);
+      return res.json({ success: true, offer: offer || null });
+    } catch (error) {
+      console.error('[OFFER] getDeliveryOffer error:', error);
+      return res.status(500).json({ success: false, message: 'Failed to fetch offer.' });
     }
   }
 

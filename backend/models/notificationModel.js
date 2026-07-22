@@ -757,6 +757,64 @@ class NotificationModel {
       io,
     });
   }
+
+  /**
+   * Send a push notification directly to a driver identified by their drivers.id.
+   * Looks up the linked users.id → fcm_token automatically.
+   *
+   * @param {number} driverId  - drivers.id
+   * @param {string} title
+   * @param {string} body
+   * @param {object} data      - key-value pairs sent as custom data payload
+   */
+  static async sendDriverPushNotification(driverId, title, body, data = {}) {
+    // Resolve the user_id linked to this driver
+    const [driverRows] = await db.query(
+      'SELECT user_id FROM drivers WHERE id = ?',
+      [driverId]
+    );
+    if (driverRows.length === 0) {
+      console.warn(`[FCM] Driver #${driverId} not found — push skipped`);
+      return false;
+    }
+
+    const userId = driverRows[0].user_id;
+    const token = await this.getUserFcmToken(userId);
+    if (!token) {
+      console.warn(`[FCM] Driver #${driverId} (user #${userId}) has no FCM token — push skipped`);
+      return false;
+    }
+
+    const messaging = this.getMessaging();
+    if (!messaging) return false;
+
+    const stringData = Object.entries({ ...data, driver_id: driverId }).reduce((acc, [k, v]) => {
+      if (v !== undefined && v !== null) acc[k] = String(v);
+      return acc;
+    }, {});
+
+    try {
+      await messaging.send({
+        token,
+        notification: { title, body },
+        data: { ...stringData, click_action: 'FLUTTER_NOTIFICATION_CLICK' },
+        android: { priority: 'high' },
+        apns: { payload: { aps: { contentAvailable: true, sound: 'default' } } },
+      });
+      console.log(`[FCM] Push sent to driver #${driverId}`);
+      return true;
+    } catch (err) {
+      if (
+        err.code === 'messaging/registration-token-not-registered' ||
+        err.code === 'messaging/invalid-registration-token'
+      ) {
+        await this.updateUserFcmToken(userId, null);
+      }
+      console.error(`[FCM] Driver push failed for driver #${driverId}:`, err.message);
+      return false;
+    }
+  }
 }
 
 module.exports = NotificationModel;
+

@@ -1153,6 +1153,154 @@ class DriverController {
       res.status(500).json({ message: 'Server error' });
     }
   }
+
+  // ─── DELIVERY OFFER RESPONSES ─────────────────────────────────────────────────
+
+  /**
+   * PATCH /driver/offers/:offerId/respond
+   * body: { action: 'accept' | 'decline' }
+   */
+  static async respondToOffer(req, res) {
+    const driverId = req.user?.driver_id;
+    if (!driverId) {
+      return res.status(401).json({ success: false, message: 'Driver identity not found in token.' });
+    }
+
+    const { offerId } = req.params;
+    const { action } = req.body;
+
+    if (!['accept', 'decline'].includes(action)) {
+      return res.status(400).json({ success: false, message: 'action must be "accept" or "decline".' });
+    }
+
+    try {
+      const DriverModel = require('../models/driverModel');
+      const db = require('../config/db');
+      const io = req.app.get('io');
+
+      if (action === 'accept') {
+        const offer = await DriverModel.acceptOffer(Number(offerId), Number(driverId));
+        const driverName = [req.user?.first_name, req.user?.last_name].filter(Boolean).join(' ') || `Driver #${driverId}`;
+
+        // Look up driver info for the response
+        const [driverInfo] = await db.query(
+          'SELECT first_name, last_name, vehicle_type FROM drivers WHERE id = ?',
+          [driverId]
+        );
+        const driverFullName = driverInfo[0]
+          ? `${driverInfo[0].first_name} ${driverInfo[0].last_name}`.trim()
+          : driverName;
+        const vehicleType = driverInfo[0]?.vehicle_type || 'Vehicle';
+
+        // Notify vendor via Socket.IO
+        if (io) {
+          io.to(`vendor-${offer.vendor_id}`).emit('offer-accepted', {
+            offer_id: Number(offerId),
+            order_id: offer.order_id,
+            driver_id: Number(driverId),
+            driver_name: driverFullName,
+            vehicle_type: vehicleType,
+            offered_amount: offer.offered_amount,
+            message: `${driverFullName} accepted the delivery offer for $${parseFloat(offer.offered_amount).toFixed(2)}.`,
+          });
+          // Also notify admin room
+          io.to('admin-room').emit('offer-accepted', {
+            offer_id: Number(offerId),
+            order_id: offer.order_id,
+            driver_id: Number(driverId),
+          });
+        }
+
+        // Notify customer that driver has been assigned
+        try {
+          const NotificationModel = require('../models/notificationModel');
+          const [custRows] = await db.query(
+            `SELECT c.id as customer_id, u.id as user_id
+             FROM orders o
+             JOIN customers c ON c.id = o.customer_id
+             JOIN users u ON u.id = c.user_id
+             WHERE o.id = ?`,
+            [offer.order_id]
+          );
+          if (custRows.length > 0) {
+            await NotificationModel.createAndSendCustomerNotification({
+              customerId: custRows[0].customer_id,
+              userId: custRows[0].user_id,
+              vendorId: offer.vendor_id,
+              orderId: offer.order_id,
+              title: 'Driver assigned to your order',
+              message: `${driverFullName} has been assigned to deliver your order #ORD-${String(offer.order_id).padStart(4, '0')}.`,
+              type: 'driver_assigned',
+              io,
+            });
+          }
+        } catch (notifErr) {
+          console.error('[OFFER] Customer notification failed:', notifErr.message);
+        }
+
+        return res.json({
+          success: true,
+          message: `You have accepted the delivery offer for Order #ORD-${String(offer.order_id).padStart(4, '0')}.`,
+          order_id: offer.order_id,
+          offered_amount: offer.offered_amount,
+        });
+
+      } else {
+        // decline
+        const offer = await DriverModel.declineOffer(Number(offerId), Number(driverId));
+
+        const [driverInfo] = await db.query(
+          'SELECT first_name, last_name FROM drivers WHERE id = ?',
+          [driverId]
+        );
+        const driverFullName = driverInfo[0]
+          ? `${driverInfo[0].first_name} ${driverInfo[0].last_name}`.trim()
+          : `Driver #${driverId}`;
+
+        // Notify vendor via Socket.IO
+        if (io) {
+          io.to(`vendor-${offer.vendor_id}`).emit('offer-declined', {
+            offer_id: Number(offerId),
+            order_id: offer.order_id,
+            driver_id: Number(driverId),
+            driver_name: driverFullName,
+            message: `${driverFullName} declined the delivery offer.`,
+          });
+        }
+
+        return res.json({
+          success: true,
+          message: `You have declined the delivery offer for Order #ORD-${String(offer.order_id).padStart(4, '0')}.`,
+          order_id: offer.order_id,
+        });
+      }
+    } catch (error) {
+      console.error('[OFFER] respondToOffer error:', error);
+      const status = error.statusCode || 500;
+      return res.status(status).json({ success: false, message: error.message || 'Failed to respond to offer.' });
+    }
+  }
+
+  /**
+   * GET /driver/offers/pending
+   * Returns all pending delivery offers sent to the authenticated driver.
+   */
+  static async getPendingOffers(req, res) {
+    const driverId = req.user?.driver_id;
+    if (!driverId) {
+      return res.status(401).json({ success: false, message: 'Driver identity not found in token.' });
+    }
+
+    try {
+      const DriverModel = require('../models/driverModel');
+      const offers = await DriverModel.getPendingOffersForDriver(Number(driverId));
+      return res.json({ success: true, offers });
+    } catch (error) {
+      console.error('[OFFER] getPendingOffers error:', error);
+      return res.status(500).json({ success: false, message: 'Failed to fetch pending offers.' });
+    }
+  }
 }
 
 module.exports = DriverController;
+

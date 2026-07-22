@@ -46,4 +46,14 @@ class AppRoutes {
   static const String driverProfile = '/driver/profile';
   static const String driverHistory = '/driver/history';
   static const String driverWallet = '/driver/wallet';
+
+  // Worker Routes
+  static const String workerDashboard = '/worker/dashboard';
+  static const String workerJobs = '/worker/jobs';
+  static const String workerHistory = '/worker/history';
+  static const String workerProfile = '/worker/profile';
+  static const String workerJobDetails = '/worker/job_details';
+  static const String workerNotifications = '/worker/notifications';
 }
+
+

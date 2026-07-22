@@ -47,7 +47,16 @@ import 'features/drivers/presentation/screens/delivery_details_screen.dart';
 import 'features/drivers/presentation/screens/driver_profile_screen.dart';
 import 'features/drivers/presentation/screens/driver_history_screen.dart';
 import 'features/drivers/presentation/screens/driver_wallet_screen.dart';
+import 'features/workers/presentation/screens/worker_dashboard_screen.dart';
+import 'features/workers/presentation/screens/worker_jobs_screen.dart';
+import 'features/workers/presentation/screens/worker_history_screen.dart';
+import 'features/workers/presentation/screens/worker_profile_screen.dart';
+import 'features/workers/presentation/screens/worker_job_details_screen.dart';
+import 'features/workers/presentation/screens/worker_notifications_screen.dart';
 import 'core/routes/app_routes.dart';
+
+
+
 
 import 'core/utils/cart_service.dart';
 import 'core/services/driver_presence_service.dart';
@@ -158,9 +167,26 @@ class DeliveryApp extends StatelessWidget {
             AppRoutes.driverProfile: (context) => const DriverProfileScreen(),
             AppRoutes.driverHistory: (context) => const DriverHistoryScreen(),
             AppRoutes.driverWallet: (context) => const EarningsWalletScreen(),
+
+            // Worker Routes
+            AppRoutes.workerDashboard: (context) =>
+                const WorkerDashboardScreen(),
+            AppRoutes.workerJobs: (context) =>
+                const WorkerJobsScreen(),
+            AppRoutes.workerHistory: (context) =>
+                const WorkerHistoryScreen(),
+            AppRoutes.workerProfile: (context) =>
+                const WorkerProfileScreen(),
+            AppRoutes.workerJobDetails: (context) =>
+                const WorkerJobDetailsScreen(),
+            AppRoutes.workerNotifications: (context) =>
+                const WorkerNotificationsScreen(),
           },
         );
       },
     );
   }
 }
+
+
+

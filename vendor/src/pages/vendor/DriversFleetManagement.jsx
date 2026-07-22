@@ -28,17 +28,6 @@ const DRIVER_STATUS_META = {
 
 const VEHICLE_OPTIONS = ['Motorcycle', 'TukTuk', 'Pickup Truck', 'Fuel Tanker (Small)'];
 
-const SKILLS_OPTIONS = [
-  'Exterior Wash',
-  'Interior Wash',
-  'Full Wash',
-  'Engine Wash',
-  'Detailing',
-  'VIP Wash',
-  'Polishing',
-  'Vacuum Cleaning'
-];
-
 const EMPTY_WORKER_FORM = {
   first_name: '', last_name: '', email: '', username: '', password: '',
   phone: '', date_of_birth: '', address: '',
@@ -130,6 +119,7 @@ const Toast = ({ toast }) => {
 ═══════════════════════════════════════════════════════════════════════════════ */
 const CarWashWorkersTab = ({ notify }) => {
   const [workers, setWorkers] = useState([]);
+  const [vendorServices, setVendorServices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -139,8 +129,6 @@ const CarWashWorkersTab = ({ notify }) => {
   const [form, setForm] = useState(EMPTY_WORKER_FORM);
   const [fieldErrors, setFieldErrors] = useState({});
   const [saving, setSaving] = useState(false);
-  const [busyId, setBusyId] = useState(null);
-  const [confirm, setConfirm] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -154,7 +142,28 @@ const CarWashWorkersTab = ({ notify }) => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const fetchVendorServices = useCallback(async () => {
+    try {
+      const res = await api.get('/vendor/car-wash/services?active=true');
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        const activeNames = res.data.data
+          .filter(s => String(s.status || 'active') === 'active' && (s.is_available === 1 || s.is_available === true))
+          .map(s => s.name);
+        setVendorServices(activeNames);
+      }
+    } catch (e) {
+      // If services fetch fails, keep empty — vendor must create services first
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    fetchVendorServices();
+  }, [load, fetchVendorServices]);
+
+  const skillOptions = useMemo(() => {
+    return vendorServices; // Only vendor-created active services; no hardcoded fallback
+  }, [vendorServices]);
 
   const stats = useMemo(() => {
     const total = workers.length;
@@ -177,7 +186,12 @@ const CarWashWorkersTab = ({ notify }) => {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(EMPTY_WORKER_FORM);
+    setForm({
+      ...EMPTY_WORKER_FORM,
+      worker_status: 'active',
+      availability_status: 'available',
+      skills: []
+    });
     setFieldErrors({});
     setShowForm(true);
   };
@@ -194,8 +208,8 @@ const CarWashWorkersTab = ({ notify }) => {
       }
     }
     setForm({
-      first_name: w.first_name || w.name || '',
-      last_name: w.last_name || '',
+      first_name: w.first_name || (w.name ? w.name.split(' ')[0] : '') || '',
+      last_name: w.last_name || (w.name ? w.name.split(' ').slice(1).join(' ') : '') || '',
       phone: w.phone || '',
       email: w.email || '',
       username: w.username || '',
@@ -203,7 +217,7 @@ const CarWashWorkersTab = ({ notify }) => {
       date_of_birth: w.date_of_birth ? String(w.date_of_birth).slice(0, 10) : '',
       address: w.address || '',
       profile_image: w.profile_image || '',
-      worker_status: w.worker_status || 'active',
+      worker_status: w.worker_status || (w.is_active === 0 ? 'inactive' : 'active'),
       availability_status: w.availability_status || 'available',
       skills: parsedSkills,
       notes: w.notes || '',
@@ -219,14 +233,28 @@ const CarWashWorkersTab = ({ notify }) => {
     if (!form.last_name.trim()) errors.last_name = 'Last name is required.';
     const digits = form.phone.replace(/\D/g, '');
     if (!digits) errors.phone = 'Phone number is required.';
-    else if (digits.length < 7 || digits.length > 15) errors.phone = 'Enter a valid phone number.';
-    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+    else if (digits.length < 7 || digits.length > 15) errors.phone = 'Enter a valid phone number (7-15 digits).';
+    
+    if (form.email && form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       errors.email = 'Enter a valid email address.';
     }
-    if (form.createLogin) {
-      if (!form.username.trim()) errors.username = 'Username is required for worker login account.';
-      if (!editing && !form.password.trim()) errors.password = 'Password is required for worker login account.';
+
+    if (form.password && form.password.trim() && form.password.trim().length < 6) {
+      errors.password = 'Password must be at least 6 characters long.';
     }
+
+    if (!form.skills || !Array.isArray(form.skills) || form.skills.length === 0) {
+      errors.skills = 'At least one Car Wash service/skill must be selected.';
+    }
+
+    if (!['active', 'inactive'].includes(form.worker_status)) {
+      errors.worker_status = 'Please select a valid worker status.';
+    }
+
+    if (!['available', 'busy', 'offline'].includes(form.availability_status)) {
+      errors.availability_status = 'Please select a valid availability status.';
+    }
+
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -275,6 +303,13 @@ const CarWashWorkersTab = ({ notify }) => {
         : [...current, skill];
       return { ...prev, skills: next };
     });
+    if (fieldErrors.skills) {
+      setFieldErrors(prev => {
+        const next = { ...prev };
+        delete next.skills;
+        return next;
+      });
+    }
   };
 
   const save = async () => {
@@ -293,8 +328,8 @@ const CarWashWorkersTab = ({ notify }) => {
         availability_status: form.availability_status,
         skills: form.skills,
         notes: form.notes || null,
-        username: form.createLogin ? form.username.trim() : null,
-        password: form.createLogin ? form.password : null
+        username: form.username.trim() || null,
+        password: form.password ? form.password.trim() : null
       };
 
       const res = editing
@@ -316,44 +351,12 @@ const CarWashWorkersTab = ({ notify }) => {
         notify(res.data?.message || 'Failed to save worker.', false);
       }
     } catch (err) {
-      if (err.response?.data?.errors) setFieldErrors(err.response.data.errors);
+      if (err.response?.data?.errors) {
+        setFieldErrors(err.response.data.errors);
+      }
       notify(err.response?.data?.message || 'Failed to save worker.', false);
     } finally {
       setSaving(false);
-    }
-  };
-
-  const toggleStatus = async (w) => {
-    const newStatus = w.worker_status === 'inactive' ? 'active' : 'inactive';
-    setBusyId(w.id);
-    try {
-      const res = await api.put(`/vendor/car-wash/workers/${w.id}`, { worker_status: newStatus });
-      if (res.data?.success) {
-        notify(`Worker ${newStatus === 'inactive' ? 'deactivated' : 'activated'}.`);
-        load();
-      }
-    } catch (err) {
-      notify(err.response?.data?.message || 'Failed to update status.', false);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const remove = async (w) => {
-    setBusyId(w.id);
-    setConfirm(null);
-    try {
-      const res = await api.delete(`/vendor/car-wash/workers/${w.id}`);
-      if (res.data?.success) {
-        notify('Worker removed.');
-        load();
-      } else {
-        notify(res.data?.message || 'Failed to remove worker.', false);
-      }
-    } catch (err) {
-      notify(err.response?.data?.message || 'Failed to remove worker.', false);
-    } finally {
-      setBusyId(null);
     }
   };
 
@@ -416,7 +419,7 @@ const CarWashWorkersTab = ({ notify }) => {
           </div>
         </div>
 
-        {/* List */}
+        {/* Workers Table */}
         {loading ? <Skeleton /> : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center px-6">
             <div className="h-16 w-16 rounded-full bg-cyan-50 flex items-center justify-center mb-4">
@@ -434,97 +437,132 @@ const CarWashWorkersTab = ({ notify }) => {
             )}
           </div>
         ) : (
-          <div className="divide-y divide-outline-variant/5">
-            {filtered.map(w => {
-              const fullName = `${w.first_name || w.name || ''} ${w.last_name || ''}`.trim();
-              return (
-                <div key={w.id} className="flex items-center gap-4 px-6 py-4 hover:bg-surface-container-low/30 transition-colors">
-                  {/* Profile photo / Initial */}
-                  {w.profile_image ? (
-                    <img src={w.profile_image} alt={fullName} className="h-11 w-11 rounded-full object-cover shadow-sm bg-slate-100" />
-                  ) : (
-                    <div className="h-11 w-11 rounded-full bg-gradient-to-br from-cyan-400 to-cyan-600 flex items-center justify-center shrink-0 text-white font-bold text-sm shadow-sm">
-                      {String(fullName || '?')[0].toUpperCase()}
-                    </div>
-                  )}
-                  {/* Info */}
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-on-surface truncate">{fullName}</p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 mt-0.5">
-                      <span className="flex items-center gap-1 text-xs text-on-surface-variant"><Phone size={11} />{w.phone || 'No phone'}</span>
-                      {w.email && <span className="flex items-center gap-1 text-xs text-on-surface-variant"><Mail size={11} />{w.email}</span>}
-                    </div>
-                    {/* Skills list preview */}
-                    {w.skills && (
-                      <div className="flex flex-wrap gap-1 mt-1.5">
-                        {(() => {
-                          try {
-                            const arr = typeof w.skills === 'string' ? JSON.parse(w.skills) : w.skills;
-                            return Array.isArray(arr) ? arr.slice(0, 3).map(s => (
-                              <span key={s} className="px-1.5 py-0.5 rounded bg-cyan-50 text-[10px] font-semibold text-cyan-700">{s}</span>
-                            )) : null;
-                          } catch { return null; }
-                        })()}
-                      </div>
-                    )}
-                  </div>
-                  {/* Current Active Booking */}
-                  <div className="hidden lg:block shrink-0 px-4 text-center">
-                    {w.current_booking_code ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 text-[11px] font-bold text-amber-700 border border-amber-100">
-                        <Briefcase size={12} /> {w.current_booking_code}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400 italic">No Active Job</span>
-                    )}
-                  </div>
-                  {/* Completed Jobs */}
-                  <div className="hidden md:block text-center shrink-0">
-                    <p className="text-lg font-black text-on-surface">{w.completed_jobs || 0}</p>
-                    <p className="text-[10px] text-on-surface-variant uppercase tracking-widest">Jobs</p>
-                  </div>
-                  {/* Availability and Status Badges */}
-                  <div className="flex flex-col gap-1 items-end">
-                    <StatusBadge status={w.availability_status || w.status} meta={AVAILABILITY_STATUS_META} />
-                    <StatusBadge status={w.worker_status || (w.is_active ? 'active' : 'inactive')} meta={WORKER_STATUS_META} />
-                  </div>
-                  {/* Actions */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => openEdit(w)} title="Edit" className="p-2 rounded-lg hover:bg-surface-container transition-colors text-on-surface-variant hover:text-cyan-600">
-                      <Pencil size={15} />
-                    </button>
-                    <button
-                      onClick={() => toggleStatus(w)}
-                      disabled={busyId === w.id}
-                      title={w.worker_status === 'inactive' ? 'Activate' : 'Deactivate'}
-                      className={`p-2 rounded-lg hover:bg-surface-container transition-colors ${w.worker_status === 'inactive' ? 'text-emerald-500 hover:text-emerald-600' : 'text-amber-500 hover:text-amber-600'} disabled:opacity-40`}
-                    >
-                      {busyId === w.id ? <Loader2 size={15} className="animate-spin" /> : <Power size={15} />}
-                    </button>
-                    <button
-                      onClick={() => setConfirm(w)}
-                      disabled={busyId === w.id}
-                      title="Remove"
-                      className="p-2 rounded-lg hover:bg-red-50 text-on-surface-variant hover:text-red-500 transition-colors disabled:opacity-40"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-surface-container-low/30 border-b border-outline-variant/10 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
+                  <th className="px-6 py-4">Worker</th>
+                  <th className="px-6 py-4">Contact</th>
+                  <th className="px-6 py-4">Skills</th>
+                  <th className="px-6 py-4 text-center">Current Job</th>
+                  <th className="px-6 py-4 text-center">Jobs</th>
+                  <th className="px-6 py-4">Status</th>
+                  <th className="px-6 py-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant/5 text-sm">
+                {filtered.map(w => {
+                  const fullName = `${w.first_name || w.name || ''} ${w.last_name || ''}`.trim();
+                  return (
+                    <tr key={w.id} className="hover:bg-surface-container-low/30 transition-colors border-b border-outline-variant/5">
+                      {/* Worker */}
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          {w.profile_image ? (
+                            <img src={w.profile_image} alt={fullName} className="h-10 w-10 rounded-full object-cover shadow-sm bg-slate-100 shrink-0" />
+                          ) : (
+                            <div className="h-10 w-10 rounded-full bg-gradient-to-br from-cyan-500 to-cyan-700 flex items-center justify-center shrink-0 text-white font-bold text-sm shadow-sm">
+                              {String(fullName || '?')[0].toUpperCase()}
+                            </div>
+                          )}
+                          <div>
+                            <p className="font-bold text-on-surface text-sm truncate">{fullName}</p>
+                            {w.username && <p className="text-xs text-on-surface-variant">@{w.username}</p>}
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Contact */}
+                      <td className="px-6 py-4 text-xs">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5 text-on-surface font-medium">
+                            <Phone size={12} className="text-cyan-600 shrink-0" />
+                            <span>Phone: {w.phone || 'N/A'}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-on-surface-variant">
+                            <Mail size={12} className="text-cyan-600 shrink-0" />
+                            <span>Email: {w.email || 'None'}</span>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Skills */}
+                      <td className="px-6 py-4">
+                        <div className="flex flex-wrap gap-1 max-w-[220px]">
+                          {(() => {
+                            try {
+                              const arr = typeof w.skills === 'string' ? JSON.parse(w.skills) : w.skills;
+                              if (Array.isArray(arr) && arr.length > 0) {
+                                return arr.map(s => (
+                                  <span key={s} className="px-2 py-0.5 rounded-md bg-cyan-50 text-[10px] font-semibold text-cyan-700 border border-cyan-100">
+                                    {s}
+                                  </span>
+                                ));
+                              }
+                            } catch {}
+                            return <span className="text-xs text-slate-400 italic">No skills listed</span>;
+                          })()}
+                        </div>
+                      </td>
+
+                      {/* Current Job */}
+                      <td className="px-6 py-4 text-center">
+                        {w.current_booking_code ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-xs font-bold text-amber-700 border border-amber-200">
+                            <Briefcase size={12} /> {w.current_booking_code}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400 italic">No Active Job</span>
+                        )}
+                      </td>
+
+                      {/* Completed Jobs */}
+                      <td className="px-6 py-4 text-center">
+                        <span className="text-sm font-black text-on-surface">{w.completed_jobs || 0}</span>
+                      </td>
+
+                      {/* Status: Availability & Account Status Badges */}
+                      <td className="px-6 py-4">
+                        <div className="flex flex-col gap-1.5 items-start text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold uppercase text-on-surface-variant w-16">Availability:</span>
+                            <StatusBadge status={w.availability_status || w.status} meta={AVAILABILITY_STATUS_META} />
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold uppercase text-on-surface-variant w-16">Account:</span>
+                            <StatusBadge status={w.worker_status || (w.is_active ? 'active' : 'inactive')} meta={WORKER_STATUS_META} />
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Actions: Edit button ONLY */}
+                      <td className="px-6 py-4 text-right">
+                        <button
+                          onClick={() => openEdit(w)}
+                          title="Edit Worker"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container hover:bg-cyan-50 text-on-surface-variant hover:text-cyan-700 font-bold text-xs transition-colors border border-outline-variant/10 shadow-xs"
+                        >
+                          <Pencil size={14} />
+                          <span>Edit</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
 
-      {/* Car Wash Worker Modal Form — mirrors the Delivery Driver form layout */}
+      {/* Car Wash Worker Modal Form */}
       {showForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
           <div className="bg-surface-container-lowest w-full max-w-5xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)] animate-fade-in-up border border-outline-variant/10">
             <div className="px-8 py-5 bg-gradient-to-r from-cyan-600 to-cyan-500 text-white flex justify-between items-center shrink-0">
               <div>
-                <h3 className="text-xl font-bold">{editing ? 'Edit Worker Profile' : 'Add Car Wash Worker'}</h3>
-                <p className="text-sm text-white/75 mt-0.5">{editing ? 'Update worker record.' : 'Capture identity, vehicle, and emergency contact details.'}</p>
+                <h3 className="text-xl font-bold">{editing ? 'Edit Car Wash Worker' : 'Add Car Wash Worker'}</h3>
+                <p className="text-sm text-white/75 mt-0.5">{editing ? 'Update worker details, status, and assigned skills.' : 'Add worker identity, contact details, status, and skills.'}</p>
               </div>
               <button onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-white/20 transition-colors"><X size={18} /></button>
             </div>
@@ -533,10 +571,10 @@ const CarWashWorkersTab = ({ notify }) => {
               <div className="p-6 space-y-6 overflow-y-auto">
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
 
-                  {/* Identity & Vehicle */}
+                  {/* Identity & Status */}
                   <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
                     <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Identity</p>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Identity &amp; Status</p>
                       <h4 className="text-base font-bold text-on-surface">Worker Details</h4>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
@@ -546,19 +584,9 @@ const CarWashWorkersTab = ({ notify }) => {
                         <FieldErr msg={fieldErrors.first_name} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Last Name</label>
+                        <label className={lbl}>Last Name *</label>
                         <input value={form.last_name} onChange={e => setForm(f => ({ ...f, last_name: e.target.value }))} className={inp} placeholder="e.g. Ali" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1">
-                        <label className={lbl}>Username</label>
-                        <input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="hassan_wash" />
-                      </div>
-                      <div className="space-y-1">
-                        <label className={lbl}>Email</label>
-                        <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="worker@example.com" />
-                        <FieldErr msg={fieldErrors.email} />
+                        <FieldErr msg={fieldErrors.last_name} />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
@@ -568,55 +596,102 @@ const CarWashWorkersTab = ({ notify }) => {
                         <FieldErr msg={fieldErrors.phone} />
                       </div>
                       <div className="space-y-1">
+                        <label className={lbl}>Email (Optional)</label>
+                        <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="worker@example.com" />
+                        <FieldErr msg={fieldErrors.email} />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Username (Optional)</label>
+                        <input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="hassan_wash" />
+                        <FieldErr msg={fieldErrors.username} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Password (Optional)</label>
+                        <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Min 6 chars if set'} />
+                        <FieldErr msg={fieldErrors.password} />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className={lbl}>Worker Status *</label>
+                        <select
+                          value={form.worker_status}
+                          onChange={e => setForm(f => ({ ...f, worker_status: e.target.value }))}
+                          className={inp}
+                        >
+                          <option value="active">Active</option>
+                          <option value="inactive">Inactive</option>
+                        </select>
+                        <FieldErr msg={fieldErrors.worker_status} />
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Availability Status *</label>
+                        <select
+                          value={form.availability_status}
+                          onChange={e => setForm(f => ({ ...f, availability_status: e.target.value }))}
+                          className={inp}
+                        >
+                          <option value="available">Available</option>
+                          <option value="busy">Busy</option>
+                          <option value="offline">Offline</option>
+                        </select>
+                        <FieldErr msg={fieldErrors.availability_status} />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1">
                         <label className={lbl}>Date of Birth</label>
                         <input type="date" value={form.date_of_birth} onChange={e => setForm(f => ({ ...f, date_of_birth: e.target.value }))} className={inp} />
                       </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Address</label>
+                        <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <label className={lbl}>Password {editing ? '(leave blank to keep)' : '(optional — auto-generated)'}</label>
-                      <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Auto-generated if blank'} />
-                    </div>
-                    <div className="space-y-1">
-                      <label className={lbl}>Address</label>
-                      <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
-                    </div>
-
                   </section>
 
-                  {/* Emergency & Sponsor Contacts */}
+                  {/* Skills & Emergency Contacts */}
                   <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
                     <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Support</p>
-                      <h4 className="text-base font-bold text-on-surface">Emergency &amp; Sponsor Contacts</h4>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Skills &amp; Notes</p>
+                      <h4 className="text-base font-bold text-on-surface">Car Wash Services &amp; Contacts</h4>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input value={form.emergency_contact_name} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input value={form.emergency_contact_phone} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input value={form.guardian_name} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input value={form.guardian_phone} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Guarantor Name</label><input value={form.guarantor_name} onChange={e => setForm(f => ({ ...f, guarantor_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Guarantor Phone</label><input value={form.guarantor_phone} onChange={e => setForm(f => ({ ...f, guarantor_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="space-y-1"><label className={lbl}>Guarantor Address</label><input value={form.guarantor_address} onChange={e => setForm(f => ({ ...f, guarantor_address: e.target.value }))} className={inp} /></div>
 
-                    {/* Skills */}
+                    {/* Skills Selection */}
                     <div className="space-y-2">
-                      <label className={lbl}>Skills / Specializations</label>
-                      <div className="grid grid-cols-2 gap-2 bg-cyan-50/40 p-3 rounded-xl border border-cyan-100/50">
-                        {SKILLS_OPTIONS.map(skill => {
-                          const isChecked = (form.skills || []).includes(skill);
-                          return (
-                            <label key={skill} className="flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer select-none">
-                              <input type="checkbox" checked={isChecked} onChange={() => handleSkillToggle(skill)} className="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300" />
-                              {skill}
-                            </label>
-                          );
-                        })}
-                      </div>
+                      <label className={lbl}>Car Wash Skills / Services *</label>
+                      {skillOptions.length === 0 ? (
+                        <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-center">
+                          <p className="text-xs font-bold text-amber-700">No active Car Wash services found.</p>
+                          <p className="text-xs text-amber-600 mt-1">Go to <strong>Car Wash Services</strong> and create active services first, then assign them as worker skills.</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2 bg-cyan-50/40 p-3 rounded-xl border border-cyan-100/50">
+                          {skillOptions.map(skill => {
+                            const isChecked = (form.skills || []).includes(skill);
+                            return (
+                              <label key={skill} className="flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer select-none">
+                                <input type="checkbox" checked={isChecked} onChange={() => handleSkillToggle(skill)} className="rounded text-cyan-600 focus:ring-cyan-500 h-4 w-4 border-slate-300" />
+                                {skill}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <FieldErr msg={fieldErrors.skills} />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input value={form.emergency_contact_name || ''} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input value={form.emergency_contact_phone || ''} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input value={form.guardian_name || ''} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input value={form.guardian_phone || ''} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
                     </div>
 
                     <div className="space-y-1">
@@ -628,7 +703,7 @@ const CarWashWorkersTab = ({ notify }) => {
                       <div className="flex items-start gap-3">
                         <CalendarDays size={16} className="text-cyan-600 mt-0.5 shrink-0" />
                         <p className="text-sm text-on-surface-variant">
-                          {editing ? 'Updating this record keeps the existing worker account intact.' : 'A secure temporary password will be generated automatically if left blank.'}
+                          {editing ? 'Updating this record keeps the existing worker account intact.' : 'All required fields must be validated before saving.'}
                         </p>
                       </div>
                     </div>
@@ -646,18 +721,6 @@ const CarWashWorkersTab = ({ notify }) => {
             </form>
           </div>
         </div>
-      )}
-
-
-
-      {/* Confirm Delete */}
-      {confirm && (
-        <ConfirmDialog
-          title="Remove Worker?"
-          message={`Remove "${confirm.name}" from the roster? This action cannot be undone.`}
-          onConfirm={() => remove(confirm)}
-          onCancel={() => setConfirm(null)}
-        />
       )}
     </div>
   );

@@ -23,10 +23,8 @@ import { useToast, useConfirm, PageLoader, EmptyState, usePagination, Pagination
 
 const getDocumentLink = (value) => {
   if (!value) return null;
-  const baseUrl = api.defaults.baseURL?.replace(/\/api\/?$/, '') || '';
-  const href = /^https?:\/\//i.test(value) ? value : `${baseUrl}${value}`;
   const fileName = value.split('/').pop() || 'Document';
-  return { href, fileName };
+  return { href: value, fileName };
 };
 
 const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) => (
@@ -60,6 +58,8 @@ const VendorsPage = () => {
   const [showModal, setShowModal] = React.useState(false);
   const [showEditModal, setShowEditModal] = React.useState(false);
   const [editingVendor, setEditingVendor] = React.useState(null);
+  const [previewDocument, setPreviewDocument] = React.useState(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
 
   const filteredVendors = React.useMemo(() => {
     let filtered = vendors || [];
@@ -106,6 +106,33 @@ const VendorsPage = () => {
     business_types: [],
     verification_status: 'pending'
   });
+
+  const openDocumentPreview = async (value, label) => {
+    if (!value) return;
+    try {
+      setPreviewLoading(true);
+      const response = await api.get('/documents/preview', {
+        params: { path: value, vendorId: selectedVendor?.id },
+        responseType: 'blob',
+      });
+
+      const blobUrl = window.URL.createObjectURL(response.data);
+      const contentType = response.headers['content-type'] || '';
+      const isPdf = contentType.includes('application/pdf');
+      setPreviewDocument({
+        url: blobUrl,
+        fileName: label,
+        contentType,
+        isPdf,
+      });
+    } catch (error) {
+      console.error('Failed to preview document', error);
+      const message = error.response?.data?.message || 'Unable to preview document.';
+      toast.error(message);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   const handleExport = () => {
     if (vendors.length === 0) {
@@ -460,6 +487,37 @@ const VendorsPage = () => {
         </div>
       )}
 
+      {previewDocument && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[120] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">Document Preview</h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400">{previewDocument.fileName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (previewDocument.url) window.URL.revokeObjectURL(previewDocument.url);
+                  setPreviewDocument(null);
+                }}
+                aria-label="Close preview"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-4 h-[70vh] bg-slate-50 dark:bg-slate-950/60">
+              {previewDocument.isPdf ? (
+                <iframe src={previewDocument.url} title={previewDocument.fileName} className="w-full h-full rounded-xl" />
+              ) : (
+                <img src={previewDocument.url} alt={previewDocument.fileName} className="w-full h-full object-contain" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Vendor Details Modal */}
       {selectedVendor && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-start justify-center p-4 overflow-y-auto">
@@ -487,9 +545,13 @@ const VendorsPage = () => {
                 <div className="md:col-span-2">
                   <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">NIRA ID Document:</strong>
                   {getDocumentLink(selectedVendor.nira_id) ? (
-                    <a href={getDocumentLink(selectedVendor.nira_id).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.nira_id).fileName}
-                    </a>
+                    <button
+                      type="button"
+                      onClick={() => openDocumentPreview(selectedVendor.nira_id, getDocumentLink(selectedVendor.nira_id).fileName)}
+                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
+                    >
+                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.nira_id).fileName}`}
+                    </button>
                   ) : (
                     <span>N/A</span>
                   )}
@@ -497,9 +559,13 @@ const VendorsPage = () => {
                 <div className="md:col-span-2">
                   <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Government Patent Document:</strong>
                   {getDocumentLink(selectedVendor.government_patent) ? (
-                    <a href={getDocumentLink(selectedVendor.government_patent).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.government_patent).fileName}
-                    </a>
+                    <button
+                      type="button"
+                      onClick={() => openDocumentPreview(selectedVendor.government_patent, getDocumentLink(selectedVendor.government_patent).fileName)}
+                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
+                    >
+                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.government_patent).fileName}`}
+                    </button>
                   ) : (
                     <span>N/A</span>
                   )}
@@ -507,9 +573,13 @@ const VendorsPage = () => {
                 <div className="md:col-span-2">
                   <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Passport Document:</strong>
                   {getDocumentLink(selectedVendor.passport_number) ? (
-                    <a href={getDocumentLink(selectedVendor.passport_number).href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-primary font-bold hover:underline">
-                      View {getDocumentLink(selectedVendor.passport_number).fileName}
-                    </a>
+                    <button
+                      type="button"
+                      onClick={() => openDocumentPreview(selectedVendor.passport_number, getDocumentLink(selectedVendor.passport_number).fileName)}
+                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
+                    >
+                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.passport_number).fileName}`}
+                    </button>
                   ) : (
                     <span>N/A</span>
                   )}

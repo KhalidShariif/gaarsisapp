@@ -138,7 +138,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _completeLogin(Map<String, dynamic> data) async {
     final prefs = await SharedPreferences.getInstance();
     final user = Map<String, dynamic>.from(data['user'] as Map);
-    final role = user['role']?.toString() ?? '';
+    final role = (user['role'] ?? data['role'])?.toString().toLowerCase().trim() ?? '';
 
     await prefs.setString('token', data['token'].toString());
     await prefs.setString('user_role', role);
@@ -155,13 +155,18 @@ class _LoginScreenState extends State<LoginScreen> {
       await DriverPresenceService.instance.start();
       if (!mounted) return;
       Navigator.pushReplacementNamed(context, AppRoutes.driverDashboard);
+    } else if (role == 'car_wash_worker' || role == 'worker') {
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(context, AppRoutes.workerDashboard);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unknown user role. Please contact support.'),
+        SnackBar(
+          content: Text('Unknown user role ($role). Please contact support.'),
         ),
       );
     }
+
+
   }
 
   Future<void> _handleGoogleAuthenticationEvent(
@@ -368,25 +373,25 @@ class _LoginScreenState extends State<LoginScreen> {
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
-                            TextButton(
-                              onPressed: () {
-                                debugPrint('DEBUG: Forgot Password clicked');
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Password reset functionality coming soon!',
-                                    ),
-                                  ),
-                                );
-                              },
-                              child: Text(
-                                'Forgot Password?',
-                                style: AppTypography.bodySmall.copyWith(
-                                  color: AppColors.primary,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
+                            // TextButton(
+                            //   onPressed: () {
+                            //     debugPrint('DEBUG: Forgot Password clicked');
+                            //     ScaffoldMessenger.of(context).showSnackBar(
+                            //       const SnackBar(
+                            //         content: Text(
+                            //           'If Password reset functionality coming soon!',
+                            //         ),
+                            //       ),
+                            //     );
+                            //   },
+                            //   child: Text(
+                            //     'Forgot Password?',
+                            //     style: AppTypography.bodySmall.copyWith(
+                            //       color: AppColors.primary,
+                            //       fontWeight: FontWeight.bold,
+                            //     ),
+                            //   ),
+                            // ),
                           ],
                         ),
                         CustomTextField(
