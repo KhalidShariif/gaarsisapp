@@ -46,12 +46,18 @@ import VendorSettings from './pages/vendor/Settings';
 import VendorSettlements from './pages/vendor/Settlements';
 import VendorCarWashBookings from './pages/vendor/CarWashBookings';
 import VendorCarWashServices from './pages/vendor/CarWashServices';
+import OrderDetail from './pages/vendor/OrderDetail';
+import CarWashBookingDetail from './pages/vendor/CarWashBookingDetail';
 // CarWashWorkers is now embedded inside DriversFleetManagement (Personnel Management page)
 
 // ── Car Wash Worker shell + pages ──
 import WorkerLayout from './components/worker/WorkerLayout';
-import WorkerDashboard from './pages/worker/WorkerDashboard';
+import WorkerHome from './pages/worker/WorkerHome';
+import WorkerJobs from './pages/worker/WorkerJobs';
 import WorkerJobDetail from './pages/worker/WorkerJobDetail';
+import WorkerHistory from './pages/worker/WorkerHistory';
+import WorkerProfile from './pages/worker/WorkerProfile';
+import WorkerNotifications from './pages/worker/WorkerNotifications';
 import WorkerChangePassword from './pages/worker/WorkerChangePassword';
 
 // Sends "/" to the right place based on the current session.
@@ -109,7 +115,9 @@ function App() {
                     <Route path="purchases_history" element={<VendorPurchases />} />
                     <Route path="inventory_management" element={<VendorInventory />} />
                     <Route path="orders_list" element={<VendorOrders />} />
+                    <Route path="orders/:orderId" element={<OrderDetail />} />
                     <Route path="delivery_tracking" element={<VendorDeliveries />} />
+                    <Route path="delivery_tracking/:orderId" element={<OrderDetail />} />
                     <Route path="drivers_fleet_management" element={<VendorDrivers />} />
                     <Route path="suppliers_directory" element={<VendorSuppliers />} />
                     <Route path="reports_analytics" element={<VendorReports />} />
@@ -123,14 +131,19 @@ function App() {
                     {/* car_wash_workers now lives inside drivers_fleet_management (Personnel Management) */}
                     <Route path="car_wash_workers" element={<Navigate to="/vendor/drivers_fleet_management" replace />} />
                     <Route path="car_wash_bookings" element={<VendorCarWashBookings />} />
+                    <Route path="car_wash_bookings/:bookingId" element={<CarWashBookingDetail />} />
                   </Route>
                 </Route>
 
                 {/* Car Wash Worker area — car_wash_worker role only */}
                 <Route element={<ProtectedRoute role="car_wash_worker" />}>
                   <Route path="/worker" element={<WorkerLayout />}>
-                    <Route index element={<WorkerDashboard />} />
+                    <Route index element={<WorkerHome />} />
+                    <Route path="jobs" element={<WorkerJobs />} />
                     <Route path="jobs/:id" element={<WorkerJobDetail />} />
+                    <Route path="history" element={<WorkerHistory />} />
+                    <Route path="profile" element={<WorkerProfile />} />
+                    <Route path="notifications" element={<WorkerNotifications />} />
                     <Route path="change-password" element={<WorkerChangePassword />} />
                   </Route>
                 </Route>

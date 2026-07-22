@@ -1,7 +1,31 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { KeyRound, Loader2, ShieldCheck } from 'lucide-react';
+import { Lock, Loader2, ShieldCheck, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
 import api from '../../utils/api';
+import { TopBar } from '../../components/worker/workerUi';
+
+const Field = ({ label, value, onChange }) => {
+  const [show, setShow] = useState(false);
+  return (
+    <div>
+      <label className="mb-1.5 block text-[12px] font-semibold text-slate-500">{label}</label>
+      <div className="flex items-center rounded-xl border border-slate-200 bg-white px-3 focus-within:border-blue-500">
+        <Lock size={16} className="text-slate-400" />
+        <input
+          type={show ? 'text' : 'password'}
+          required
+          value={value}
+          onChange={onChange}
+          className="w-full bg-transparent px-3 py-3 text-[14px] font-medium text-slate-800 focus:outline-none"
+          placeholder="••••••••"
+        />
+        <button type="button" onClick={() => setShow((s) => !s)} className="text-slate-400" aria-label="Toggle">
+          {show ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const WorkerChangePassword = () => {
   const navigate = useNavigate();
@@ -28,7 +52,7 @@ const WorkerChangePassword = () => {
       });
       localStorage.removeItem('worker_must_change_password');
       setDone(true);
-      setTimeout(() => navigate('/worker', { replace: true }), 1200);
+      setTimeout(() => navigate('/worker/profile', { replace: true }), 1200);
     } catch (err) {
       setError(err.response?.data?.message || 'Could not change your password.');
     } finally {
@@ -36,67 +60,38 @@ const WorkerChangePassword = () => {
     }
   };
 
-  const inputClass =
-    'block w-full rounded-2xl border border-outline-variant/10 bg-surface-container-low px-4 py-3.5 font-medium text-on-surface placeholder:text-on-surface-variant/40 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20';
-
   return (
-    <div className="mx-auto max-w-md space-y-4">
-      <div className="rounded-2xl border border-outline-variant/15 bg-surface-container-lowest p-6">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-            <KeyRound size={20} />
-          </div>
-          <div>
-            <h1 className="font-headline text-xl font-black text-on-surface">Change Password</h1>
-            <p className="text-sm text-on-surface-variant">Keep your account secure.</p>
-          </div>
-        </div>
-
-        {mustChange && !done && (
-          <div className="mb-4 flex gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
+    <div>
+      <TopBar title="Change Password" onBack={() => navigate('/worker/profile')} />
+      <div className="px-5 pt-5">
+        {mustChange && !done ? (
+          <div className="mb-4 flex gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-[13px] font-semibold text-amber-800">
             <ShieldCheck size={16} className="mt-0.5 shrink-0" />
             You are using a temporary password. Please set a new one to continue.
           </div>
-        )}
+        ) : null}
 
         {done ? (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-center text-sm font-bold text-emerald-700">
-            Password updated. Taking you to your jobs…
+          <div className="flex flex-col items-center gap-2 rounded-2xl bg-green-50 px-4 py-10 text-center">
+            <CheckCircle2 size={40} className="text-green-500" />
+            <p className="text-[15px] font-bold text-green-700">Password updated</p>
+            <p className="text-[13px] text-green-600/80">Taking you back to your profile…</p>
           </div>
         ) : (
-          <form onSubmit={submit} className="space-y-4">
-            {error && (
-              <p className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
-                {error}
-              </p>
-            )}
-            <div className="space-y-2">
-              <label className="block px-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                Current password
-              </label>
-              <input type="password" required className={inputClass}
-                     value={form.current_password} onChange={set('current_password')} />
-            </div>
-            <div className="space-y-2">
-              <label className="block px-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                New password
-              </label>
-              <input type="password" required className={inputClass}
-                     value={form.new_password} onChange={set('new_password')} />
-            </div>
-            <div className="space-y-2">
-              <label className="block px-1 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                Confirm new password
-              </label>
-              <input type="password" required className={inputClass}
-                     value={form.confirm_password} onChange={set('confirm_password')} />
-            </div>
+          <form onSubmit={submit} className="space-y-4 rounded-2xl bg-white p-4 shadow-sm shadow-slate-200/70">
+            {error ? (
+              <p className="rounded-xl bg-rose-50 px-3 py-2.5 text-[13px] font-semibold text-rose-600">{error}</p>
+            ) : null}
+            <Field label="Current password" value={form.current_password} onChange={set('current_password')} />
+            <Field label="New password" value={form.new_password} onChange={set('new_password')} />
+            <Field label="Confirm new password" value={form.confirm_password} onChange={set('confirm_password')} />
             <button
-              type="submit" disabled={saving}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-primary py-4 text-sm font-black text-on-primary shadow-lg shadow-primary/20 disabled:opacity-50"
+              type="submit"
+              disabled={saving}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-[15px] font-bold text-white active:bg-blue-700 disabled:opacity-60"
             >
-              {saving && <Loader2 size={16} className="animate-spin" />}
-              {saving ? 'Saving…' : 'Update password'}
+              {saving ? <Loader2 size={17} className="animate-spin" /> : null}
+              {saving ? 'Saving…' : 'Update Password'}
             </button>
           </form>
         )}

@@ -1,69 +1,52 @@
 import React from 'react';
-import { Outlet, useNavigate, NavLink } from 'react-router-dom';
-import { LogOut, LayoutGrid, KeyRound } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
-import { getUser } from '../../utils/auth';
-import BrandLogo from '../shared/BrandLogo';
+import { Outlet, NavLink } from 'react-router-dom';
+import { Home, ClipboardList, History, User } from 'lucide-react';
 
-// Dedicated shell for the Car Wash Worker app. Deliberately minimal — a worker
-// only ever sees their own jobs and their account, never any vendor controls.
-const WorkerLayout = () => {
-  const { logout } = useAuth();
-  const navigate = useNavigate();
-  const worker = getUser() || {};
-  const name =
-    `${worker.first_name || ''} ${worker.last_name || ''}`.trim() ||
-    worker.name ||
-    'Worker';
+// ─── Car Wash Worker shell ────────────────────────────────────────────────────
+// A phone-framed container (centered on desktop, full width on mobile) with a
+// simple 4-item bottom navigation, exactly like the reference design. Each
+// screen renders its own blue header inside the scroll area.
 
-  const handleLogout = async () => {
-    await logout();
-    navigate('/login', { replace: true });
-  };
+const NAV = [
+  { to: '/worker', end: true, icon: Home, label: 'Home' },
+  { to: '/worker/jobs', icon: ClipboardList, label: 'Jobs' },
+  { to: '/worker/history', icon: History, label: 'History' },
+  { to: '/worker/profile', icon: User, label: 'Profile' },
+];
 
-  const navClass = ({ isActive }) =>
-    `flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
-      isActive
-        ? 'bg-primary/10 text-primary'
-        : 'text-on-surface-variant hover:bg-surface-container-high'
-    }`;
-
-  return (
-    <div className="min-h-screen bg-surface-container font-body">
-      <header className="sticky top-0 z-20 border-b border-outline-variant/10 bg-surface-container-lowest/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" showName={false} />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold leading-tight text-on-surface">{name}</p>
-              <p className="truncate text-xs text-on-surface-variant">
-                {worker.vendor_business_name || 'Car Wash Worker'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <NavLink to="/worker" end className={navClass} title="My Jobs">
-              <LayoutGrid size={18} />
-            </NavLink>
-            <NavLink to="/worker/change-password" className={navClass} title="Change Password">
-              <KeyRound size={18} />
-            </NavLink>
-            <button
-              onClick={handleLogout}
-              title="Log out"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-on-surface-variant hover:bg-rose-500/10 hover:text-rose-500"
-            >
-              <LogOut size={18} />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-3xl px-4 py-5">
+const WorkerLayout = () => (
+  <div className="min-h-screen w-full bg-slate-200/50 flex justify-center">
+    <div className="relative flex min-h-screen w-full max-w-md flex-col bg-slate-50 shadow-xl">
+      <main className="flex-1 pb-24">
         <Outlet />
       </main>
+
+      {/* Bottom navigation — sticks to the bottom of the phone column */}
+      <nav className="sticky bottom-0 z-20 border-t border-slate-100 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-md items-stretch justify-around px-2 py-2">
+          {NAV.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                `flex flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                  isActive ? 'text-blue-600' : 'text-slate-400 active:text-slate-600'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <item.icon size={22} strokeWidth={isActive ? 2.6 : 2} />
+                  {item.label}
+                </>
+              )}
+            </NavLink>
+          ))}
+        </div>
+      </nav>
     </div>
-  );
-};
+  </div>
+);
 
 export default WorkerLayout;
