@@ -610,7 +610,8 @@ class VendorController {
     const vendorId = await VendorController.resolveVendorId(req);
     try {
       const DriverModel = require('../models/driverModel');
-      const drivers = await DriverModel.getAllAvailableDrivers(vendorId);
+      // getAllDrivers returns ALL drivers for fleet management (unfiltered by online status)
+      const drivers = await DriverModel.getAllDrivers(vendorId);
       res.json(drivers);
     } catch (error) {
       console.error('Vendor Get Drivers Error:', error);

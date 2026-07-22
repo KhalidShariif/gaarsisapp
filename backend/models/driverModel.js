@@ -483,6 +483,47 @@ class DriverModel {
     }
   }
 
+  /**
+   * Returns ALL drivers for fleet management (no status filtering).
+   * Used by GET /vendor/drivers for the Delivery Personnel page.
+   */
+  static async getAllDrivers(vendorId = null) {
+    await DriverModel.ensurePresenceSchema();
+
+    // Auto-expire stale online markers (2-minute timeout)
+    await db.query(`
+      UPDATE drivers
+      SET is_online = 0, status = 'offline', availability_status = 'offline'
+      WHERE is_online = 1
+        AND (COALESCE(last_seen_at, last_seen) IS NULL
+             OR COALESCE(last_seen_at, last_seen) < DATE_SUB(NOW(), INTERVAL 2 MINUTE))
+    `);
+
+    let query = `
+      SELECT d.id,
+             CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, '')) AS full_name,
+             d.first_name, d.last_name, d.vehicle_type, d.plate_number, d.address,
+             d.rating, d.total_deliveries, d.wallet_balance,
+             d.is_online,
+             COALESCE(d.availability_status, d.status) AS availability_status,
+             COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) AS account_status,
+             d.verification_status, d.profile_picture, d.profile_image,
+             d.current_order_id, d.vendor_id,
+             COALESCE(d.last_seen_at, d.last_seen) AS last_seen_at,
+             u.email, u.phone, u.username, u.status AS user_status
+      FROM drivers d
+      LEFT JOIN users u ON d.user_id = u.id
+    `;
+    const params = [];
+    if (vendorId) {
+      query += ' WHERE (d.vendor_id = ? OR d.vendor_id IS NULL)';
+      params.push(vendorId);
+    }
+    query += ' ORDER BY d.is_online DESC, d.first_name ASC';
+    const [rows] = await db.query(query, params);
+    return rows;
+  }
+
   static async getAllAvailableDrivers(vendorId = null) {
     await DriverModel.ensurePresenceSchema();
 
