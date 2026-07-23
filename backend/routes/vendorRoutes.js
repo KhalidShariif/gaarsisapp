@@ -59,6 +59,7 @@ router.post('/products', upload.single('image'), VendorController.createProduct)
 router.put('/products/:id', upload.single('image'), VendorController.updateProduct);
 router.delete('/products/:id', VendorController.deleteProduct);
 router.get('/orders', VendorController.getOrders);
+router.get('/orders/:orderId/delivery-proof', VendorController.getDeliveryProof);
 router.get('/orders/:id', VendorController.getOrderDetail);
 router.get('/stats', VendorController.getDashboardStats);
 router.get('/notifications', VendorController.getNotifications);

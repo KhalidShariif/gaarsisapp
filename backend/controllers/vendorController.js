@@ -212,6 +212,52 @@ class VendorController {
     }
   }
 
+  // ─── Delivery proof for one of the vendor's own orders ───────────────────────
+  // The driver uploads a proof photo (and/or verifies the delivery code); the
+  // vendor views it here. Strictly scoped: the order must belong to this vendor.
+  static async getDeliveryProof(req, res) {
+    try {
+      const vendorId = await VendorController.resolveVendorId(req);
+      const orderId = Number.parseInt(req.params.orderId, 10);
+      if (!Number.isInteger(orderId) || orderId <= 0) {
+        return res.status(400).json({ success: false, message: 'A valid order id is required.' });
+      }
+
+      const db = require('../config/db');
+      const [rows] = await db.query(
+        `SELECT d.proof_image_url, d.status AS delivery_status, d.delivered_at,
+                d.delivery_code_verified_at,
+                TRIM(CONCAT(COALESCE(dr.first_name, ''), ' ', COALESCE(dr.last_name, ''))) AS driver_name
+         FROM orders o
+         JOIN deliveries d ON d.order_id = o.id
+         LEFT JOIN drivers dr ON dr.id = d.driver_id
+         WHERE o.id = ? AND o.vendor_id = ?
+         ORDER BY d.id DESC
+         LIMIT 1`,
+        [orderId, vendorId]
+      );
+
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'No delivery found for this order.' });
+      }
+
+      const row = rows[0];
+      return res.json({
+        success: true,
+        data: {
+          photoUrl: row.proof_image_url || null,
+          deliveryStatus: row.delivery_status || null,
+          uploadedAt: row.delivered_at || null,
+          driverName: (row.driver_name || '').trim() || null,
+          codeVerified: Boolean(row.delivery_code_verified_at),
+        },
+      });
+    } catch (error) {
+      console.error('Vendor Get Delivery Proof Error:', error);
+      res.status(500).json({ success: false, message: 'Failed to load the delivery proof.' });
+    }
+  }
+
   // ─── Single order detail (vendor-scoped) ─────────────────────────────────────
   static async getOrderDetail(req, res) {
     try {
@@ -395,6 +441,18 @@ class VendorController {
 
       const success = await VendorModel.updateOrderStatus(id, vendorId, target);
       if (success) {
+        if (target === 'cancelled') {
+          const DriverModel = require('../models/driverModel');
+          const releasedDriverIds = await DriverModel.releaseDriversForOrder(Number(id));
+          const io = req.app.get('io');
+          for (const driverId of releasedDriverIds) {
+            io?.to(`vendor-${vendorId}`).emit('driver-availability-updated', {
+              driver_id: driverId,
+              order_id: Number(id),
+              availability_status: 'released',
+            });
+          }
+        }
         res.json({ success: true, message: `Order status updated to ${target}`, status: target });
       } else {
         res.status(404).json({ success: false, message: 'Order not found' });
@@ -526,7 +584,7 @@ class VendorController {
         SELECT d.id as delivery_id, o.id as order_id, d.status,
                CONCAT(dr.first_name, ' ', dr.last_name) as driver_name, u_dr.phone as driver_phone,
                dr.current_lat as driver_latitude, dr.current_lng as driver_longitude,
-               IF(dr.is_online = 1 AND dr.last_seen >= DATE_SUB(NOW(), INTERVAL 30 SECOND), 1, 0) as driver_is_online,
+               IF(dr.is_online = 1 AND COALESCE(dr.last_seen_at, dr.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE), 1, 0) as driver_is_online,
                dr.last_seen as driver_last_seen,
                COALESCE(c.first_name, u_cust.username, 'Customer') as customer_name,
                COALESCE(u_cust.phone, 'No phone') as customer_phone,
@@ -740,7 +798,7 @@ class VendorController {
         return res.status(404).json({ success: false, message: 'Order not found for this vendor' });
       }
       const DriverModel = require('../models/driverModel');
-      await DriverModel.assignDriverToOrder(orderId, driverId);
+      await DriverModel.assignDriverToOrder(orderId, driverId, vendorId);
       const [rows] = await db.query(
         `SELECT c.id as customer_id, u.id as user_id, o.id as order_id, o.vendor_id,
                 COALESCE(CONCAT(dr.first_name, ' ', dr.last_name), dr.first_name, 'your driver') as driver_name
@@ -768,7 +826,10 @@ class VendorController {
       res.json({ success: true, message: 'Driver assigned successfully' });
     } catch (error) {
       console.error('Vendor Assign Driver Error:', error);
-      res.status(500).json({ success: false, message: 'Failed to assign driver' });
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || 'Failed to assign driver',
+      });
     }
   }
 
@@ -793,56 +854,8 @@ class VendorController {
     }
 
     try {
-      // Verify order belongs to vendor
-      const [orderRows] = await db.query(
-        `SELECT o.id, o.status, o.delivery_address, o.distance_km,
-                o.delivery_fee, o.distance_km as estimated_distance,
-                COALESCE(v.business_name, v.name, 'Vendor') as vendor_name,
-                v.address as vendor_address,
-                CONCAT(c.first_name, ' ', c.last_name) as customer_name,
-                c.id as customer_id
-         FROM orders o
-         JOIN vendors v ON v.id = o.vendor_id
-         JOIN customers c ON c.id = o.customer_id
-         WHERE o.id = ? AND o.vendor_id = ?`,
-        [orderId, vendorId]
-      );
-      if (orderRows.length === 0) {
-        return res.status(404).json({ success: false, message: 'Order not found for this vendor.' });
-      }
-      const order = orderRows[0];
-      if (['delivered', 'cancelled'].includes((order.status || '').toLowerCase())) {
-        return res.status(409).json({ success: false, message: 'Cannot send offer: order is already ' + order.status + '.' });
-      }
-
-      // Verify driver satisfies all availability conditions
       const DriverModel = require('../models/driverModel');
-      const [driverRows] = await db.query(
-        `SELECT d.id, d.first_name, d.last_name, d.vehicle_type, d.is_online,
-                d.vendor_id as driver_vendor_id, u.id as user_id
-         FROM drivers d
-         JOIN users u ON u.id = d.user_id
-         WHERE d.id = ? AND (d.vendor_id = ? OR d.vendor_id IS NULL)
-           AND COALESCE(d.is_active, 1) = 1
-           AND u.status = 'active'
-           AND d.is_online = 1
-           AND COALESCE(d.availability_status, d.status) = 'available'
-           AND COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) = 'approved'
-           AND d.current_order_id IS NULL
-           AND (COALESCE(d.last_seen_at, d.last_seen) IS NOT NULL 
-                AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE))`,
-        [driverId, vendorId]
-      );
-      if (driverRows.length === 0) {
-        return res.status(409).json({
-          success: false,
-          message: 'This driver is no longer available. Please select another driver.',
-        });
-      }
-      const driver = driverRows[0];
-
-      // Create the offer
-      const offerId = await DriverModel.createOffer({
+      const { offerId, order, driver } = await DriverModel.createValidatedOffer({
         orderId: Number(orderId),
         driverId: Number(driverId),
         vendorId: Number(vendorId),
