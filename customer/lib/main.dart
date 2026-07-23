@@ -43,6 +43,8 @@ import 'features/customers/presentation/screens/offer_details_screen.dart';
 import 'features/customers/presentation/screens/offers_list_screen.dart';
 import 'features/customers/presentation/screens/location_onboarding_screen.dart';
 import 'features/drivers/presentation/screens/driver_dashboard_screen.dart';
+import 'features/drivers/presentation/screens/driver_notifications_screen.dart';
+import 'core/services/driver_offers_service.dart';
 import 'features/drivers/presentation/screens/assigned_deliveries_screen.dart';
 import 'features/drivers/presentation/screens/delivery_details_screen.dart';
 import 'features/drivers/presentation/screens/driver_profile_screen.dart';
@@ -82,6 +84,7 @@ void main() async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: themeProvider),
+        ChangeNotifierProvider.value(value: DriverOffersService.instance),
         ChangeNotifierProvider(create: (_) => CustomerNotificationService()),
       ],
       child: const DeliveryApp(),
@@ -169,6 +172,8 @@ class DeliveryApp extends StatelessWidget {
             AppRoutes.driverProfile: (context) => const DriverProfileScreen(),
             AppRoutes.driverHistory: (context) => const DriverHistoryScreen(),
             AppRoutes.driverWallet: (context) => const EarningsWalletScreen(),
+            AppRoutes.driverNotifications: (context) =>
+                const DriverNotificationsScreen(),
 
             // Worker Routes
             AppRoutes.workerDashboard: (context) =>

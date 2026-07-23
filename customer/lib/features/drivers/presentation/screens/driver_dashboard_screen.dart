@@ -6,9 +6,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/routes/app_routes.dart';
+import '../../../../core/services/driver_offers_service.dart';
 import '../../../../core/services/driver_presence_service.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/utils/api_service.dart';
+import '../widgets/delivery_assignment_card.dart';
 import '../widgets/driver_bottom_nav.dart';
 
 class DriverDashboardScreen extends StatefulWidget {
@@ -35,6 +37,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
     _loadDriverData();
     _activatePresence();
     _fetchStats();
+    // Real assignment requests (delivery_offers) for THIS driver only.
+    DriverOffersService.instance.refresh();
   }
 
   Future<void> _activatePresence() async {
@@ -121,6 +125,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildHeader(isDark),
+                _buildAssignmentRequests(),
                 const SizedBox(height: AppSpacing.xl),
                 _buildStatusBanner(isDark),
                 const SizedBox(height: AppSpacing.xl),
@@ -174,20 +179,100 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
             ),
           ],
         ),
-        GestureDetector(
-          onTap: () => Navigator.pushNamed(context, AppRoutes.driverProfile),
-          child: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+        Row(
+          children: [
+            _buildNotificationBell(),
+            const SizedBox(width: 10),
+            GestureDetector(
+              onTap: () => Navigator.pushNamed(context, AppRoutes.driverProfile),
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withOpacity(0.1),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+                ),
+                child: const Icon(Icons.person, color: AppColors.primary),
+              ),
             ),
-            child: const Icon(Icons.person, color: AppColors.primary),
-          ),
+          ],
         ),
       ],
+    );
+  }
+
+  // Bell with an unread badge showing the number of pending assignments.
+  Widget _buildNotificationBell() {
+    return AnimatedBuilder(
+      animation: DriverOffersService.instance,
+      builder: (context, _) {
+        final count = DriverOffersService.instance.count;
+        return GestureDetector(
+          onTap: () => Navigator.pushNamed(context, AppRoutes.driverNotifications),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withOpacity(0.1),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.primary.withOpacity(0.2)),
+                ),
+                child: const Icon(Icons.notifications_none, color: AppColors.primary),
+              ),
+              if (count > 0)
+                Positioned(
+                  right: -2,
+                  top: -2,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    constraints: const BoxConstraints(minWidth: 20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE11D48),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: Text(
+                      count > 9 ? '9+' : '$count',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // The persistent "New Delivery Assignment" cards on the dashboard itself.
+  Widget _buildAssignmentRequests() {
+    return AnimatedBuilder(
+      animation: DriverOffersService.instance,
+      builder: (context, _) {
+        final offers = DriverOffersService.instance.offers;
+        if (offers.isEmpty) return const SizedBox(height: AppSpacing.xl);
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: offers
+                .map((o) => DeliveryAssignmentCard(
+                      offer: o,
+                      onResponded: (action) {
+                        if (action == 'accept') {
+                          Navigator.pushNamed(context, AppRoutes.driverDeliveries);
+                        }
+                      },
+                    ))
+                .toList(),
+          ),
+        );
+      },
     );
   }
 

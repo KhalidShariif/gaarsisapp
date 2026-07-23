@@ -1,16 +1,78 @@
 const db = require('../config/db');
 const { computeCommission } = require('../config/commission');
 
+let presenceSchemaPromise = null;
+let deliveryOfferSchemaPromise = null;
+
 class DriverModel {
   static async ensurePresenceSchema() {
-    try {
-      const [columns] = await db.query("SHOW COLUMNS FROM drivers LIKE 'last_seen'");
-      if (columns.length === 0) {
-        await db.query('ALTER TABLE drivers ADD COLUMN last_seen TIMESTAMP NULL DEFAULT NULL');
+    if (presenceSchemaPromise) return presenceSchemaPromise;
+    presenceSchemaPromise = (async () => {
+      try {
+        const [columns] = await db.query("SHOW COLUMNS FROM drivers LIKE 'last_seen'");
+        if (columns.length === 0) {
+          await db.query('ALTER TABLE drivers ADD COLUMN last_seen TIMESTAMP NULL DEFAULT NULL');
+        }
+        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1`);
+        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS availability_status VARCHAR(40) NOT NULL DEFAULT 'available'`);
+        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS account_status VARCHAR(40) NOT NULL DEFAULT 'approved'`);
+        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS current_order_id INT NULL DEFAULT NULL`);
+        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP NULL DEFAULT NULL`);
+        await db.query(`UPDATE drivers SET last_seen_at = last_seen
+                        WHERE last_seen_at IS NULL AND last_seen IS NOT NULL`);
+        await db.query(`UPDATE drivers
+          SET availability_status = CASE
+            WHEN status = 'busy' THEN 'busy'
+            WHEN status = 'offline' THEN 'offline'
+            ELSE 'available' END
+          WHERE availability_status IS NULL OR availability_status = ''
+             OR (availability_status = 'available' AND status IN ('busy', 'offline'))`);
+        await db.query(`UPDATE drivers
+          SET account_status = CASE
+            WHEN verification_status = 'rejected' THEN 'rejected'
+            WHEN verification_status = 'pending' THEN 'pending'
+            ELSE 'approved' END
+          WHERE account_status IS NULL OR account_status = ''
+             OR (account_status = 'approved' AND verification_status IN ('pending', 'rejected'))`);
+      } catch (error) {
+        console.warn('[DRIVER PRESENCE] Could not ensure presence schema:', error.message);
+        presenceSchemaPromise = null;
+        throw error;
       }
-    } catch (error) {
-      console.warn('[DRIVER PRESENCE] Could not ensure last_seen column:', error.message);
-    }
+    })();
+    return presenceSchemaPromise;
+  }
+
+  static async ensureDeliveryOfferSchema() {
+    if (deliveryOfferSchemaPromise) return deliveryOfferSchemaPromise;
+    deliveryOfferSchemaPromise = (async () => {
+      await db.query(`CREATE TABLE IF NOT EXISTS delivery_offers (
+        id INT NOT NULL AUTO_INCREMENT,
+        order_id INT NOT NULL,
+        driver_id INT NOT NULL,
+        vendor_id INT NOT NULL,
+        offered_amount DECIMAL(10,2) NOT NULL,
+        status ENUM('pending','accepted','declined','expired','cancelled') NOT NULL DEFAULT 'pending',
+        offered_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        responded_at TIMESTAMP NULL,
+        expires_at TIMESTAMP NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        INDEX idx_do_order (order_id),
+        INDEX idx_do_driver (driver_id),
+        INDEX idx_do_vendor (vendor_id),
+        INDEX idx_do_status (status),
+        INDEX idx_do_pending (order_id, status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+      await db.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_earning DECIMAL(10,2) NULL`);
+      await db.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_assignment_status VARCHAR(40) NULL`);
+      await db.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS assigned_driver_id INT NULL`);
+    })().catch((error) => {
+      deliveryOfferSchemaPromise = null;
+      throw error;
+    });
+    return deliveryOfferSchemaPromise;
   }
 
   static async markOnline(driverId) {
@@ -40,8 +102,8 @@ class DriverModel {
            last_seen = NOW(),
            last_seen_at = NOW(),
            last_location_update = NOW(),
-           status = CASE WHEN current_order_id IS NOT NULL THEN 'busy' ELSE COALESCE(status, 'available') END,
-           availability_status = CASE WHEN current_order_id IS NOT NULL THEN 'busy' ELSE COALESCE(availability_status, 'available') END
+           status = CASE WHEN current_order_id IS NOT NULL THEN 'busy' ELSE 'available' END,
+           availability_status = CASE WHEN current_order_id IS NOT NULL THEN 'busy' ELSE 'available' END
        WHERE id = ?`,
       [driverId]
     );
@@ -69,9 +131,39 @@ class DriverModel {
     );
   }
 
+  static async expireStaleDrivers() {
+    await DriverModel.ensurePresenceSchema();
+    const [candidates] = await db.query(`
+      SELECT id, vendor_id
+      FROM drivers
+      WHERE is_online = 1
+        AND (COALESCE(last_seen_at, last_seen) IS NULL
+          OR COALESCE(last_seen_at, last_seen) < DATE_SUB(NOW(), INTERVAL 2 MINUTE))
+    `);
+    const expired = [];
+    for (const driver of candidates) {
+      const [result] = await db.query(`
+        UPDATE drivers
+        SET is_online = 0, status = 'offline', availability_status = 'offline'
+        WHERE id = ? AND is_online = 1
+          AND (COALESCE(last_seen_at, last_seen) IS NULL
+            OR COALESCE(last_seen_at, last_seen) < DATE_SUB(NOW(), INTERVAL 2 MINUTE))
+      `, [driver.id]);
+      if (result.affectedRows > 0) {
+        await db.query(`UPDATE users SET is_online = 0
+                        WHERE id = (SELECT user_id FROM drivers WHERE id = ?)`, [driver.id]);
+        expired.push(driver);
+      }
+    }
+    return expired;
+  }
+
   static async findByEmail(email) {
     const [rows] = await db.query(
-      `SELECT u.*, u.password_hash as password, d.id as driver_id, d.first_name, d.last_name, d.vehicle_type, d.is_online, d.vendor_id, d.profile_image
+      `SELECT u.*, u.password_hash as password, u.status AS user_status,
+              d.id as driver_id, d.first_name, d.last_name, d.vehicle_type,
+              d.is_online, d.vendor_id, d.profile_image,
+              d.is_active AS driver_is_active, d.account_status, d.verification_status
        FROM users u 
        JOIN drivers d ON u.id = d.user_id 
        WHERE (u.email = ? OR u.username = ?) AND u.role_id = 3`,
@@ -417,8 +509,8 @@ class DriverModel {
       const orderId = delivery[0].order_id;
       
       if (orderStatus === 'delivered') {
-        // Free up driver
-        await db.query('UPDATE drivers SET status = "available", is_online = 1 WHERE id = ?', [delivery[0].driver_id]);
+        // Release the assignment without forcing an offline driver back online.
+        await DriverModel.releaseDriverFromOrder(delivery[0].driver_id, orderId);
 
         // Calculate commission
         const [orderData] = await db.query('SELECT total_amount, vendor_id FROM orders WHERE id = ?', [orderId]);
@@ -464,8 +556,12 @@ class DriverModel {
         }
       } else {
         if (status === 'rejected') {
-          await db.query('UPDATE drivers SET status = "available", is_online = 1 WHERE id = ?', [delivery[0].driver_id]);
-          await db.query('UPDATE orders SET driver_id = NULL WHERE id = ?', [orderId]);
+          await DriverModel.releaseDriverFromOrder(delivery[0].driver_id, orderId);
+          await db.query(`UPDATE orders
+                          SET driver_id = NULL, assigned_driver_id = NULL,
+                              driver_assignment_status = NULL WHERE id = ?`, [orderId]);
+        } else if (status === 'failed') {
+          await DriverModel.releaseDriverFromOrder(delivery[0].driver_id, orderId);
         }
         await db.query(
           'UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
@@ -490,21 +586,14 @@ class DriverModel {
   static async getAllDrivers(vendorId = null) {
     await DriverModel.ensurePresenceSchema();
 
-    // Auto-expire stale online markers (2-minute timeout)
-    await db.query(`
-      UPDATE drivers
-      SET is_online = 0, status = 'offline', availability_status = 'offline'
-      WHERE is_online = 1
-        AND (COALESCE(last_seen_at, last_seen) IS NULL
-             OR COALESCE(last_seen_at, last_seen) < DATE_SUB(NOW(), INTERVAL 2 MINUTE))
-    `);
+    await DriverModel.expireStaleDrivers();
 
     let query = `
       SELECT d.id,
              CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, '')) AS full_name,
              d.first_name, d.last_name, d.vehicle_type, d.plate_number, d.address,
              d.rating, d.total_deliveries, d.wallet_balance,
-             d.is_online,
+             d.is_online, d.status,
              COALESCE(d.availability_status, d.status) AS availability_status,
              COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) AS account_status,
              d.verification_status, d.profile_picture, d.profile_image,
@@ -527,17 +616,9 @@ class DriverModel {
   static async getAllAvailableDrivers(vendorId = null) {
     await DriverModel.ensurePresenceSchema();
 
-    // Mark inactive drivers offline if last_seen > 2 minutes
-    await db.query(`
-      UPDATE drivers
-      SET is_online = 0, status = 'offline', availability_status = 'offline'
-      WHERE is_online = 1
-        AND (COALESCE(last_seen_at, last_seen) IS NULL 
-             OR COALESCE(last_seen_at, last_seen) < DATE_SUB(NOW(), INTERVAL 2 MINUTE))
-    `);
+    await DriverModel.expireStaleDrivers();
 
-    // Strict filter query satisfying all conditions:
-    // is_active = 1, is_online = 1, availability_status = 'available', account_status = 'approved', current_order_id IS NULL, last_seen >= NOW() - 2m
+    // Return only truly online, available, unassigned drivers with recent heartbeat
     let query = `
       SELECT d.id,
              CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, '')) AS full_name,
@@ -546,54 +627,87 @@ class DriverModel {
              d.vehicle_type,
              u.phone,
              u.email,
-             COALESCE(d.current_latitude, d.current_lat) AS current_latitude,
-             COALESCE(d.current_longitude, d.current_lng) AS current_longitude,
              d.is_online,
              COALESCE(d.availability_status, d.status) AS availability_status,
-             COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) AS account_status,
+             d.account_status,
+             COALESCE(d.last_seen_at, d.last_seen) AS last_seen_at,
              d.vendor_id
-      FROM drivers d 
+      FROM drivers d
       JOIN users u ON d.user_id = u.id
-      WHERE COALESCE(d.is_active, 1) = 1
+      WHERE d.is_active = 1
         AND u.status = 'active'
         AND d.is_online = 1
         AND COALESCE(d.availability_status, d.status) = 'available'
-        AND COALESCE(d.account_status, IF(d.verification_status='verified','approved','pending')) = 'approved'
+        AND d.account_status = 'approved'
+        AND d.verification_status = 'verified'
         AND d.current_order_id IS NULL
-        AND (COALESCE(d.last_seen_at, d.last_seen) IS NOT NULL 
+        AND (COALESCE(d.last_seen_at, d.last_seen) IS NOT NULL
              AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE))
     `;
     const params = [];
     if (vendorId) {
-      query += ' AND (d.vendor_id = ? OR d.vendor_id IS NULL)';
+      query += ' AND d.vendor_id = ?';
       params.push(vendorId);
     }
-    query += ' ORDER BY d.first_name ASC';
+    query += ' ORDER BY COALESCE(d.last_seen_at, d.last_seen) DESC, d.first_name ASC';
     const [rows] = await db.query(query, params);
     return rows;
   }
   
-  static async assignDriverToOrder(orderId, driverId) {
-    // Check if delivery already exists
-    const [existing] = await db.query('SELECT id FROM deliveries WHERE order_id = ?', [orderId]);
-    
-    if (existing.length > 0) {
-      await db.query(
-        'UPDATE deliveries SET driver_id = ?, status = "assigned", assigned_at = CURRENT_TIMESTAMP, responded_at = NULL, rejection_reason = NULL, response_reminder_sent_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?',
-        [driverId, orderId]
+  static async assignDriverToOrder(orderId, driverId, vendorId) {
+    await DriverModel.ensurePresenceSchema();
+    await DriverModel.ensureDeliveryOfferSchema();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [orders] = await connection.query(
+        'SELECT id FROM orders WHERE id = ? AND vendor_id = ? FOR UPDATE',
+        [orderId, vendorId],
       );
-    } else {
-      await db.query(
-        'INSERT INTO deliveries (order_id, driver_id, status, payout, assigned_at) VALUES (?, ?, "assigned", 5.00, CURRENT_TIMESTAMP)',
-        [orderId, driverId]
-      );
+      if (orders.length === 0) {
+        throw Object.assign(new Error('Order not found for this vendor.'), { statusCode: 404 });
+      }
+      const [drivers] = await connection.query(`
+        SELECT d.id FROM drivers d JOIN users u ON u.id = d.user_id
+        WHERE d.id = ? AND d.vendor_id = ?
+          AND d.is_active = 1 AND u.status = 'active'
+          AND d.account_status = 'approved' AND d.verification_status = 'verified'
+          AND d.is_online = 1 AND d.availability_status = 'available'
+          AND d.current_order_id IS NULL
+          AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+        FOR UPDATE
+      `, [driverId, vendorId]);
+      if (drivers.length === 0) {
+        throw Object.assign(
+          new Error('This driver is no longer online or available. Please select another driver.'),
+          { statusCode: 409 },
+        );
+      }
+      const [existing] = await connection.query('SELECT id FROM deliveries WHERE order_id = ?', [orderId]);
+      if (existing.length > 0) {
+        await connection.query(`UPDATE deliveries SET driver_id = ?, status = 'assigned',
+          assigned_at = CURRENT_TIMESTAMP, responded_at = NULL, rejection_reason = NULL,
+          response_reminder_sent_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?`,
+        [driverId, orderId]);
+      } else {
+        await connection.query(`INSERT INTO deliveries
+          (order_id, driver_id, status, payout, assigned_at)
+          VALUES (?, ?, 'assigned', 5.00, CURRENT_TIMESTAMP)`, [orderId, driverId]);
+      }
+      await connection.query(`UPDATE orders SET status = 'driver assigned',
+        updated_at = CURRENT_TIMESTAMP, assigned_driver_id = ?,
+        driver_assignment_status = 'driver_assigned',
+        driver_id = (SELECT user_id FROM drivers WHERE id = ?) WHERE id = ?`,
+      [driverId, driverId, orderId]);
+      await connection.query(`UPDATE drivers SET status = 'busy',
+        availability_status = 'busy', current_order_id = ? WHERE id = ?`, [orderId, driverId]);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-    
-    // Update order status to 'driver assigned'
-    await db.query(
-      'UPDATE orders SET status = "driver assigned", updated_at = CURRENT_TIMESTAMP, driver_id = (SELECT user_id FROM drivers WHERE id = ?) WHERE id = ?',
-      [driverId, orderId]
-    );
   }
 
   static async updateLocation(driverId, lat, lng) {
@@ -603,7 +717,10 @@ class DriverModel {
            current_latitude = ?, current_longitude = ?,
            last_location_update = CURRENT_TIMESTAMP,
            last_seen = NOW(),
-           is_online = 1
+           last_seen_at = NOW(),
+           is_online = 1,
+           status = CASE WHEN current_order_id IS NULL THEN 'available' ELSE 'busy' END,
+           availability_status = CASE WHEN current_order_id IS NULL THEN 'available' ELSE 'busy' END
        WHERE id = ?`,
       [lat, lng, lat, lng, driverId]
     );
@@ -682,15 +799,83 @@ class DriverModel {
     );
   }
 
+  static async createValidatedOffer({ orderId, driverId, vendorId, offeredAmount }) {
+    await DriverModel.ensurePresenceSchema();
+    await DriverModel.ensureDeliveryOfferSchema();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [orderRows] = await connection.query(`
+        SELECT o.id, o.status, o.driver_assignment_status, o.delivery_address, o.distance_km,
+               o.delivery_fee, o.distance_km AS estimated_distance,
+               COALESCE(v.business_name, v.name, 'Vendor') AS vendor_name,
+               v.address AS vendor_address,
+               CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+               c.id AS customer_id
+        FROM orders o
+        JOIN vendors v ON v.id = o.vendor_id
+        JOIN customers c ON c.id = o.customer_id
+        WHERE o.id = ? AND o.vendor_id = ? FOR UPDATE
+      `, [orderId, vendorId]);
+      if (orderRows.length === 0) {
+        throw Object.assign(new Error('Order not found for this vendor.'), { statusCode: 404 });
+      }
+      const order = orderRows[0];
+      if (['delivered', 'cancelled'].includes(String(order.status || '').toLowerCase())) {
+        throw Object.assign(new Error(`Cannot send offer: order is already ${order.status}.`), { statusCode: 409 });
+      }
+      if (order.driver_assignment_status === 'driver_assigned') {
+        throw Object.assign(new Error('A driver is already assigned to this order.'), { statusCode: 409 });
+      }
+
+      const [driverRows] = await connection.query(`
+        SELECT d.id, d.first_name, d.last_name, d.vehicle_type, d.is_online,
+               d.vendor_id AS driver_vendor_id, u.id AS user_id
+        FROM drivers d
+        JOIN users u ON u.id = d.user_id
+        WHERE d.id = ? AND d.vendor_id = ?
+          AND d.is_active = 1
+          AND u.status = 'active'
+          AND d.account_status = 'approved'
+          AND d.verification_status = 'verified'
+          AND d.is_online = 1
+          AND d.availability_status = 'available'
+          AND d.current_order_id IS NULL
+          AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+        FOR UPDATE
+      `, [driverId, vendorId]);
+      if (driverRows.length === 0) {
+        throw Object.assign(
+          new Error('This driver is no longer online or available. Please select another driver.'),
+          { statusCode: 409 },
+        );
+      }
+      const driver = driverRows[0];
+
+      const offerId = await DriverModel.createOffer(
+        { orderId, driverId, vendorId, offeredAmount },
+        connection,
+      );
+      await connection.commit();
+      return { offerId, order, driver };
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   /**
    * Create a new delivery offer.
    * Cancels any existing pending offer for the same order first.
    */
-  static async createOffer({ orderId, driverId, vendorId, offeredAmount }) {
+  static async createOffer({ orderId, driverId, vendorId, offeredAmount }, connection = db) {
+    await DriverModel.ensureDeliveryOfferSchema();
     // Cancel any outstanding pending offer before creating a new one
-    await DriverModel.cancelPendingOffers(orderId);
+    await DriverModel.cancelPendingOffers(orderId, connection);
 
-    const [result] = await db.query(
+    const [result] = await connection.query(
       `INSERT INTO delivery_offers
          (order_id, driver_id, vendor_id, offered_amount, status, offered_at)
        VALUES (?, ?, ?, ?, 'pending', NOW())`,
@@ -698,7 +883,7 @@ class DriverModel {
     );
 
     // Mark the order as offer_sent
-    await db.query(
+    await connection.query(
       `UPDATE orders
        SET driver_assignment_status = 'offer_sent',
            driver_earning = ?,
@@ -715,6 +900,7 @@ class DriverModel {
    * Fetch a single offer by id. Returns null if not found.
    */
   static async getOffer(offerId) {
+    await DriverModel.ensureDeliveryOfferSchema();
     const [rows] = await db.query(
       `SELECT o.*, d.first_name, d.last_name, d.vehicle_type,
               u.id as user_id
@@ -731,6 +917,7 @@ class DriverModel {
    * Get the current active (pending | accepted) offer for an order.
    */
   static async getOrderOffer(orderId) {
+    await DriverModel.ensureDeliveryOfferSchema();
     const [rows] = await db.query(
       `SELECT o.*, d.first_name, d.last_name, d.vehicle_type,
               u.id as user_id
@@ -751,6 +938,8 @@ class DriverModel {
    * Only the first driver to accept wins; subsequent calls get an error.
    */
   static async acceptOffer(offerId, driverId) {
+    await DriverModel.ensurePresenceSchema();
+    await DriverModel.ensureDeliveryOfferSchema();
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
@@ -799,6 +988,24 @@ class DriverModel {
       }
       if (order.driver_assignment_status === 'driver_assigned') {
         throw Object.assign(new Error('A driver has already been assigned to this order.'), { statusCode: 409 });
+      }
+
+      const [availableDriver] = await connection.query(`
+        SELECT d.id FROM drivers d
+        JOIN users u ON u.id = d.user_id
+        WHERE d.id = ? AND d.vendor_id = ?
+          AND d.is_active = 1 AND u.status = 'active'
+          AND d.account_status = 'approved' AND d.verification_status = 'verified'
+          AND d.is_online = 1 AND d.availability_status = 'available'
+          AND d.current_order_id IS NULL
+          AND COALESCE(d.last_seen_at, d.last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+        FOR UPDATE
+      `, [driverId, offer.vendor_id]);
+      if (availableDriver.length === 0) {
+        throw Object.assign(
+          new Error('You are no longer online or available for this delivery.'),
+          { statusCode: 409 },
+        );
       }
 
       // Accept the offer
@@ -871,6 +1078,7 @@ class DriverModel {
    * Decline an offer.
    */
   static async declineOffer(offerId, driverId) {
+    await DriverModel.ensureDeliveryOfferSchema();
     const [offerRows] = await db.query(
       'SELECT * FROM delivery_offers WHERE id = ? AND driver_id = ? AND status = ?',
       [offerId, driverId, 'pending']
@@ -902,16 +1110,69 @@ class DriverModel {
     return offer;
   }
 
+  static async releaseDriverFromOrder(driverId, orderId, connection = db) {
+    if (!driverId || !orderId) return 0;
+    const [result] = await connection.query(`
+      UPDATE drivers
+      SET current_order_id = NULL,
+          status = CASE
+            WHEN is_online = 1 AND COALESCE(last_seen_at, last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+              THEN 'available' ELSE 'offline' END,
+          availability_status = CASE
+            WHEN is_online = 1 AND COALESCE(last_seen_at, last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+              THEN 'available' ELSE 'offline' END,
+          is_online = CASE
+            WHEN is_online = 1 AND COALESCE(last_seen_at, last_seen) >= DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+              THEN 1 ELSE 0 END
+      WHERE id = ? AND current_order_id = ?
+    `, [driverId, orderId]);
+    return result.affectedRows;
+  }
+
+  static async releaseDriversForOrder(orderId) {
+    await DriverModel.ensurePresenceSchema();
+    await DriverModel.ensureDeliveryOfferSchema();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [drivers] = await connection.query(`
+        SELECT id FROM drivers WHERE current_order_id = ? FOR UPDATE
+      `, [orderId]);
+      for (const driver of drivers) {
+        await DriverModel.releaseDriverFromOrder(driver.id, orderId, connection);
+      }
+      await DriverModel.cancelPendingOffers(orderId, connection);
+      await connection.query(`UPDATE orders
+        SET driver_assignment_status = NULL, assigned_driver_id = NULL, driver_id = NULL
+        WHERE id = ?`, [orderId]);
+      await connection.commit();
+      return drivers.map((driver) => driver.id);
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
   /**
    * Get all pending offers for a driver (for the driver app home screen).
    */
   static async getPendingOffersForDriver(driverId) {
+    await DriverModel.ensureDeliveryOfferSchema();
     const [rows] = await db.query(
       `SELECT o.*, ord.id as order_id, ord.distance_km, ord.delivery_fee,
               ord.delivery_address as customer_destination,
               COALESCE(v.business_name, v.name, 'Vendor') as vendor_name,
               v.address as pickup_location,
-              CONCAT(c.first_name, ' ', c.last_name) as customer_name
+              CONCAT(c.first_name, ' ', c.last_name) as customer_name,
+              (SELECT GROUP_CONCAT(DISTINCT p.name ORDER BY p.name SEPARATOR ', ')
+                 FROM order_items oi JOIN products p ON p.id = oi.product_id
+                 WHERE oi.order_id = ord.id) as product_summary,
+              (SELECT cat.name
+                 FROM order_items oi JOIN products p ON p.id = oi.product_id
+                 JOIN categories cat ON cat.id = p.category_id
+                 WHERE oi.order_id = ord.id LIMIT 1) as order_type
        FROM delivery_offers o
        JOIN orders ord ON ord.id = o.order_id
        JOIN vendors v ON v.id = o.vendor_id

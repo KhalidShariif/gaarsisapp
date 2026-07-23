@@ -8,6 +8,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import '../utils/api_service.dart';
 import '../utils/app_navigator.dart';
+import 'driver_offers_service.dart';
 import '../../features/drivers/presentation/widgets/delivery_offer_sheet.dart';
 
 class DriverPresenceService with WidgetsBindingObserver {
@@ -136,9 +137,11 @@ class DriverPresenceService with WidgetsBindingObserver {
           unawaited(_handleForcedLogout());
         }
       })
-      // A vendor assigned/offered this driver a delivery → show the request.
+      // A vendor/admin assigned this driver a delivery → refresh the persistent
+      // assignment cards + bell badge, and surface the request immediately.
       ..on('delivery-offer', (data) {
         if (!identical(_socket, socket)) return;
+        unawaited(DriverOffersService.instance.refresh());
         _presentOffer(data);
       })
       ..connect();
@@ -172,6 +175,8 @@ class DriverPresenceService with WidgetsBindingObserver {
     _offerVisible = true;
     DeliveryOfferSheet.show(ctx, offer).then((result) {
       _offerVisible = false;
+      // Keep the persistent cards + badge in sync with whatever happened.
+      unawaited(DriverOffersService.instance.refresh());
       final after = rootContext;
       if (after != null) handleOfferResult(after, result);
     });
