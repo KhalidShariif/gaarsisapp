@@ -13,6 +13,7 @@
  */
 import React, { useEffect, useState, useCallback } from 'react';
 import api from '../../utils/api';
+import DeliveryProof from './DeliveryProof';
 import DriverDeliveryOfferCard from './DriverDeliveryOfferCard';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -121,8 +122,6 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
   const [error, setError] = useState(null);
   const [message, setMessage] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
-  const [drivers, setDrivers] = useState([]);
-  const [assigneeId, setAssigneeId] = useState('');
   const [showAssignBox, setShowAssignBox] = useState(false);
 
   const [user] = useState(() =>
@@ -141,7 +140,6 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
       setError(null);
       setMessage('');
       setShowAssignBox(false);
-      setAssigneeId('');
 
       const res = await api.get(`/vendor/orders/${numId}`);
       setData(res.data?.data ?? null);
@@ -161,29 +159,17 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
     }
   }, [orderId, isOpen]);
 
-  const fetchDrivers = useCallback(async () => {
-    if (!user?.id || !isOpen) return;
-    try {
-      const res = await api.get(`/vendor/drivers?vendorId=${user.id}`);
-      setDrivers(Array.isArray(res.data) ? res.data : []);
-    } catch {
-      // drivers failing to load should not block the modal
-    }
-  }, [user?.id, isOpen]);
-
   useEffect(() => {
     if (isOpen && orderId) {
       fetchOrder();
-      fetchDrivers();
     } else if (!isOpen) {
       // Reset all state when closed
       setData(null);
       setError(null);
       setMessage('');
       setShowAssignBox(false);
-      setAssigneeId('');
     }
-  }, [isOpen, orderId, fetchOrder, fetchDrivers]);
+  }, [isOpen, orderId, fetchOrder]);
 
   // Close on Escape key
   useEffect(() => {
@@ -223,22 +209,6 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
       onRefreshList?.();
     } catch (err) {
       notify(`❌ ${err.response?.data?.message || 'Failed to update status.'}`);
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleAssignDriver = async () => {
-    if (!assigneeId) { notify('⚠️ Please select a driver first.'); return; }
-    try {
-      setActionLoading(true);
-      await api.post(`/vendor/orders/${orderId}/assign-driver`, { driverId: assigneeId });
-      notify('✅ Driver assigned successfully!');
-      setShowAssignBox(false);
-      fetchOrder();
-      onRefreshList?.();
-    } catch (err) {
-      notify(`❌ ${err.response?.data?.message || 'Failed to assign driver.'}`);
     } finally {
       setActionLoading(false);
     }
@@ -424,7 +394,6 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
                     <DriverDeliveryOfferCard
                       orderId={data.id}
                       order={data}
-                      drivers={drivers}
                       onOfferSent={(msg) => {
                         notify(`✅ ${msg}`);
                         fetchOrder();
@@ -503,6 +472,13 @@ const OrderDetailsModal = ({ isOpen, orderId, onClose, onRefreshList }) => {
                   </div>
                 </Section>
               </div>
+
+              <Section title="Delivery Proof" icon="photo_camera">
+                <DeliveryProof
+                  orderId={data.id}
+                  refreshKey={`${data.status || ''}:${data.delivery_status || ''}:${data.updated_at || ''}`}
+                />
+              </Section>
 
               {/* Items Table */}
               <Section title="Ordered Products & Items" icon="shopping_bag">

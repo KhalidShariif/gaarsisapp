@@ -225,8 +225,8 @@ class VendorController {
 
       const db = require('../config/db');
       const [rows] = await db.query(
-        `SELECT d.proof_image_url, d.status AS delivery_status, d.delivered_at,
-                d.delivery_code_verified_at,
+        `SELECT d.proof_image_url, d.delivery_proof_url, d.status AS delivery_status, d.delivered_at,
+                d.delivery_proof_uploaded_at, d.delivery_code_verified_at,
                 TRIM(CONCAT(COALESCE(dr.first_name, ''), ' ', COALESCE(dr.last_name, ''))) AS driver_name
          FROM orders o
          JOIN deliveries d ON d.order_id = o.id
@@ -245,9 +245,9 @@ class VendorController {
       return res.json({
         success: true,
         data: {
-          photoUrl: row.proof_image_url || null,
+          photoUrl: row.delivery_proof_url || row.proof_image_url || null,
           deliveryStatus: row.delivery_status || null,
-          uploadedAt: row.delivered_at || null,
+          uploadedAt: row.delivery_proof_uploaded_at || row.delivered_at || null,
           driverName: (row.driver_name || '').trim() || null,
           codeVerified: Boolean(row.delivery_code_verified_at),
         },

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
+import DeliveryProof from '../../components/vendor/DeliveryProof';
 import DriverDeliveryOfferCard from '../../components/vendor/DriverDeliveryOfferCard';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -89,10 +90,7 @@ const OrderDetail = () => {
   const [error, setError] = useState(null);
   const [message, setMessage] = useState('');
 
-  // Drivers for driver assignment modal
-  const [drivers, setDrivers] = useState([]);
   const [showAssignModal, setShowAssignModal] = useState(false);
-  const [selectedDriverId, setSelectedDriverId] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
   const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
@@ -117,21 +115,9 @@ const OrderDetail = () => {
     }
   }, [orderId]);
 
-  const loadDrivers = useCallback(async () => {
-    try {
-      if (user?.id) {
-        const res = await api.get(`/vendor/drivers?vendorId=${user.id}`);
-        setDrivers(res.data || []);
-      }
-    } catch (err) {
-      console.error('Failed to load drivers', err);
-    }
-  }, [user?.id]);
-
   useEffect(() => {
     loadOrder();
-    loadDrivers();
-  }, [loadOrder, loadDrivers]);
+  }, [loadOrder]);
 
   // Actions
   const handleAcceptOrder = async () => {
@@ -166,27 +152,6 @@ const OrderDetail = () => {
     }
   };
 
-  const handleAssignDriver = async () => {
-    if (!selectedDriverId) {
-      setMessage('⚠️ Please select a driver.');
-      return;
-    }
-    try {
-      setActionLoading(true);
-      const response = await api.post(`/vendor/orders/${orderId}/assign-driver`, { driverId: selectedDriverId });
-      if (response.data.success || response.status === 200) {
-        setMessage('✅ Driver assigned successfully!');
-        setShowAssignModal(false);
-        loadOrder();
-        setTimeout(() => setMessage(''), 3000);
-      }
-    } catch (err) {
-      setMessage('❌ Failed to assign driver.');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
   if (loading) return <Skeleton />;
 
   if (error) {
@@ -212,7 +177,6 @@ const OrderDetail = () => {
 
   if (!order) return null;
 
-  const driverName = [order.driver_first_name, order.driver_last_name].filter(Boolean).join(' ');
   const items = Array.isArray(order.items) ? order.items : [];
   const destinations = Array.isArray(order.destinations) ? order.destinations : [];
   const phone = cleanPhone(order.customer_phone);
@@ -388,7 +352,6 @@ const OrderDetail = () => {
               <DriverDeliveryOfferCard
                 orderId={order.id}
                 order={order}
-                drivers={drivers}
                 onOfferSent={(msg) => {
                   setMessage(`✅ ${msg}`);
                   loadOrder();
@@ -419,6 +382,13 @@ const OrderDetail = () => {
       </div>
 
       {/* ── Order Items Table ── */}
+      <Card title="Delivery Proof" icon="photo_camera">
+        <DeliveryProof
+          orderId={order.id}
+          refreshKey={`${order.status || ''}:${order.delivery_status || ''}:${order.updated_at || ''}`}
+        />
+      </Card>
+
       <Card title="Ordered Products & Services" icon="shopping_bag">
         {items.length > 0 ? (
           <div className="overflow-x-auto">
@@ -512,7 +482,6 @@ const OrderDetail = () => {
               <DriverDeliveryOfferCard
                 orderId={order.id}
                 order={order}
-                drivers={drivers}
                 onOfferSent={(msg) => {
                   setMessage(`✅ ${msg}`);
                   setShowAssignModal(false);

@@ -425,10 +425,11 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                           vertical: AppSpacing.m,
                         ),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Text(
                               'Welcome Back',
+                              textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: textPrimary,
                                 fontSize: 32,
@@ -439,6 +440,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                             const SizedBox(height: AppSpacing.s),
                             Text(
                               'Log in to your fuel delivery account',
+                              textAlign: TextAlign.center,
                               style: AppTypography.bodyMain.copyWith(
                                 color: textSecondary,
                                 fontSize: 16,

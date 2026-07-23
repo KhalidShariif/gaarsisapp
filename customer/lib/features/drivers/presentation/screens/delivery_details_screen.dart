@@ -25,6 +25,11 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   dynamic _delivery;
   bool _isLoading = true;
   bool _isUpdating = false;
+  bool _isVerifyingCode = false;
+  bool _isCodeVerified = false;
+  bool _isPhotoUploading = false;
+  bool _isDeliveryCompleted = false;
+  Uint8List? _uploadedBytes;
   String? _updatingStatus;
   StreamSubscription<Position>? _positionStream;
   Timer? _locationSyncTimer;
@@ -32,6 +37,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   bool _isLocationSyncing = false;
   final MapController _mapController = MapController();
   final Distance _distance = const Distance();
+  static const int _deliveryCodeLength = 6;
+  static const int _maximumPhotoBytes = 5 * 1024 * 1024;
   static const List<String> _statusFlow = [
     'pending',
     'assigned',
@@ -62,9 +69,11 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     try {
       final response = await ApiService.get('/driver/deliveries/$id');
       if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
         if (mounted) {
           setState(() {
-            _delivery = jsonDecode(response.body);
+            _delivery = decoded;
+            _syncConfirmationState(decoded);
           });
         }
         print('DEBUG: Delivery details refreshed. Status: ${_currentStatus()}');
@@ -81,6 +90,135 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  Map<String, dynamic> _mapValue(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return const <String, dynamic>{};
+  }
+
+  Iterable<Map<String, dynamic>> _responseSections(dynamic payload) sync* {
+    final root = _mapValue(payload);
+    if (root.isEmpty) return;
+    yield root;
+
+    for (final key in const ['data', 'delivery', 'order']) {
+      final section = _mapValue(root[key]);
+      if (section.isNotEmpty) yield section;
+    }
+
+    final data = _mapValue(root['data']);
+    for (final key in const ['delivery', 'order']) {
+      final section = _mapValue(data[key]);
+      if (section.isNotEmpty) yield section;
+    }
+  }
+
+  bool? _readBoolean(
+    dynamic payload, {
+    required List<String> booleanKeys,
+    List<String> timestampKeys = const [],
+  }) {
+    for (final section in _responseSections(payload)) {
+      for (final key in booleanKeys) {
+        if (!section.containsKey(key) || section[key] == null) continue;
+        final value = section[key];
+        if (value is bool) return value;
+        if (value is num) return value != 0;
+        final normalized = value.toString().trim().toLowerCase();
+        if (const {
+          'true',
+          '1',
+          'yes',
+          'verified',
+          'completed',
+        }.contains(normalized)) {
+          return true;
+        }
+        if (const {
+          'false',
+          '0',
+          'no',
+          'unverified',
+          'pending',
+        }.contains(normalized)) {
+          return false;
+        }
+      }
+      for (final key in timestampKeys) {
+        final value = section[key]?.toString().trim();
+        if (value != null && value.isNotEmpty && value != 'null') return true;
+      }
+    }
+    return null;
+  }
+
+  String? _readString(dynamic payload, List<String> keys) {
+    for (final section in _responseSections(payload)) {
+      for (final key in keys) {
+        final value = section[key]?.toString().trim();
+        if (value != null && value.isNotEmpty && value != 'null') return value;
+      }
+    }
+    return null;
+  }
+
+  void _syncConfirmationState(dynamic payload) {
+    final status =
+        _readString(payload, const [
+          'deliveryStatus',
+          'delivery_status',
+          'status',
+          'order_status',
+        ]) ??
+        _currentStatus();
+    final completed = const {
+      'delivered',
+      'completed',
+    }.contains(status.toLowerCase().trim());
+    final verified = _readBoolean(
+      payload,
+      booleanKeys: const [
+        'deliveryCodeVerified',
+        'delivery_code_verified',
+        'codeVerified',
+        'code_verified',
+      ],
+      timestampKeys: const [
+        'deliveryCodeVerifiedAt',
+        'delivery_code_verified_at',
+      ],
+    );
+
+    if (verified != null) _isCodeVerified = verified;
+    if (completed) {
+      _isCodeVerified = true;
+      _isDeliveryCompleted = true;
+    } else {
+      final explicitCompleted = _readBoolean(
+        payload,
+        booleanKeys: const [
+          'completed',
+          'deliveryCompleted',
+          'delivery_completed',
+        ],
+      );
+      if (explicitCompleted != null) {
+        _isDeliveryCompleted = explicitCompleted;
+      }
+    }
+  }
+
+  dynamic get _orderId {
+    final root = _mapValue(_delivery);
+    final delivery = _mapValue(root['delivery']);
+    final order = _mapValue(root['order']);
+    return root['order_id'] ??
+        root['orderId'] ??
+        delivery['order_id'] ??
+        delivery['orderId'] ??
+        order['id'];
   }
 
   Future<void> _startLocationUpdates() async {
@@ -280,6 +418,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
         return 'assigned';
       case 'on the way':
         return 'on_the_way';
+      case 'completed':
+        return 'delivered';
       default:
         return status;
     }
@@ -680,113 +820,372 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     }
   }
 
-  Future<void> _verifyCode() async {
-    final TextEditingController codeController = TextEditingController();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.backgroundDark,
-        title: Text(
-          'Enter Delivery Code',
-          style: TextStyle(color: AppColors.textPrimaryDark),
-        ),
-        content: TextField(
-          controller: codeController,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          style: TextStyle(
-            color: AppColors.textPrimaryDark,
-            fontSize: 24,
-            letterSpacing: 8,
-          ),
-          decoration: InputDecoration(
-            hintText: '000000',
-            hintStyle: TextStyle(color: Colors.grey),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
-            child: const Text('Verify'),
-          ),
-        ],
-      ),
-    );
+  Future<_DeliveryCodeResult> _submitDeliveryCode(String code) async {
+    if (_isVerifyingCode) {
+      return const _DeliveryCodeResult.failure(
+        'Verification is already in progress.',
+      );
+    }
 
-    if (result == true && codeController.text.length == 6) {
-      if (mounted) setState(() => _isUpdating = true);
+    final orderId = _orderId;
+    if (orderId == null) {
+      return const _DeliveryCodeResult.failure(
+        'Order information is unavailable. Please refresh and try again.',
+      );
+    }
+
+    if (mounted) setState(() => _isVerifyingCode = true);
+    try {
+      final response = await ApiService.post(
+        '/driver/orders/$orderId/verify-delivery-code',
+        {'code': code},
+      );
+      dynamic payload;
       try {
-        final response = await ApiService.post(
-          '/driver/deliveries/${_delivery['id']}/verify-code',
-          {'code': codeController.text},
-        );
-        if (response.statusCode == 200) {
-          _stopLocationUpdates();
-          await _fetchDetails(_delivery['id']);
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('Delivery Verified!')));
-          }
-        } else {
-          final errorMsg =
-              jsonDecode(response.body)['message'] ?? 'Invalid Code';
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(errorMsg)));
-          }
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Error: $e')));
-        }
-      } finally {
-        if (mounted) {
-          setState(() => _isUpdating = false);
-        }
+        payload = jsonDecode(response.body);
+      } catch (_) {
+        payload = const <String, dynamic>{};
       }
+
+      final success = _readBoolean(payload, booleanKeys: const ['success']);
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          success != false) {
+        if (mounted) {
+          setState(() {
+            _isCodeVerified = true;
+            _syncConfirmationState(payload);
+          });
+        }
+        await _refreshCurrentDelivery();
+        return const _DeliveryCodeResult.success();
+      }
+
+      return _DeliveryCodeResult.failure(
+        _deliveryConfirmationError(
+          payload,
+          response.statusCode,
+          fallback: 'Invalid delivery code. Please check and try again.',
+        ),
+      );
+    } catch (_) {
+      return const _DeliveryCodeResult.failure(
+        'Unable to connect to the server. Check your internet connection and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _isVerifyingCode = false);
     }
   }
 
-  Future<void> _uploadPhoto() async {
-    final picker = ImagePicker();
-    final XFile? photo = await picker.pickImage(source: ImageSource.camera);
+  Future<void> _verifyCode() async {
+    if (_isVerifyingCode ||
+        _isPhotoUploading ||
+        _isDeliveryCompleted ||
+        _isCodeVerified) {
+      return;
+    }
 
-    if (photo != null) {
-      if (mounted) setState(() => _isUpdating = true);
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      useSafeArea: true,
+      builder: (_) => _DeliveryCodeDialog(
+        codeLength: _deliveryCodeLength,
+        onVerify: _submitDeliveryCode,
+      ),
+    );
+
+    if (verified == true && mounted) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      _showMessage('Delivery code verified successfully.', isSuccess: true);
+    }
+  }
+
+  Future<void> _refreshCurrentDelivery() async {
+    final deliveryId = _mapValue(_delivery)['id'];
+    if (deliveryId != null) await _fetchDetails(deliveryId);
+  }
+
+  String _deliveryConfirmationError(
+    dynamic payload,
+    int statusCode, {
+    required String fallback,
+  }) {
+    final message =
+        _readString(payload, const ['message', 'error'])?.trim() ?? '';
+    final normalized = message.toLowerCase();
+
+    if (normalized.contains('expired')) {
+      return 'This delivery code has expired. Please request a new code.';
+    }
+    if (normalized.contains('already completed') ||
+        normalized.contains('already been completed') ||
+        normalized.contains('order completed')) {
+      return 'This order has already been completed.';
+    }
+    if (normalized.contains('code') &&
+        (normalized.contains('invalid') ||
+            normalized.contains('incorrect') ||
+            normalized.contains('wrong'))) {
+      return 'Invalid delivery code. Please check and try again.';
+    }
+    if (statusCode == 401 || statusCode == 403) {
+      return message.isNotEmpty
+          ? message
+          : 'Your session expired. Please log in again.';
+    }
+    return message.isNotEmpty ? message : fallback;
+  }
+
+  void _showMessage(String message, {bool isSuccess = false}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isSuccess ? const Color(0xFF15803D) : null,
+      ),
+    );
+  }
+
+  Future<ImageSource?> _choosePhotoSource() {
+    return showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: AppColors.surfaceDark,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Add Delivery Photo',
+              style: TextStyle(
+                color: AppColors.textPrimaryDark,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Take a new photo or select one from your gallery.',
+              style: TextStyle(color: Colors.white70),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              leading: const Icon(Icons.camera_alt, color: AppColors.primary),
+              title: const Text(
+                'Take Photo',
+                style: TextStyle(color: Colors.white),
+              ),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.photo_library_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text(
+                'Choose from Gallery',
+                style: TextStyle(color: Colors.white),
+              ),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String? _supportedPhotoExtension(XFile photo) {
+    final filename = photo.name.toLowerCase();
+    final dotIndex = filename.lastIndexOf('.');
+    if (dotIndex < 0 || dotIndex == filename.length - 1) return null;
+    final extension = filename.substring(dotIndex + 1);
+    if (!const {'jpg', 'jpeg', 'png'}.contains(extension)) return null;
+
+    final mimeType = photo.mimeType?.toLowerCase();
+    if (mimeType != null &&
+        mimeType.isNotEmpty &&
+        !const {'image/jpeg', 'image/jpg', 'image/png'}.contains(mimeType)) {
+      return null;
+    }
+    return extension;
+  }
+
+  bool _hasValidPhotoSignature(Uint8List bytes, String extension) {
+    if (extension == 'jpg' || extension == 'jpeg') {
+      return bytes.length >= 3 &&
+          bytes[0] == 0xFF &&
+          bytes[1] == 0xD8 &&
+          bytes[2] == 0xFF;
+    }
+    return bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A;
+  }
+
+  Future<void> _uploadPhoto() async {
+    if (_isUpdating || _isVerifyingCode || _isPhotoUploading) return;
+    if (_isDeliveryCompleted) return;
+    if (!_isCodeVerified) {
+      _showMessage('Verify the delivery code before uploading a photo.');
+      return;
+    }
+
+    var source = await _choosePhotoSource();
+    while (source != null && mounted) {
+      XFile? photo;
       try {
-        final response = await ApiService.post(
-          '/driver/deliveries/${_delivery['id']}/upload-proof',
-          {'image_url': 'https://example.com/proofs/${photo.name}'},
+        photo = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: 1920,
+          maxHeight: 1920,
+          imageQuality: 82,
+          requestFullMetadata: false,
         );
-        if (response.statusCode == 200) {
-          _stopLocationUpdates();
-          await _fetchDetails(_delivery['id']);
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('Proof Uploaded!')));
-          }
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Error: $e')));
-        }
-      } finally {
-        if (mounted) {
-          setState(() => _isUpdating = false);
-        }
+      } on PlatformException catch (error) {
+        _showMessage(
+          error.code.contains('permission')
+              ? 'Camera or photo permission was denied. Allow access in Settings and try again.'
+              : 'Unable to open the camera or gallery. Please try again.',
+        );
+        return;
+      } catch (_) {
+        _showMessage('Unable to open the camera or gallery. Please try again.');
+        return;
       }
+
+      if (photo == null || !mounted) return;
+      final extension = _supportedPhotoExtension(photo);
+      if (extension == null) {
+        _showMessage('Select a JPG, JPEG, or PNG image.');
+        return;
+      }
+
+      Uint8List bytes;
+      try {
+        bytes = await photo.readAsBytes();
+      } catch (_) {
+        _showMessage('The selected photo could not be read. Please try again.');
+        return;
+      }
+
+      if (bytes.isEmpty) {
+        _showMessage('The selected photo is empty. Please choose another one.');
+        return;
+      }
+      if (!_hasValidPhotoSignature(bytes, extension)) {
+        _showMessage(
+          'The selected file is not a valid JPG, JPEG, or PNG image.',
+        );
+        return;
+      }
+      if (bytes.length > _maximumPhotoBytes) {
+        _showMessage(
+          'The photo is larger than 5 MB after compression. Please choose a smaller image.',
+        );
+        return;
+      }
+      if (!mounted) return;
+
+      final action = await showDialog<_PhotoPreviewAction>(
+        context: context,
+        barrierDismissible: false,
+        useSafeArea: true,
+        builder: (_) => _DeliveryPhotoPreviewDialog(bytes: bytes),
+      );
+      if (!mounted || action == null || action == _PhotoPreviewAction.cancel) {
+        return;
+      }
+      if (action == _PhotoPreviewAction.retake) {
+        source = ImageSource.camera;
+        continue;
+      }
+
+      await _sendDeliveryPhoto(bytes, extension);
+      return;
+    }
+  }
+
+  Future<void> _sendDeliveryPhoto(Uint8List bytes, String extension) async {
+    if (_isPhotoUploading) return;
+    final orderId = _orderId;
+    if (orderId == null) {
+      _showMessage(
+        'Order information is unavailable. Please refresh and try again.',
+      );
+      return;
+    }
+
+    if (mounted) setState(() => _isPhotoUploading = true);
+    try {
+      final filename =
+          'delivery_${orderId}_${DateTime.now().millisecondsSinceEpoch}.$extension';
+      final response = await ApiService.uploadFileBytes(
+        '/driver/orders/$orderId/delivery-proof',
+        'delivery_photo',
+        bytes,
+        filename,
+      );
+      dynamic payload;
+      try {
+        payload = jsonDecode(response.body);
+      } catch (_) {
+        payload = const <String, dynamic>{};
+      }
+
+      final success = _readBoolean(payload, booleanKeys: const ['success']);
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          success != false) {
+        if (mounted) {
+          setState(() {
+            _uploadedBytes = bytes;
+            _isCodeVerified = true;
+            _isDeliveryCompleted = true;
+            _syncConfirmationState(payload);
+          });
+        }
+        _stopLocationUpdates();
+        await _refreshCurrentDelivery();
+        if (mounted) {
+          setState(() {
+            _uploadedBytes = bytes;
+            _isDeliveryCompleted = true;
+          });
+          _showMessage(
+            'Delivery proof uploaded successfully.',
+            isSuccess: true,
+          );
+        }
+        return;
+      }
+
+      _showMessage(
+        _deliveryConfirmationError(
+          payload,
+          response.statusCode,
+          fallback: 'Delivery photo upload failed. Please try again.',
+        ),
+      );
+    } catch (_) {
+      _showMessage(
+        'Unable to connect to the server. Check your internet connection and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _isPhotoUploading = false);
     }
   }
 
@@ -810,90 +1209,102 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
           ),
         ),
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _delivery == null
-          ? Center(
-              child: Text(
-                'Failed to load delivery details',
-                style: TextStyle(color: AppColors.textPrimaryDark),
-              ),
-            )
-          : Builder(
-              builder: (context) {
-                final customerName =
-                    (_delivery['customer_name'] ??
-                            _delivery['customer']?['name'] ??
-                            'Unknown Customer')
-                        .toString();
-                final phone =
-                    (_delivery['phone'] ??
-                            _delivery['customer']?['phone'] ??
-                            _delivery['customer_phone'] ??
-                            'No phone')
-                        .toString();
-                final destinations = List<Map<String, dynamic>>.from(
-                  ((_delivery['destinations'] as List?) ?? const []).map(
-                    (item) => Map<String, dynamic>.from(item as Map),
-                  ),
-                );
-                final address =
-                    (_delivery['address'] ??
-                            _delivery['customer']?['address'] ??
-                            _delivery['customer_address'] ??
-                            'No address')
-                        .toString();
-                final vendorName =
-                    (_delivery['vendor_name'] ??
-                            _delivery['vendor']?['name'] ??
-                            'Unknown Vendor')
-                        .toString();
-                final vendorAddress =
-                    (_delivery['vendor_address'] ??
-                            _delivery['vendor']?['address'] ??
-                            'N/A')
-                        .toString();
+      body: SafeArea(
+        top: false,
+        child: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _delivery == null
+            ? Center(
+                child: Text(
+                  'Failed to load delivery details',
+                  style: TextStyle(color: AppColors.textPrimaryDark),
+                ),
+              )
+            : Builder(
+                builder: (context) {
+                  final customerName =
+                      (_delivery['customer_name'] ??
+                              _delivery['customer']?['name'] ??
+                              'Unknown Customer')
+                          .toString();
+                  final phone =
+                      (_delivery['phone'] ??
+                              _delivery['customer']?['phone'] ??
+                              _delivery['customer_phone'] ??
+                              'No phone')
+                          .toString();
+                  final destinations = List<Map<String, dynamic>>.from(
+                    ((_delivery['destinations'] as List?) ?? const []).map(
+                      (item) => Map<String, dynamic>.from(item as Map),
+                    ),
+                  );
+                  final address =
+                      (_delivery['address'] ??
+                              _delivery['customer']?['address'] ??
+                              _delivery['customer_address'] ??
+                              'No address')
+                          .toString();
+                  final vendorName =
+                      (_delivery['vendor_name'] ??
+                              _delivery['vendor']?['name'] ??
+                              'Unknown Vendor')
+                          .toString();
+                  final vendorAddress =
+                      (_delivery['vendor_address'] ??
+                              _delivery['vendor']?['address'] ??
+                              'N/A')
+                          .toString();
 
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.all(AppSpacing.l),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildStatusCard(),
-                      const SizedBox(height: AppSpacing.l),
-                      _buildMapSection(),
-                      const SizedBox(height: AppSpacing.xl),
-                      _buildInfoSection('CUSTOMER INFO', [
-                        _buildInfoRow(Icons.person, 'Name', customerName),
-                        _buildInfoRow(Icons.phone, 'Phone', phone),
-                        _buildInfoRow(Icons.location_on, 'Address', address),
-                        ...destinations.map(
-                          (destination) => _buildInfoRow(
-                            Icons.phone_in_talk_outlined,
-                            'Stop ${destination['sequence_no']} Contact',
-                            '${destination['phone']} - ${destination['address_line']}',
+                  final horizontalPadding =
+                      MediaQuery.sizeOf(context).width < 360
+                      ? 12.0
+                      : AppSpacing.l;
+                  return SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: horizontalPadding,
+                      vertical: AppSpacing.l,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildStatusCard(),
+                        const SizedBox(height: AppSpacing.l),
+                        _buildMapSection(),
+                        const SizedBox(height: AppSpacing.xl),
+                        _buildInfoSection('CUSTOMER INFO', [
+                          _buildInfoRow(Icons.person, 'Name', customerName),
+                          _buildInfoRow(Icons.phone, 'Phone', phone),
+                          _buildInfoRow(Icons.location_on, 'Address', address),
+                          ...destinations.map(
+                            (destination) => _buildInfoRow(
+                              Icons.phone_in_talk_outlined,
+                              'Stop ${destination['sequence_no']} Contact',
+                              '${destination['phone']} - ${destination['address_line']}',
+                            ),
                           ),
-                        ),
-                      ]),
-                      const SizedBox(height: AppSpacing.xl),
-                      _buildInfoSection('VENDOR INFO', [
-                        _buildInfoRow(Icons.business, 'Station', vendorName),
-                        _buildInfoRow(
-                          Icons.map,
-                          'Vendor Address',
-                          vendorAddress,
-                        ),
-                      ]),
-                      const SizedBox(height: AppSpacing.xl),
-                      _buildItemsSection(),
-                      const SizedBox(height: 40),
-                      _buildActionButtons(),
-                      const SizedBox(height: 32),
-                    ],
-                  ),
-                );
-              },
-            ),
+                        ]),
+                        const SizedBox(height: AppSpacing.xl),
+                        _buildInfoSection('VENDOR INFO', [
+                          _buildInfoRow(Icons.business, 'Station', vendorName),
+                          _buildInfoRow(
+                            Icons.map,
+                            'Vendor Address',
+                            vendorAddress,
+                          ),
+                        ]),
+                        const SizedBox(height: AppSpacing.xl),
+                        _buildItemsSection(),
+                        const SizedBox(height: 40),
+                        _buildActionButtons(),
+                        const SizedBox(height: 32),
+                      ],
+                    ),
+                  );
+                },
+              ),
+      ),
     );
   }
 
@@ -1234,25 +1645,29 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
         border: Border.all(color: color.withOpacity(0.3)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(Icons.info_outline, color: color),
           const SizedBox(width: 16),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Current Status',
-                style: TextStyle(color: Colors.grey, fontSize: 12),
-              ),
-              Text(
-                status.toUpperCase().replaceAll('_', ' '),
-                style: TextStyle(
-                  color: color,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Current Status',
+                  style: TextStyle(color: Colors.grey, fontSize: 12),
                 ),
-              ),
-            ],
+                Text(
+                  status.toUpperCase().replaceAll('_', ' '),
+                  softWrap: true,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1274,6 +1689,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
         ),
         const SizedBox(height: 12),
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: AppColors.surfaceDark.withOpacity(0.3),
@@ -1290,25 +1706,32 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: AppColors.primary, size: 18),
           const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(color: Colors.grey, fontSize: 10),
-              ),
-              Text(
-                value,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  softWrap: true,
+                  style: const TextStyle(color: Colors.grey, fontSize: 10),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  softWrap: true,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1331,6 +1754,48 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     );
   }
 
+  Widget _buildDeliveryProofCard() {
+    if (_uploadedBytes == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceDark,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF22C55E)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.check_circle, color: Color(0xFF4ADE80), size: 18),
+              SizedBox(width: 8),
+              Text(
+                'Delivery Proof Uploaded',
+                style: TextStyle(
+                  color: Color(0xFF4ADE80),
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.memory(
+              _uploadedBytes!,
+              height: 160,
+              width: double.infinity,
+              fit: BoxFit.cover,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildActionButtons() {
     final status =
         (_delivery['status'] ??
@@ -1340,6 +1805,53 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
             .toString();
     final canonicalStatus = _canonicalStatus(status);
     final isPickupLoading = _isUpdating && _updatingStatus == 'picked_up';
+    final confirmationBusy =
+        _isUpdating || _isVerifyingCode || _isPhotoUploading;
+
+    if (_isDeliveryCompleted || canonicalStatus == 'delivered') {
+      return Column(
+        children: [
+          _buildDeliveryProofCard(),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF15803D).withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF22C55E)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.check_circle, color: Color(0xFF4ADE80)),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Delivery Completed Successfully',
+                    style: TextStyle(
+                      color: Color(0xFF4ADE80),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const CustomButton(
+            text: 'Code Verified',
+            onPressed: null,
+            backgroundColor: AppColors.primary,
+          ),
+          const SizedBox(height: 12),
+          const CustomButton(
+            text: 'Delivery Photo Uploaded',
+            onPressed: null,
+            backgroundColor: AppColors.surfaceDark,
+            textColor: Colors.white,
+          ),
+        ],
+      );
+    }
 
     if (canonicalStatus == 'pending') {
       return const Center(
@@ -1395,23 +1907,40 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     if (canonicalStatus == 'arrived') {
       return Column(
         children: [
+          _buildDeliveryProofCard(),
           CustomButton(
-            text: 'Confirm Delivery by Code',
-            onPressed: _isUpdating ? null : _verifyCode,
-            backgroundColor: AppColors.primary,
+            text: _isCodeVerified
+                ? 'Code Verified'
+                : 'Confirm Delivery by Code',
+            isLoading: _isVerifyingCode,
+            onPressed: confirmationBusy || _isCodeVerified ? null : _verifyCode,
+            backgroundColor: _isCodeVerified
+                ? AppColors.surfaceDark
+                : AppColors.primary,
           ),
           const SizedBox(height: 12),
           CustomButton(
             text: 'Take Delivery Photo',
-            onPressed: _isUpdating ? null : _uploadPhoto,
-            backgroundColor: AppColors.surfaceDark,
+            isLoading: _isPhotoUploading,
+            onPressed: confirmationBusy || !_isCodeVerified
+                ? null
+                : _uploadPhoto,
+            backgroundColor: _isCodeVerified
+                ? AppColors.primary
+                : AppColors.surfaceDark,
             textColor: Colors.white,
           ),
         ],
       );
     }
-    return const Center(
-      child: Text('Delivery Completed', style: TextStyle(color: Colors.grey)),
+    return Center(
+      child: Text(
+        canonicalStatus == 'failed' || canonicalStatus == 'rejected'
+            ? 'This delivery is no longer active.'
+            : 'No delivery action is available.',
+        style: const TextStyle(color: Colors.grey),
+        textAlign: TextAlign.center,
+      ),
     );
   }
 
@@ -1432,6 +1961,423 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       default:
         return Colors.grey;
     }
+  }
+}
+
+class _DeliveryCodeResult {
+  final bool isSuccess;
+  final String? errorMessage;
+
+  const _DeliveryCodeResult.success() : isSuccess = true, errorMessage = null;
+
+  const _DeliveryCodeResult.failure(this.errorMessage) : isSuccess = false;
+}
+
+class _DeliveryCodeDialog extends StatefulWidget {
+  final int codeLength;
+  final Future<_DeliveryCodeResult> Function(String code) onVerify;
+
+  const _DeliveryCodeDialog({required this.codeLength, required this.onVerify});
+
+  @override
+  State<_DeliveryCodeDialog> createState() => _DeliveryCodeDialogState();
+}
+
+class _DeliveryCodeDialogState extends State<_DeliveryCodeDialog> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  bool _isSubmitting = false;
+  String? _errorMessage;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    final code = _controller.text.trim();
+    if (code.isEmpty) {
+      setState(() => _errorMessage = 'Please enter the delivery code.');
+      _focusNode.requestFocus();
+      return;
+    }
+    if (code.length != widget.codeLength || !RegExp(r'^\d+$').hasMatch(code)) {
+      setState(() => _errorMessage = 'Enter a valid numeric delivery code.');
+      _focusNode.requestFocus();
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _errorMessage = null;
+    });
+    final result = await widget.onVerify(code);
+    if (!mounted) return;
+
+    if (result.isSuccess) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).pop(true);
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = false;
+      _errorMessage =
+          result.errorMessage ??
+          'Invalid delivery code. Please check and try again.';
+    });
+    _focusNode.requestFocus();
+  }
+
+  void _cancel() {
+    if (_isSubmitting) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final horizontalInset = mediaQuery.size.width < 360 ? 14.0 : 24.0;
+
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: SafeArea(
+        child: AnimatedPadding(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.fromLTRB(
+            horizontalInset,
+            20,
+            horizontalInset,
+            mediaQuery.viewInsets.bottom + 20,
+          ),
+          child: Center(
+            child: SingleChildScrollView(
+              child: Material(
+                color: AppColors.backgroundDark,
+                elevation: 24,
+                borderRadius: BorderRadius.circular(24),
+                clipBehavior: Clip.antiAlias,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 430),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Enter Delivery Code',
+                            style: TextStyle(
+                              color: AppColors.textPrimaryDark,
+                              fontSize: 23,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Enter the 6-digit code provided by the customer.',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          Theme(
+                            data: Theme.of(context).copyWith(
+                              textSelectionTheme: TextSelectionThemeData(
+                                cursorColor: Colors.black,
+                                selectionColor: Colors.blue.shade200,
+                                selectionHandleColor: AppColors.primary,
+                              ),
+                            ),
+                            child: TextField(
+                              controller: _controller,
+                              focusNode: _focusNode,
+                              autofocus: true,
+                              enabled: !_isSubmitting,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: false,
+                                    signed: false,
+                                  ),
+                              textInputAction: TextInputAction.done,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(
+                                  widget.codeLength,
+                                ),
+                              ],
+                              textAlign: TextAlign.center,
+                              cursorColor: Colors.black,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 6,
+                              ),
+                              decoration: InputDecoration(
+                                filled: true,
+                                fillColor: Colors.white,
+                                hintText: List.filled(
+                                  widget.codeLength,
+                                  '0',
+                                ).join(),
+                                hintStyle: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 6,
+                                ),
+                                counterText: '',
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 18,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide.none,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(
+                                    color: AppColors.primary,
+                                    width: 2,
+                                  ),
+                                ),
+                                disabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                              ),
+                              onChanged: (_) {
+                                if (_errorMessage != null) {
+                                  setState(() => _errorMessage = null);
+                                }
+                              },
+                              onSubmitted: (_) => _submit(),
+                            ),
+                          ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 150),
+                            child: _errorMessage == null
+                                ? const SizedBox(height: 20)
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 10),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(
+                                          Icons.error_outline,
+                                          color: Color(0xFFF87171),
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            _errorMessage!,
+                                            softWrap: true,
+                                            style: const TextStyle(
+                                              color: Color(0xFFFCA5A5),
+                                              fontSize: 13,
+                                              height: 1.35,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: _isSubmitting ? null : _cancel,
+                                  child: const Text('Cancel'),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: ElevatedButton(
+                                  onPressed: _isSubmitting ? null : _submit,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size.fromHeight(52),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  child: _isSubmitting
+                                      ? const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2.5,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'Verify',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _PhotoPreviewAction { retake, upload, cancel }
+
+class _DeliveryPhotoPreviewDialog extends StatefulWidget {
+  final Uint8List bytes;
+
+  const _DeliveryPhotoPreviewDialog({required this.bytes});
+
+  @override
+  State<_DeliveryPhotoPreviewDialog> createState() =>
+      _DeliveryPhotoPreviewDialogState();
+}
+
+class _DeliveryPhotoPreviewDialogState
+    extends State<_DeliveryPhotoPreviewDialog> {
+  bool _actionSelected = false;
+
+  void _complete(_PhotoPreviewAction action) {
+    if (_actionSelected) return;
+    setState(() => _actionSelected = true);
+    Navigator.pop(context, action);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final horizontalInset = MediaQuery.sizeOf(context).width < 360
+        ? 14.0
+        : 24.0;
+    return SafeArea(
+      child: Dialog(
+        insetPadding: EdgeInsets.symmetric(
+          horizontal: horizontalInset,
+          vertical: 20,
+        ),
+        backgroundColor: AppColors.backgroundDark,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Delivery Photo Preview',
+                  style: TextStyle(
+                    color: AppColors.textPrimaryDark,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Make sure the delivered order is clearly visible.',
+                  style: TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 18),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    constraints: BoxConstraints(
+                      minHeight: 180,
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.46,
+                    ),
+                    color: Colors.black,
+                    alignment: Alignment.center,
+                    child: Image.memory(
+                      widget.bytes,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Text(
+                          'The selected photo cannot be previewed.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: _actionSelected
+                      ? null
+                      : () => _complete(_PhotoPreviewAction.retake),
+                  icon: const Icon(Icons.camera_alt_outlined),
+                  label: const Text('Retake'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(50),
+                    side: const BorderSide(color: Colors.white38),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  onPressed: _actionSelected
+                      ? null
+                      : () => _complete(_PhotoPreviewAction.upload),
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: const Text('Upload Photo'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                TextButton(
+                  onPressed: _actionSelected
+                      ? null
+                      : () => _complete(_PhotoPreviewAction.cancel),
+                  child: const Text('Cancel'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

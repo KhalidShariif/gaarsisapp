@@ -24,6 +24,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Delivery drivers use the camera to capture proof of delivery.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Delivery drivers can select a delivery proof photo from the photo library.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

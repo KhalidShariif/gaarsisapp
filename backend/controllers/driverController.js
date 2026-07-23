@@ -19,6 +19,18 @@ class DriverController {
         return res.status(401).json({ message: 'Invalid credentials' });
       }
 
+      const accountEnabled = String(driver.user_status || '').toLowerCase() === 'active'
+        && Number(driver.driver_is_active) === 1
+        && String(driver.account_status || '').toLowerCase() === 'approved'
+        && String(driver.verification_status || '').toLowerCase() === 'verified';
+      if (!accountEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'DRIVER_ACCOUNT_INACTIVE',
+          message: 'Your driver account is inactive. Please contact your vendor.',
+        });
+      }
+
       const token = jwt.sign(
         { id: driver.id, driver_id: driver.driver_id, role: 'driver' },
         jwtSecret,
@@ -919,165 +931,6 @@ class DriverController {
 
   static async verifyCode(req, res) {
     try {
-      const deliveryId = req.params.id;
-      const { code } = req.body;
-      if (req.user?.role !== 'driver') {
-        return res.status(403).json({ message: 'Access denied. Drivers only.' });
-      }
-      const driverId = req.user.driver_id || req.user.id;
-
-      const isValid = await DriverModel.verifyOTP(deliveryId, code, driverId);
-      if (isValid) {
-        await DriverModel.updateStatus(deliveryId, 'delivered');
-        
-        // Fetch order details for Socket.IO emission
-        const db = require('../config/db');
-        const [rows] = await db.query(
-          `SELECT d.order_id, o.vendor_id, u_cust.id AS customer_user_id
-           FROM deliveries d
-           JOIN orders o ON d.order_id = o.id
-           JOIN customers c ON o.customer_id = c.id
-           JOIN users u_cust ON c.user_id = u_cust.id
-           WHERE d.id = ?`,
-          [deliveryId]
-        );
-        
-        if (rows.length > 0) {
-          const { order_id, vendor_id, customer_user_id } = rows[0];
-          const io = req.app.get('io');
-          if (io) {
-            const payload = {
-              delivery_id: parseInt(deliveryId),
-              order_id: order_id,
-              status: 'delivered',
-              driver_id: parseInt(driverId),
-              vendor_id: vendor_id
-            };
-            io.emit('delivery-status-updated', payload);
-            io.to('admin-room').emit('delivery-status-updated', payload);
-            if (vendor_id) {
-              io.to(`vendor-${vendor_id}`).emit('delivery-status-updated', payload);
-            }
-            io.to(`driver-${driverId}`).emit('delivery-status-updated', payload);
-            io.to(`delivery-${deliveryId}`).emit('delivery-status-updated', payload);
-            console.log(`[SOCKET] Emitted delivered status update via OTP for delivery #${deliveryId}`);
-          }
-
-          try {
-            await NotificationModel.createAndSendUserNotification(
-              customer_user_id,
-              'Order delivered',
-              `Your order #${order_id} has been delivered.`,
-              'order_delivered',
-              order_id,
-              io,
-              { vendorId: vendor_id, orderId: order_id }
-            );
-          } catch (notificationError) {
-            console.error('Delivery OTP notification error:', notificationError);
-          }
-        }
-
-        res.json({ success: true, message: 'Delivery code verified. Order delivered.' });
-      } else {
-        res.status(400).json({ success: false, message: 'Invalid delivery code' });
-      }
-    } catch (error) {
-      console.error(error);
-      res.status(500).json({ message: 'Server error' });
-    }
-  }
-
-  static async uploadProof(req, res) {
-    try {
-      const deliveryId = req.params.id;
-      const { image_url } = req.body;
-      if (!image_url) {
-        return res.status(400).json({ message: 'Image URL is required' });
-      }
-      
-      if (req.user?.role !== 'driver') {
-        return res.status(403).json({ message: 'Access denied. Drivers only.' });
-      }
-      const driverId = req.user.driver_id || req.user.id;
-      const db = require('../config/db');
-
-      // 1. Fetch delivery details to verify ownership and check active state
-      const [rows] = await db.query(
-        `SELECT d.driver_id, d.status, d.order_id, o.vendor_id, u_cust.id AS customer_user_id
-         FROM deliveries d
-         JOIN orders o ON d.order_id = o.id
-         JOIN customers c ON o.customer_id = c.id
-         JOIN users u_cust ON c.user_id = u_cust.id
-         WHERE d.id = ?`,
-        [deliveryId]
-      );
-
-      if (rows.length === 0) {
-        return res.status(404).json({ message: 'Delivery not found' });
-      }
-
-      const delivery = rows[0];
-
-      // 2. Enforce driver ownership
-      if (Number(delivery.driver_id) !== Number(driverId)) {
-        return res.status(403).json({ message: 'This delivery is not assigned to you.' });
-      }
-
-      // 3. Enforce active delivery status validation
-      const terminalStatuses = ['delivered', 'failed', 'rejected'];
-      if (terminalStatuses.includes(delivery.status)) {
-        return res.status(400).json({ message: 'Delivery is already completed or in terminal state.' });
-      }
-
-      // 4. Save proof and update status
-      await DriverModel.saveProof(deliveryId, image_url);
-      await DriverModel.updateStatus(deliveryId, 'delivered');
-
-      // 5. Emit Socket.IO event
-      const io = req.app.get('io');
-      if (io) {
-        const payload = {
-          delivery_id: parseInt(deliveryId),
-          order_id: delivery.order_id,
-          status: 'delivered',
-          driver_id: parseInt(driverId),
-          vendor_id: delivery.vendor_id
-        };
-        io.emit('delivery-status-updated', payload);
-        io.to('admin-room').emit('delivery-status-updated', payload);
-        if (delivery.vendor_id) {
-          io.to(`vendor-${delivery.vendor_id}`).emit('delivery-status-updated', payload);
-        }
-        io.to(`driver-${driverId}`).emit('delivery-status-updated', payload);
-        io.to(`delivery-${deliveryId}`).emit('delivery-status-updated', payload);
-        console.log(`[SOCKET] Emitted delivered status update via proof for delivery #${deliveryId}`);
-      }
-
-      try {
-        await NotificationModel.createAndSendUserNotification(
-          delivery.customer_user_id,
-          'Order delivered',
-          `Your order #${delivery.order_id} has been delivered.`,
-          'order_delivered',
-          delivery.order_id,
-          io,
-          { vendorId: delivery.vendor_id, orderId: delivery.order_id }
-        );
-      } catch (notificationError) {
-        console.error('Delivery proof notification error:', notificationError);
-      }
-
-      res.json({ success: true, message: 'Proof uploaded. Delivery completed.' });
-    } catch (error) {
-      console.error(error);
-      res.status(500).json({ message: 'Server error' });
-    }
-  }
-  static async getEarnings(req, res) {
-    try {
-      const driverId = req.user.driver_id;
-      const db = require('../config/db');
 
       // Fetch driver balance
       const [driverRows] = await db.query('SELECT wallet_balance FROM drivers WHERE id = ?', [driverId]);
@@ -1202,6 +1055,12 @@ class DriverController {
             vehicle_type: vehicleType,
             offered_amount: offer.offered_amount,
             message: `${driverFullName} accepted the delivery offer for $${parseFloat(offer.offered_amount).toFixed(2)}.`,
+          });
+          io.to(`vendor-${offer.vendor_id}`).emit('driver-availability-updated', {
+            driver_id: Number(driverId),
+            order_id: offer.order_id,
+            is_online: true,
+            availability_status: 'busy',
           });
           // Also notify admin room
           io.to('admin-room').emit('offer-accepted', {

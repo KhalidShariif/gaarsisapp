@@ -52,9 +52,19 @@ async function resolveDeliveryFromOrder(req, res, next) {
 function attachProofUrl(req, res, next) {
   if (req.file && req.file.filename) {
     req.body.image_url = `/uploads/delivery-proofs/${req.file.filename}`;
+  } else if (req.files && typeof req.files === 'object') {
+    const fileObj = req.files['delivery_photo']?.[0] || req.files['photo']?.[0];
+    if (fileObj && fileObj.filename) {
+      req.body.image_url = `/uploads/delivery-proofs/${fileObj.filename}`;
+    }
   }
   next();
 }
+
+const proofUploadMiddleware = proofUpload.fields([
+  { name: 'delivery_photo', maxCount: 1 },
+  { name: 'photo', maxCount: 1 },
+]);
 
 // Public routes
 router.post('/login', DriverController.login);
@@ -83,14 +93,22 @@ router.patch('/location', DriverController.updateLiveLocationGlobal);
 router.put('/location', DriverController.updateLiveLocationGlobal);
 router.patch('/deliveries/:id/arrived', DriverController.markArrived);
 router.post('/deliveries/:id/verify-code', DriverController.verifyCode);
-router.post('/deliveries/:id/upload-proof', DriverController.uploadProof);
+router.post('/deliveries/:id/upload-proof', ...proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
+router.post('/deliveries/:id/delivery-proof', ...proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
 
 // Order-id aliases the mobile app actually calls.
 router.post('/orders/:orderId/verify-delivery-code', resolveDeliveryFromOrder, DriverController.verifyCode);
 router.post(
+  '/orders/:orderId/delivery-proof',
+  resolveDeliveryFromOrder,
+  ...proofUploadMiddleware,
+  attachProofUrl,
+  DriverController.uploadProof,
+);
+router.post(
   '/orders/:orderId/delivery-photo',
   resolveDeliveryFromOrder,
-  ...proofUpload.single('photo'),
+  ...proofUploadMiddleware,
   attachProofUrl,
   DriverController.uploadProof,
 );

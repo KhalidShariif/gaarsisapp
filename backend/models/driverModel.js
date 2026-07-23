@@ -3,6 +3,7 @@ const { computeCommission } = require('../config/commission');
 
 let presenceSchemaPromise = null;
 let deliveryOfferSchemaPromise = null;
+let deliveryProofSchemaPromise = null;
 
 class DriverModel {
   static async ensurePresenceSchema() {
@@ -73,6 +74,20 @@ class DriverModel {
       throw error;
     });
     return deliveryOfferSchemaPromise;
+  }
+
+  static async ensureDeliveryProofSchema() {
+    if (deliveryProofSchemaPromise) return deliveryProofSchemaPromise;
+    deliveryProofSchemaPromise = (async () => {
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_url VARCHAR(255) NULL`);
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_uploaded_at TIMESTAMP NULL`);
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_uploaded_by INT NULL`);
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_code_verified_at TIMESTAMP NULL`);
+    })().catch((error) => {
+      deliveryProofSchemaPromise = null;
+      throw error;
+    });
+    return deliveryProofSchemaPromise;
   }
 
   static async markOnline(driverId) {
@@ -385,6 +400,7 @@ class DriverModel {
               COALESCE(a.longitude, od.longitude, cl.longitude) as customer_longitude,
               a.label as address_label, o.distance_km, o.delivery_fee,
               d.assigned_at, d.responded_at, d.rejection_reason,
+              d.delivery_code_verified_at, d.proof_image_url, d.delivery_proof_url, d.delivery_proof_uploaded_at,
               COALESCE(v.business_name, v.name, 'Unknown Vendor') as vendor_name, 
               COALESCE(v.address, 'Main Station, Mogadishu') as vendor_address, 
               v.phone as vendor_phone, v.latitude as vendor_latitude, v.longitude as vendor_longitude,
@@ -448,6 +464,11 @@ class DriverModel {
         assigned_at: row.assigned_at,
         responded_at: row.responded_at,
         rejection_reason: row.rejection_reason,
+        delivery_code_verified_at: row.delivery_code_verified_at,
+        delivery_code_verified: Boolean(row.delivery_code_verified_at),
+        proof_image_url: row.delivery_proof_url || row.proof_image_url,
+        delivery_proof_url: row.delivery_proof_url || row.proof_image_url,
+        delivery_proof_uploaded_at: row.delivery_proof_uploaded_at,
         distance_km: row.distance_km,
         delivery_fee: row.delivery_fee,
         driver_latitude: row.driver_latitude,
@@ -759,10 +780,24 @@ class DriverModel {
     return matches;
   }
 
-  static async saveProof(deliveryId, imageUrl) {
+  static async markCodeVerified(deliveryId) {
+    await DriverModel.ensureDeliveryProofSchema();
     await db.query(
-      'UPDATE deliveries SET proof_image_url = ? WHERE id = ?',
-      [imageUrl, deliveryId]
+      'UPDATE deliveries SET delivery_code_verified_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [deliveryId]
+    );
+  }
+
+  static async saveProof(deliveryId, imageUrl, driverId = null) {
+    await DriverModel.ensureDeliveryProofSchema();
+    await db.query(
+      `UPDATE deliveries
+       SET proof_image_url = ?,
+           delivery_proof_url = ?,
+           delivery_proof_uploaded_at = CURRENT_TIMESTAMP,
+           delivery_proof_uploaded_by = COALESCE(?, driver_id)
+       WHERE id = ?`,
+      [imageUrl, imageUrl, driverId, deliveryId]
     );
   }
 

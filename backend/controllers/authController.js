@@ -105,6 +105,18 @@ class AuthController {
         } else if (user.role_name === 'driver') {
           const [drivers] = await db.query('SELECT * FROM drivers WHERE user_id = ?', [user.id]);
           profileData = drivers[0] || {};
+
+          const accountEnabled = String(user.status || '').toLowerCase() === 'active'
+            && Number(profileData.is_active) === 1
+            && String(profileData.account_status || '').toLowerCase() === 'approved'
+            && String(profileData.verification_status || '').toLowerCase() === 'verified';
+          if (!accountEnabled) {
+            return res.status(403).json({
+              success: false,
+              code: 'DRIVER_ACCOUNT_INACTIVE',
+              message: 'Your driver account is inactive. Please contact your vendor.',
+            });
+          }
         }
 
         const loginResponse = await AuthController.buildLoginResponse(user, profileData);

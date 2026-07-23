@@ -41,12 +41,18 @@ const OrdersList = () => {
 
   const fetchDrivers = useCallback(async () => {
     try {
-      const response = await api.get(`/vendor/drivers?vendorId=${user?.id}`);
-      setDrivers(response.data || []);
+      const response = await api.get('/vendor/drivers/available');
+      const freshDrivers = Array.isArray(response.data?.drivers) ? response.data.drivers : [];
+      setDrivers(freshDrivers);
+      setSelectedDriverId((currentId) => (
+        freshDrivers.some((driver) => String(driver.id) === String(currentId)) ? currentId : ''
+      ));
     } catch (err) {
       console.error('Failed to fetch drivers', err);
+      setDrivers([]);
+      setSelectedDriverId('');
     }
-  }, [user?.id]);
+  }, []);
 
   useEffect(() => {
     if (isCarWashOnly) {
@@ -55,11 +61,17 @@ const OrdersList = () => {
     }
     if (user && user.id) {
       fetchOrders();
-      fetchDrivers();
     } else {
       setLoading(false);
     }
-  }, [fetchDrivers, fetchOrders, isCarWashOnly, user]);
+  }, [fetchOrders, isCarWashOnly, user]);
+
+  useEffect(() => {
+    if (!showAssignModal) return undefined;
+    fetchDrivers();
+    const timer = window.setInterval(fetchDrivers, 15000);
+    return () => window.clearInterval(timer);
+  }, [fetchDrivers, showAssignModal]);
 
   useEffect(() => {
     if (isCarWashOnly) return undefined;
@@ -106,7 +118,9 @@ const OrdersList = () => {
       }
     } catch (err) {
       console.error('Assign driver error', err);
-      setMessage('❌ Failed to assign driver.');
+      setMessage(`❌ ${err.response?.data?.message || 'Failed to assign driver.'}`);
+      setSelectedDriverId('');
+      fetchDrivers();
     }
   };
 
@@ -305,18 +319,25 @@ const OrdersList = () => {
                 <select 
                   value={selectedDriverId} 
                   onChange={(e) => setSelectedDriverId(e.target.value)}
+                  disabled={drivers.length === 0}
                   className="w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-purple-600 outline-none"
                 >
-                  <option value="">Select a driver...</option>
-                  {drivers.filter(d => d.is_online).map(driver => (
+                  <option value="">{drivers.length === 0 ? 'No online drivers available' : 'Select a driver...'}</option>
+                  {drivers.map(driver => (
                     <option key={driver.id} value={driver.id}>{driver.first_name} {driver.last_name} ({driver.vehicle_type})</option>
                   ))}
                 </select>
+                {drivers.length === 0 && (
+                  <p className="text-xs font-semibold text-amber-700">
+                    No online drivers are currently available.
+                  </p>
+                )}
               </div>
               <div className="pt-4">
                 <button 
                   onClick={handleAssignDriver}
-                  className="w-full bg-purple-600 text-white py-4 rounded-2xl font-bold hover:bg-purple-700 transition-all shadow-lg"
+                  disabled={drivers.length === 0 || !selectedDriverId}
+                  className="w-full bg-purple-600 disabled:bg-purple-300 disabled:cursor-not-allowed text-white py-4 rounded-2xl font-bold hover:bg-purple-700 transition-all shadow-lg"
                 >
                   Confirm Assignment
                 </button>
