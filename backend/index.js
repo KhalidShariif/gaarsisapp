@@ -123,7 +123,7 @@ const uploadStaticOptions = {
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; sandbox");
   },
 };
-for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos', 'worker-photos']) {
+for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos', 'worker-photos', 'delivery-proofs']) {
   app.use(
     `/uploads/${folder}`,
     express.static(path.join(__dirname, 'uploads', folder), uploadStaticOptions)
@@ -361,14 +361,19 @@ io.use((socket, next) => {
   }
 });
 
-const activeSockets = new Map(); // driver_id -> socket.id
+const activeSockets = new Map(); // driver_id -> Set<socket.id>
 
 // Periodic cleanup of stale socket sessions to prevent memory leaks in the activeSockets map
 setInterval(() => {
   if (io && io.sockets) {
-    for (const [driverId, socketId] of activeSockets.entries()) {
-      if (!io.sockets.sockets.has(socketId)) {
-        console.log(`[SOCKET CLEANUP] Pruned stale socket session for driver #${driverId} (socket: ${socketId})`);
+    for (const [driverId, socketIds] of activeSockets.entries()) {
+      for (const socketId of socketIds) {
+        if (!io.sockets.sockets.has(socketId)) {
+          console.log(`[SOCKET CLEANUP] Pruned stale socket session for driver #${driverId} (socket: ${socketId})`);
+          socketIds.delete(socketId);
+        }
+      }
+      if (socketIds.size === 0) {
         activeSockets.delete(driverId);
       }
     }
@@ -385,17 +390,9 @@ io.on('connection', (socket) => {
     const driverId = socket.user?.driver_id || userId;
     socket.driverId = driverId;
 
-    // Duplicate socket protection
-    if (activeSockets.has(driverId)) {
-      const oldSocketId = activeSockets.get(driverId);
-      const oldSocket = io.sockets.sockets.get(oldSocketId);
-      if (oldSocket) {
-        console.log(`[SOCKET] Disconnecting duplicate session for driver #${driverId}`);
-        oldSocket.emit('force-logout', { message: 'Logged in from another device' });
-        oldSocket.disconnect(true);
-      }
-    }
-    activeSockets.set(driverId, socket.id);
+    const driverSockets = activeSockets.get(driverId) || new Set();
+    driverSockets.add(socket.id);
+    activeSockets.set(driverId, driverSockets);
     socket.join(`driver-${driverId}`);
     console.log(`[SOCKET] Driver #${driverId} joined room driver-${driverId}`);
 
@@ -442,26 +439,23 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     console.log(`[SOCKET] Client disconnected: ${socket.id}`);
     if (socket.driverId) {
-      activeSockets.delete(socket.driverId);
-      // Wait 30s before marking offline (handled by scanner or direct)
+      const driverSockets = activeSockets.get(socket.driverId);
+      driverSockets?.delete(socket.id);
+      if (driverSockets?.size === 0) {
+        activeSockets.delete(socket.driverId);
+      }
+      // The stale-presence scanner marks the driver offline after two minutes.
     }
   });
 });
 
-// Periodic inactive driver scanner (every 15s)
+// Scan every 15s, but expire only after two full minutes without a heartbeat.
 setInterval(async () => {
   try {
-    await DriverModel.ensurePresenceSchema();
-    const thirtySecondsAgo = new Date(Date.now() - 30 * 1000);
-    const [offlineDrivers] = await db.query(
-      'SELECT id, vendor_id FROM drivers WHERE is_online = 1 AND (last_seen < ? OR last_seen IS NULL)',
-      [thirtySecondsAgo]
-    );
+    const offlineDrivers = await DriverModel.expireStaleDrivers();
 
     for (const driver of offlineDrivers) {
       console.log(`[HEARTBEAT SCAN] Driver #${driver.id} marked offline due to inactivity`);
-      await DriverModel.markOffline(driver.id);
-
       io.emit('driver-online-status', { driver_id: driver.id, is_online: false });
       if (driver.vendor_id) {
         io.to(`vendor-${driver.vendor_id}`).emit('driver-online-status', { driver_id: driver.id, is_online: false });

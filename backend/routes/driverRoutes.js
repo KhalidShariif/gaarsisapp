@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const db = require('../config/db');
 const DriverController = require('../controllers/driverController');
 const { authenticateToken, authorizeRole } = require('../middlewares/authMiddleware');
 const { secureUpload } = require('../utils/uploadSecurity');
@@ -12,6 +13,48 @@ const upload = secureUpload({
   allowed: ['jpg', 'png', 'webp'],
   maxBytes: 5 * 1024 * 1024,
 });
+
+// Delivery-proof photos (content-verified image upload).
+const proofUpload = secureUpload({
+  destination: 'uploads/delivery-proofs/',
+  prefix: 'proof',
+  allowed: ['jpg', 'png', 'webp'],
+  maxBytes: 8 * 1024 * 1024,
+});
+
+// The driver app addresses "verify delivery code" and "delivery photo" by ORDER
+// id, but the underlying handlers work off the DELIVERY id. This resolves the
+// driver's delivery for the given order and rewrites req.params.id so the same
+// canonical handlers serve both URL shapes — fixing the app's
+// "Route not found: POST /api/driver/orders/:id/..." errors without changing
+// the mobile app.
+async function resolveDeliveryFromOrder(req, res, next) {
+  try {
+    const { orderId } = req.params;
+    const driverId = req.user.driver_id || req.user.id;
+    const [rows] = await db.query(
+      'SELECT id FROM deliveries WHERE order_id = ? AND driver_id = ? ORDER BY id DESC LIMIT 1',
+      [orderId, driverId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'No delivery found for this order.' });
+    }
+    req.params.id = String(rows[0].id);
+    next();
+  } catch (error) {
+    console.error('[DRIVER] resolveDeliveryFromOrder error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+}
+
+// uploadProof expects an `image_url` in the body; the app sends the file itself,
+// so once it's safely stored we hand the handler the stored path.
+function attachProofUrl(req, res, next) {
+  if (req.file && req.file.filename) {
+    req.body.image_url = `/uploads/delivery-proofs/${req.file.filename}`;
+  }
+  next();
+}
 
 // Public routes
 router.post('/login', DriverController.login);
@@ -41,6 +84,17 @@ router.put('/location', DriverController.updateLiveLocationGlobal);
 router.patch('/deliveries/:id/arrived', DriverController.markArrived);
 router.post('/deliveries/:id/verify-code', DriverController.verifyCode);
 router.post('/deliveries/:id/upload-proof', DriverController.uploadProof);
+
+// Order-id aliases the mobile app actually calls.
+router.post('/orders/:orderId/verify-delivery-code', resolveDeliveryFromOrder, DriverController.verifyCode);
+router.post(
+  '/orders/:orderId/delivery-photo',
+  resolveDeliveryFromOrder,
+  ...proofUpload.single('photo'),
+  attachProofUrl,
+  DriverController.uploadProof,
+);
+
 router.patch('/online-status', DriverController.toggleOnlineStatus);
 
 // ─── Delivery Offer routes ──────────────────────────────────────────────────
