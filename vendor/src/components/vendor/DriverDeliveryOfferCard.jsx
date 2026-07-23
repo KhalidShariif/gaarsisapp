@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import api from '../../utils/api';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { io } from 'socket.io-client';
+import api, { SOCKET_URL } from '../../utils/api';
+import { getToken } from '../../utils/auth';
 
 /**
  * DriverDeliveryOfferCard
@@ -11,13 +13,14 @@ import api from '../../utils/api';
 const DriverDeliveryOfferCard = ({
   orderId,
   order,
-  drivers: initialDrivers = [],
   onOfferSent,
   onCancel,
   onRefreshOrder,
 }) => {
-  const [availableDrivers, setAvailableDrivers] = useState(initialDrivers);
-  const [fetchingDrivers, setFetchingDrivers] = useState(false);
+  const [availableDrivers, setAvailableDrivers] = useState([]);
+  const [fetchingDrivers, setFetchingDrivers] = useState(true);
+  const [driverLoadError, setDriverLoadError] = useState('');
+  const latestDriverRequest = useRef(0);
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [earningAmount, setEarningAmount] = useState('1.00');
   const [sending, setSending] = useState(false);
@@ -27,15 +30,29 @@ const DriverDeliveryOfferCard = ({
 
   // Fetch available drivers from backend
   const fetchAvailableDrivers = useCallback(async () => {
+    const requestId = ++latestDriverRequest.current;
     try {
       setFetchingDrivers(true);
       const res = await api.get('/vendor/drivers/available');
       const list = res.data?.drivers || (Array.isArray(res.data) ? res.data : []);
-      setAvailableDrivers(list);
-    } catch {
-      // Keep existing list on transient network failure
+      if (requestId !== latestDriverRequest.current) return;
+      const freshDrivers = Array.isArray(list) ? list : [];
+      setAvailableDrivers(freshDrivers);
+      setSelectedDriverId((currentId) => (
+        freshDrivers.some((driver) => String(driver.id) === String(currentId))
+          ? currentId
+          : ''
+      ));
+      setDriverLoadError('');
+    } catch (err) {
+      if (requestId !== latestDriverRequest.current) return;
+      setAvailableDrivers([]);
+      setSelectedDriverId('');
+      setDriverLoadError(
+        err.response?.data?.message || 'Could not refresh online drivers. Please try again.',
+      );
     } finally {
-      setFetchingDrivers(false);
+      if (requestId === latestDriverRequest.current) setFetchingDrivers(false);
     }
   }, []);
 
@@ -45,7 +62,27 @@ const DriverDeliveryOfferCard = ({
     const timer = setInterval(() => {
       fetchAvailableDrivers();
     }, 15000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      latestDriverRequest.current += 1;
+    };
+  }, [fetchAvailableDrivers]);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return undefined;
+    const socket = io(SOCKET_URL, {
+      auth: { token },
+      transports: ['websocket'],
+      reconnection: true,
+    });
+    const refresh = () => fetchAvailableDrivers();
+    socket.on('driver-online-status', refresh);
+    socket.on('driver-availability-updated', refresh);
+    socket.on('offer-accepted', refresh);
+    socket.on('offer-declined', refresh);
+    socket.on('delivery-status-updated', refresh);
+    return () => socket.disconnect();
   }, [fetchAvailableDrivers]);
 
   // Fetch current offer details if any exist for this order
@@ -56,9 +93,6 @@ const DriverDeliveryOfferCard = ({
       const res = await api.get(`/vendor/orders/${orderId}/offer`);
       if (res.data?.success && res.data?.offer) {
         setOfferData(res.data.offer);
-        if (res.data.offer.driver_id) {
-          setSelectedDriverId(String(res.data.offer.driver_id));
-        }
         if (res.data.offer.offered_amount) {
           setEarningAmount(String(res.data.offer.offered_amount));
         }
@@ -92,7 +126,10 @@ const DriverDeliveryOfferCard = ({
   // Validation logic
   const getValidationMessage = () => {
     if (availableDrivers.length === 0) return 'No online drivers are currently available.';
-    if (!selectedDriverId) return 'Please select a driver.';
+    const selectedIsAvailable = availableDrivers.some(
+      (driver) => String(driver.id) === String(selectedDriverId),
+    );
+    if (!selectedDriverId || !selectedIsAvailable) return 'Please select a driver.';
     if (!earningAmount || earningAmount.trim() === '') return 'Please enter driver delivery earning amount.';
     const num = Number(earningAmount);
     if (isNaN(num) || num <= 0) return 'Earning amount must be greater than $0.00.';
@@ -266,7 +303,13 @@ const DriverDeliveryOfferCard = ({
       )}
 
       {/* Empty State Warning */}
-      {availableDrivers.length === 0 && !fetchingDrivers && (
+      {driverLoadError && !fetchingDrivers && (
+        <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl text-xs font-bold text-red-800 flex items-center gap-2">
+          <span className="material-symbols-outlined text-base">cloud_off</span>
+          <span>{driverLoadError}</span>
+        </div>
+      )}
+      {!driverLoadError && availableDrivers.length === 0 && !fetchingDrivers && (
         <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-900 flex items-center gap-2">
           <span className="material-symbols-outlined text-base text-amber-700">warning</span>
           <span>No online drivers are currently available.</span>
@@ -295,7 +338,7 @@ const DriverDeliveryOfferCard = ({
             const vehicle = d.vehicle_type || 'Vehicle';
             return (
               <option key={d.id} value={d.id}>
-                ● {name} ({vehicle})
+                🟢 {name} ({vehicle})
               </option>
             );
           })}
@@ -366,4 +409,3 @@ const DriverDeliveryOfferCard = ({
 };
 
 export default DriverDeliveryOfferCard;
-

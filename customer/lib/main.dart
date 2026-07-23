@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:provider/provider.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
+import 'core/utils/app_navigator.dart';
 import 'features/customers/presentation/screens/splash_screen.dart';
 import 'features/customers/presentation/screens/login_screen.dart';
 import 'features/customers/presentation/screens/sign_up_screen.dart';
@@ -98,6 +99,7 @@ class DeliveryApp extends StatelessWidget {
         return MaterialApp(
           title: 'Garsiis Delivery App',
           debugShowCheckedModeBanner: false,
+          navigatorKey: rootNavigatorKey,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeProvider.themeMode,
