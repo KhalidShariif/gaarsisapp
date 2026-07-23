@@ -16,6 +16,7 @@ import '../../../../core/services/google_identity_button.dart';
 import '../../../../core/services/driver_presence_service.dart';
 import '../../../../core/utils/api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:developer' as logging;
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -24,7 +25,15 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin {
+  late AnimationController _animationController;
+  late Animation<double> _fadeAnimation;
+  late Animation<Offset> _logoSlideAnimation;
+  late Animation<Offset> _textSlideAnimation;
+  late Animation<Offset> _formSlideAnimation;
+  late Animation<Offset> _buttonSlideAnimation;
+  late Animation<double> _logoScaleAnimation;
+
   bool _obscurePassword = true;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
@@ -38,11 +47,67 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _setupAnimations();
     unawaited(_initializeGoogleSignIn());
+  }
+
+  void _setupAnimations() {
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1500),
+    );
+
+    _fadeAnimation = CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.0, 0.65, curve: Curves.easeOut),
+    );
+
+    _logoSlideAnimation = Tween<Offset>(
+      begin: const Offset(0, -0.5),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.0, 0.5, curve: Curves.easeOutBack),
+    ));
+
+    _logoScaleAnimation = Tween<double>(
+      begin: 0.5,
+      end: 1.0,
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.0, 0.5, curve: Curves.easeOutBack),
+    ));
+
+    _textSlideAnimation = Tween<Offset>(
+      begin: const Offset(-0.3, 0),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.2, 0.7, curve: Curves.easeOut),
+    ));
+
+    _formSlideAnimation = Tween<Offset>(
+      begin: const Offset(0.3, 0),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.4, 0.85, curve: Curves.easeOut),
+    ));
+
+    _buttonSlideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.5),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: const Interval(0.6, 1.0, curve: Curves.easeOut),
+    ));
+
+    _animationController.forward();
   }
 
   @override
   void dispose() {
+    _animationController.dispose();
     _googleAuthSubscription?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
@@ -286,216 +351,254 @@ class _LoginScreenState extends State<LoginScreen> {
     final textSecondary = isDark
         ? AppColors.textSecondaryDark
         : AppColors.textSecondary;
-    final borderColor = isDark ? AppColors.borderDark : AppColors.border;
+
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Top Navigation Area
-              Padding(
-                padding: const EdgeInsets.all(AppSpacing.m),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: Icon(Icons.arrow_back, color: cs.onSurface),
-                      style: IconButton.styleFrom(backgroundColor: cs.surface),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'Login',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 48), // Spacer to balance back button
-                  ],
-                ),
-              ),
+        child: Stack(
+          children: [
+            // Background Decorative Spare Parts (Animation)
+            _buildBackgroundSparePart(
+              'assets/images/brake_parts.png',
+              top: 100,
+              right: -20,
+              delay: 0.2,
+            ),
+            _buildBackgroundSparePart(
+              'assets/images/engine_parts.png',
+              bottom: 100,
+              left: -30,
+              delay: 0.5,
+            ),
+            _buildBackgroundSparePart(
+              'assets/images/spark_plug.png',
+              top: 300,
+              left: -10,
+              delay: 0.8,
+            ),
 
-              // Header Content
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.l,
-                  vertical: AppSpacing.xl,
-                ),
+            SingleChildScrollView(
+              child: FadeTransition(
+                opacity: _fadeAnimation,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Welcome Back',
-                      style: TextStyle(
-                        color: textPrimary,
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        height: 1.2,
+                    // Top Navigation Area
+                    Padding(
+                      padding: const EdgeInsets.all(AppSpacing.m),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: Icon(Icons.arrow_back, color: cs.onSurface),
+                            style: IconButton.styleFrom(backgroundColor: cs.surface),
+                          ),
+                          const Spacer(),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.s),
-                    Text(
-                      'Log in to your fuel delivery account',
-                      style: AppTypography.bodyMain.copyWith(
-                        color: textSecondary,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
 
-              // Login Form
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
-                child: Column(
-                  children: [
-                    CustomTextField(
-                      controller: _emailController,
-                      label: 'Username, Email or Phone',
-                      hintText: 'Enter your username, email or phone',
+                    // Logo Area
+                    Center(
+                      child: SlideTransition(
+                        position: _logoSlideAnimation,
+                        child: ScaleTransition(
+                          scale: _logoScaleAnimation,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
+                            child: Image.asset(
+                              'assets/images/gaarsis_logo.png',
+                              height: 120,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: AppSpacing.l),
-                    Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+
+                    // Header Content
+                    SlideTransition(
+                      position: _textSlideAnimation,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.l,
+                          vertical: AppSpacing.m,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Password',
-                              style: AppTypography.bodySmall.copyWith(
-                                color: textSecondary,
-                                fontWeight: FontWeight.w500,
+                              'Welcome Back',
+                              style: TextStyle(
+                                color: textPrimary,
+                                fontSize: 32,
+                                fontWeight: FontWeight.bold,
+                                height: 1.2,
                               ),
                             ),
-                            // TextButton(
-                            //   onPressed: () {
-                            //     debugPrint('DEBUG: Forgot Password clicked');
-                            //     ScaffoldMessenger.of(context).showSnackBar(
-                            //       const SnackBar(
-                            //         content: Text(
-                            //           'If Password reset functionality coming soon!',
-                            //         ),
-                            //       ),
-                            //     );
-                            //   },
-                            //   child: Text(
-                            //     'Forgot Password?',
-                            //     style: AppTypography.bodySmall.copyWith(
-                            //       color: AppColors.primary,
-                            //       fontWeight: FontWeight.bold,
-                            //     ),
-                            //   ),
-                            // ),
+                            const SizedBox(height: AppSpacing.s),
+                            Text(
+                              'Log in to your fuel delivery account',
+                              style: AppTypography.bodyMain.copyWith(
+                                color: textSecondary,
+                                fontSize: 16,
+                              ),
+                            ),
                           ],
                         ),
-                        CustomTextField(
-                          controller: _passwordController,
-                          label:
-                              '', // Label already handled above for exact styling
-                          hintText: 'Enter your password',
-                          isPassword: _obscurePassword,
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility
-                                  : Icons.visibility_off,
-                              color: textSecondary,
-                            ),
-                            onPressed: () => setState(
-                              () => _obscurePassword = !_obscurePassword,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-                    CustomButton(
-                      text: _isLoading ? 'Logging In...' : 'Log In',
-                      onPressed: _isLoading
-                          ? null
-                          : () {
-                              _handleLogin();
-                            },
-                      backgroundColor: AppColors.primary,
-                      textColor: Colors.white,
+                      ),
                     ),
 
-                    const SizedBox(height: AppSpacing.xl),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Divider(color: borderColor, thickness: 1),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.m,
-                          ),
-                          child: Text(
-                            'Or continue with',
-                            style: AppTypography.label.copyWith(
-                              color: textSecondary,
+                    // Login Form
+                    SlideTransition(
+                      position: _formSlideAnimation,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
+                        child: Column(
+                          children: [
+                            CustomTextField(
+                              controller: _emailController,
+                              label: 'Username, Email or Phone',
+                              hintText: 'Enter your username, email or phone',
                             ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Divider(color: borderColor, thickness: 1),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: AppSpacing.xl),
-                    _buildGoogleSignInButton(),
-                    if (_googleError != null) ...[
-                      const SizedBox(height: AppSpacing.s),
-                      Text(
-                        _googleError!,
-                        textAlign: TextAlign.center,
-                        style: AppTypography.bodySmall.copyWith(
-                          color: AppColors.error,
+                            const SizedBox(height: AppSpacing.l),
+                            Column(
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Password',
+                                      style: AppTypography.bodySmall.copyWith(
+                                        color: textSecondary,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    // TextButton(
+                                    //   onPressed: () {
+                                    //     debugPrint('DEBUG: Forgot Password clicked');
+                                    //     ScaffoldMessenger.of(context).showSnackBar(
+                                    //       const SnackBar(
+                                    //         content: Text(
+                                    //           'If Password reset functionality coming soon!',
+                                    //         ),
+                                    //       ),
+                                    //     );
+                                    //   },
+                                    //   child: Text(
+                                    //     'Forgot Password?',
+                                    //     style: AppTypography.bodySmall.copyWith(
+                                    //       color: AppColors.primary,
+                                    //       fontWeight: FontWeight.bold,
+                                    //     ),
+                                    //   ),
+                                    // ),
+                                  ],
+                                ),
+                                CustomTextField(
+                                  controller: _passwordController,
+                                  label:
+                                      '', // Label already handled above for exact styling
+                                  hintText: 'Enter your password',
+                                  isPassword: _obscurePassword,
+                                  suffixIcon: IconButton(
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility
+                                          : Icons.visibility_off,
+                                      color: textSecondary,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _obscurePassword = !_obscurePassword,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: AppSpacing.xl),
+                            CustomButton(
+                              text: _isLoading ? 'Logging In...' : 'Log In',
+                              onPressed: _isLoading
+                                  ? null
+                                  : () {
+                                    _handleLogin();
+                                  },
+                              backgroundColor: AppColors.primary,
+                              textColor: Colors.white,
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                    const SizedBox(height: AppSpacing.m),
-                    _buildSocialButton(
-                      'Continue with Apple',
-                      null,
-                      icon: Icons.apple,
                     ),
 
-                    const SizedBox(height: 48),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          "Don't have an account? ",
-                          style: AppTypography.bodySmall.copyWith(
-                            color: textSecondary,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () =>
-                              Navigator.pushNamed(context, AppRoutes.signup),
-                          child: Text(
-                            'Create Account',
-                            style: AppTypography.bodySmall.copyWith(
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.bold,
+                    // Bottom Section (Sign-up prompt)
+                    SlideTransition(
+                      position: _buttonSlideAnimation,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
+                        child: Column(
+                          children: [
+                            const SizedBox(height: 48),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  "Don't have an account? ",
+                                  style: AppTypography.bodySmall.copyWith(
+                                    color: textSecondary,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.pushNamed(context, AppRoutes.signup),
+                                  child: Text(
+                                    'Create Account',
+                                    style: AppTypography.bodySmall.copyWith(
+                                      color: AppColors.primary,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
+                            const SizedBox(height: AppSpacing.xl),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: AppSpacing.xl),
                   ],
                 ),
               ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBackgroundSparePart(String asset,
+      {double? top, double? bottom, double? left, double? right, required double delay}) {
+    return Positioned(
+      top: top,
+      bottom: bottom,
+      left: left,
+      right: right,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.2, 0.2),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(
+          parent: _animationController,
+          curve: Interval(delay, delay + 0.2, curve: Curves.easeOut),
+        )),
+        child: FadeTransition(
+          opacity: CurvedAnimation(
+            parent: _animationController,
+            curve: Interval(delay, delay + 0.2, curve: Curves.easeIn),
+          ),
+          child: Opacity(
+            opacity: 0.05,
+            child: Image.asset(asset, width: 150, height: 150),
           ),
         ),
       ),
@@ -540,10 +643,18 @@ class _LoginScreenState extends State<LoginScreen> {
     return Container(
       width: double.infinity,
       height: 56,
+      margin: const EdgeInsets.only(bottom: AppSpacing.m),
       decoration: BoxDecoration(
         color: backgroundColor,
         borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-        border: Border.all(color: borderColor, width: 1),
+        border: Border.all(color: borderColor, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: InkWell(
         onTap:
