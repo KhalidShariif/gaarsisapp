@@ -551,6 +551,12 @@ class DriverController {
         ALTER TABLE deliveries
         ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP NULL DEFAULT NULL
       `);
+      // Delivery-proof columns. getDeliveryById SELECTs these, so a missing
+      // column makes the whole "delivery details" fetch 500 ("Failed to load
+      // delivery details"). Kept idempotent so a fresh DB never regresses.
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_url VARCHAR(255) DEFAULT NULL`);
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_uploaded_at TIMESTAMP NULL DEFAULT NULL`);
+      await db.query(`ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS delivery_proof_uploaded_by INT DEFAULT NULL`);
       DriverController._deliverySchemaReady = true;
     } catch (error) {
       DriverController._deliverySchemaReady = true;
@@ -931,12 +937,159 @@ class DriverController {
 
   static async verifyCode(req, res) {
     try {
+      const deliveryId = req.params.id;
+      const { code } = req.body;
+      const driverId = req.user.driver_id || req.user.id;
 
-      // Fetch driver balance
+      if (!code) {
+        return res.status(400).json({ success: false, message: 'Verification code is required' });
+      }
+
+      const isValid = await DriverModel.verifyDeliveryOtp(deliveryId, driverId, code);
+
+      if (isValid) {
+        await DriverModel.markCodeVerified(deliveryId);
+        await DriverModel.updateStatus(deliveryId, 'delivered');
+
+        const [rows] = await db.query(
+          `SELECT d.order_id, o.vendor_id, u_cust.id AS customer_user_id
+           FROM deliveries d
+           JOIN orders o ON d.order_id = o.id
+           JOIN customers c ON o.customer_id = c.id
+           JOIN users u_cust ON c.user_id = u_cust.id
+           WHERE d.id = ?`,
+          [deliveryId]
+        );
+
+        if (rows.length > 0) {
+          const { order_id, vendor_id, customer_user_id } = rows[0];
+          const io = req.app.get('io');
+          if (io) {
+            const payload = {
+              delivery_id: parseInt(deliveryId),
+              order_id: order_id,
+              status: 'delivered',
+              driver_id: parseInt(driverId),
+              vendor_id: vendor_id
+            };
+            io.emit('delivery-status-updated', payload);
+            io.to('admin-room').emit('delivery-status-updated', payload);
+            if (vendor_id) {
+              io.to(`vendor-${vendor_id}`).emit('delivery-status-updated', payload);
+            }
+            io.to(`driver-${driverId}`).emit('delivery-status-updated', payload);
+            io.to(`delivery-${deliveryId}`).emit('delivery-status-updated', payload);
+          }
+
+          try {
+            await NotificationModel.createAndSendUserNotification(
+              customer_user_id,
+              'Order delivered',
+              `Your order #${order_id} has been delivered.`,
+              'order_delivered',
+              order_id,
+              io,
+              { vendorId: vendor_id, orderId: order_id }
+            );
+          } catch (notificationError) {
+            console.error('Delivery OTP notification error:', notificationError);
+          }
+        }
+
+        res.json({ success: true, message: 'Delivery code verified. Order delivered.' });
+      } else {
+        res.status(400).json({ success: false, message: 'Invalid delivery code' });
+      }
+    } catch (error) {
+      console.error('[ERROR] verifyCode:', error);
+      res.status(500).json({ message: 'Server error' });
+    }
+  }
+
+  static async uploadProof(req, res) {
+    try {
+      const deliveryId = req.params.id;
+      const { image_url } = req.body;
+      if (!image_url) {
+        return res.status(400).json({ message: 'Image URL is required' });
+      }
+
+      const driverId = req.user.driver_id || req.user.id;
+
+      const [rows] = await db.query(
+        `SELECT d.driver_id, d.status, d.order_id, o.vendor_id, u_cust.id AS customer_user_id
+         FROM deliveries d
+         JOIN orders o ON d.order_id = o.id
+         JOIN customers c ON o.customer_id = c.id
+         JOIN users u_cust ON c.user_id = u_cust.id
+         WHERE d.id = ?`,
+        [deliveryId]
+      );
+
+      if (rows.length === 0) {
+        return res.status(404).json({ message: 'Delivery not found' });
+      }
+
+      const delivery = rows[0];
+
+      if (Number(delivery.driver_id) !== Number(driverId)) {
+        return res.status(403).json({ message: 'This delivery is not assigned to you.' });
+      }
+
+      const terminalStatuses = ['delivered', 'failed', 'rejected'];
+      if (terminalStatuses.includes(delivery.status)) {
+        return res.status(400).json({ message: 'Delivery is already completed or in terminal state.' });
+      }
+
+      await DriverModel.saveProof(deliveryId, image_url);
+      await DriverModel.updateStatus(deliveryId, 'delivered');
+
+      const io = req.app.get('io');
+      if (io) {
+        const payload = {
+          delivery_id: parseInt(deliveryId),
+          order_id: delivery.order_id,
+          status: 'delivered',
+          driver_id: parseInt(driverId),
+          vendor_id: delivery.vendor_id
+        };
+        io.emit('delivery-status-updated', payload);
+        io.to('admin-room').emit('delivery-status-updated', payload);
+        if (delivery.vendor_id) {
+          io.to(`vendor-${delivery.vendor_id}`).emit('delivery-status-updated', payload);
+        }
+        io.to(`driver-${driverId}`).emit('delivery-status-updated', payload);
+        io.to(`delivery-${deliveryId}`).emit('delivery-status-updated', payload);
+      }
+
+      try {
+        await NotificationModel.createAndSendUserNotification(
+          delivery.customer_user_id,
+          'Order delivered',
+          `Your order #${delivery.order_id} has been delivered.`,
+          'order_delivered',
+          delivery.order_id,
+          io,
+          { vendorId: delivery.vendor_id, orderId: delivery.order_id }
+        );
+      } catch (notificationError) {
+        console.error('Delivery proof notification error:', notificationError);
+      }
+
+      res.json({ success: true, message: 'Proof uploaded. Delivery completed.' });
+    } catch (error) {
+      console.error('[ERROR] uploadProof:', error);
+      res.status(500).json({ message: 'Server error' });
+    }
+  }
+
+  static async getEarnings(req, res) {
+    try {
+      const driverId = req.user.driver_id || req.user.id;
+
       const [driverRows] = await db.query('SELECT wallet_balance FROM drivers WHERE id = ?', [driverId]);
       const balance = driverRows[0]?.wallet_balance || 0;
 
-      // Get Today, Weekly, Monthly earnings
       const [statsRows] = await db.query(`
         SELECT 
           SUM(CASE WHEN DATE(created_at) = CURDATE() AND type = 'earning' THEN amount ELSE 0 END) as today_earnings,
@@ -948,10 +1101,10 @@ class DriverController {
         WHERE driver_id = ?
       `, [driverId]);
 
-      const stats = statsRows[0];
+      const stats = statsRows[0] || {};
 
       res.json({
-        wallet_balance: parseFloat(balance),
+        wallet_balance: parseFloat(balance || 0),
         today_earnings: parseFloat(stats.today_earnings || 0),
         weekly_earnings: parseFloat(stats.weekly_earnings || 0),
         monthly_earnings: parseFloat(stats.monthly_earnings || 0),
@@ -959,7 +1112,7 @@ class DriverController {
         completed_payouts: parseFloat(stats.completed_payouts || 0)
       });
     } catch (error) {
-      console.error(error);
+      console.error('[ERROR] getEarnings:', error);
       res.status(500).json({ message: 'Server error' });
     }
   }
