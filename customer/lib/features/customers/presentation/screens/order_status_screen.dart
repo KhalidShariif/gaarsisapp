@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_typography.dart';
 import '../../../../core/constants/app_spacing.dart';
@@ -609,10 +610,180 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
             false,
             route: AppRoutes.profile,
           ),
-          _buildNavItem(context, Icons.help_outline, 'SUPPORT', false),
+          _buildNavItem(
+            context,
+            Icons.help_outline,
+            'SUPPORT',
+            false,
+            onTap: _showSupportSheet,
+          ),
         ],
       ),
     );
+  }
+
+  // Lets the customer reach out when something is wrong with the delivery.
+  // Uses the real vendor (and driver, if assigned) phone from the tracking data.
+  void _showSupportSheet() {
+    final data = _trackingData ?? const {};
+    final vendorName = (data['vendor_name'] ?? 'Vendor').toString();
+    final vendorPhone = (data['vendor_phone'] ?? '').toString().trim();
+    final driverName = (data['driver_name'] ?? '').toString().trim();
+    final driverPhone = (data['driver_phone'] ?? '').toString().trim();
+    final orderId = data['order_id'];
+
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final surface = isDark ? AppColors.surfaceDark : Colors.white;
+    final textPrimary = isDark ? AppColors.textPrimaryDark : AppColors.textPrimary;
+    final textSecondary = isDark ? AppColors.textSecondaryDark : AppColors.textSecondary;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: textSecondary.withOpacity(0.3),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                'Need help with this delivery?',
+                style: AppTypography.h2.copyWith(color: textPrimary, fontWeight: FontWeight.bold, fontSize: 18),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                orderId != null
+                    ? 'Order #ORD-$orderId — contact the vendor if something is wrong.'
+                    : 'Contact the vendor if something is wrong with your delivery.',
+                style: AppTypography.bodySmall.copyWith(color: textSecondary),
+              ),
+              const SizedBox(height: 16),
+              _contactTile(
+                ctx,
+                icon: Icons.storefront_outlined,
+                title: vendorName,
+                subtitle: vendorPhone.isNotEmpty ? vendorPhone : 'No phone available',
+                phone: vendorPhone,
+                textPrimary: textPrimary,
+                textSecondary: textSecondary,
+              ),
+              if (driverPhone.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                _contactTile(
+                  ctx,
+                  icon: Icons.local_shipping_outlined,
+                  title: driverName.isNotEmpty ? driverName : 'Your driver',
+                  subtitle: driverPhone,
+                  phone: driverPhone,
+                  textPrimary: textPrimary,
+                  textSecondary: textSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _contactTile(
+    BuildContext ctx, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String phone,
+    required Color textPrimary,
+    required Color textSecondary,
+  }) {
+    final hasPhone = phone.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withOpacity(0.15)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: AppColors.primary, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodyMain.copyWith(color: textPrimary, fontWeight: FontWeight.bold)),
+                Text(subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodySmall.copyWith(color: textSecondary)),
+              ],
+            ),
+          ),
+          ElevatedButton.icon(
+            onPressed: hasPhone
+                ? () {
+                    Navigator.pop(ctx);
+                    _callNumber(phone);
+                  }
+                : null,
+            icon: const Icon(Icons.call, size: 16),
+            label: const Text('Call'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _callNumber(String phone) async {
+    final sanitized = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    final uri = Uri(scheme: 'tel', path: sanitized);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+        return;
+      }
+    } catch (_) {
+      // fall through to the error message
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start a call to $phone.')),
+      );
+    }
   }
 
   Widget _buildNavItem(
@@ -621,6 +792,7 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
     String label,
     bool isSelected, {
     String? route,
+    VoidCallback? onTap,
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -630,7 +802,9 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
 
     return GestureDetector(
       onTap: () {
-        if (route != null && !isSelected) {
+        if (onTap != null) {
+          onTap();
+        } else if (route != null && !isSelected) {
           Navigator.pushNamed(context, route);
         }
       },

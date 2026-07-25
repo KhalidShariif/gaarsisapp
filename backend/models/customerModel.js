@@ -1676,7 +1676,8 @@ class CustomerModel {
              COALESCE(d.customer_latitude, a.latitude, od.latitude, cl.latitude) as dest_lat,
              COALESCE(d.customer_longitude, a.longitude, od.longitude, cl.longitude) as dest_lng,
              COALESCE(a.address_line, od.address_line, o.delivery_address, cl.address) as address_line,
-             v.business_name as vendor_name, v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
+             v.business_name as vendor_name, NULLIF(TRIM(v.phone), '') as vendor_phone,
+             v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
              d.live_tracking_enabled,
              r.id as review_id,
              CASE WHEN r.id IS NULL THEN 0 ELSE 1 END as has_review
@@ -1721,7 +1722,8 @@ class CustomerModel {
              COALESCE(d.customer_latitude, a.latitude, od.latitude, cl.latitude) as dest_lat,
              COALESCE(d.customer_longitude, a.longitude, od.longitude, cl.longitude) as dest_lng,
              COALESCE(a.address_line, od.address_line, o.delivery_address, cl.address) as address_line,
-             v.business_name as vendor_name, v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
+             v.business_name as vendor_name, NULLIF(TRIM(v.phone), '') as vendor_phone,
+             v.latitude as vendor_lat, v.longitude as vendor_lng, v.logo as vendor_logo,
              d.live_tracking_enabled,
              r.id as review_id,
              CASE WHEN r.id IS NULL THEN 0 ELSE 1 END as has_review
