@@ -37,7 +37,7 @@ const JobCard = ({ job, showChevron = true }) => {
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <p className="truncate text-[15px] font-bold text-slate-900">
-              {job.service_name || 'Car Wash'}
+              {job.service_name || 'Car Service'}
             </p>
             <StatusPill status={job.status} className="shrink-0" />
           </div>

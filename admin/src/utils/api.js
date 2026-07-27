@@ -8,7 +8,15 @@ const resolveDefaultApiUrl = () => {
   return 'http://' + window.location.hostname + ':5001/api';
 };
 
-const API_URL = resolveDefaultApiUrl();
+export const API_URL = resolveDefaultApiUrl();
+export const SOCKET_URL = API_URL.replace(/\/api\/?$/, '');
+
+export const getUploadUrl = (urlPath) => {
+  if (!urlPath) return '';
+  if (urlPath.startsWith('http://') || urlPath.startsWith('https://')) return urlPath;
+  const baseUrl = SOCKET_URL || (typeof window !== 'undefined' ? 'http://' + window.location.hostname + ':5001' : 'http://localhost:5001');
+  return `${baseUrl.replace(/\/+$/, '')}/${urlPath.replace(/^\/+/, '')}`;
+};
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || API_URL,
@@ -26,9 +34,19 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+    const requestUrl = String(error.config?.url || '');
+    const isLoginEndpoint =
+      requestUrl.includes('/staff/login') ||
+      requestUrl.includes('/admin/login') ||
+      requestUrl.includes('/forgot-password') ||
+      requestUrl.includes('/reset-password');
+
+    if (error.response && (error.response.status === 401 || error.response.status === 403) && !isLoginEndpoint) {
       localStorage.removeItem('admin_token');
-      window.location.href = '/login';
+      localStorage.removeItem('admin_user');
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
     }
     return Promise.reject(error);
   }

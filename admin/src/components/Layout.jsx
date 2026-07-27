@@ -10,10 +10,9 @@ const PAGE_TITLES = {
   '/drivers': 'Fleet Management',
   '/products': 'Products',
   '/operations': 'Live Dispatch',
-  '/payments': 'Financials',
+  '/settlements': 'Vendor Settlements',
+  '/subscriptions': 'Vendor Settlements',
   '/reports': 'Analytics',
-  '/commissions': 'Commission Reports',
-  '/delivery-zones': 'Delivery Zones',
   '/settings': 'System Settings',
 };
 
@@ -60,7 +59,7 @@ const Layout = () => {
 
       <div className={`flex flex-col min-h-screen transition-all duration-300 ${collapsed ? 'lg:pl-20' : 'lg:pl-64'}`}>
         <Topbar title={title} collapsed={collapsed} onMenuClick={() => setMobileSidebarOpen(true)} />
-        <main className="flex-1 p-4 pt-24 sm:p-6 sm:pt-28 lg:p-8 lg:pt-28">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pt-4 sm:pt-6 lg:pt-6">
           <Outlet />
         </main>
       </div>

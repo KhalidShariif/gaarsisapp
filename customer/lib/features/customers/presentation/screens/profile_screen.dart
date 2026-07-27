@@ -7,6 +7,8 @@ import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/theme/theme_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/profile_model.dart';
+import '../widgets/ai_guide_assistant.dart';
+import '../../../../shared/widgets/customer_bottom_nav.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
 import '../../../../core/services/customer_notification_service.dart';
@@ -254,7 +256,9 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
         ),
       ),
-      bottomNavigationBar: _buildBottomNav(),
+      bottomNavigationBar: const CustomerBottomNav(
+        currentTab: CustomerNavTab.profile,
+      ),
     );
   }
 
@@ -705,7 +709,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             route: AppRoutes.history,
           ),
           _buildNavItem(
-            Icons.map_outlined,
+            Icons.local_gas_station,
             'STATIONS',
             false,
             route: AppRoutes.selectStation,
@@ -729,7 +733,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final unselectedColor = isDark
+    final activeColor = AppColors.primary;
+    final inactiveColor = isDark
         ? AppColors.textSecondaryDark
         : AppColors.textSecondaryLight;
 
@@ -739,23 +744,57 @@ class _ProfileScreenState extends State<ProfileScreen>
           Navigator.pushNamed(context, route);
         }
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            color: isSelected ? AppColors.primary : unselectedColor,
-            size: 24,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: AppTypography.label.copyWith(
-              fontSize: 10,
-              color: isSelected ? AppColors.primary : unselectedColor,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutBack,
+        transform: Matrix4.translationValues(0, isSelected ? -5 : 0, 0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Circular Blue Background Container with Bounce & Soft Shadow
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutBack,
+              width: isSelected ? 44 : 32,
+              height: isSelected ? 44 : 32,
+              decoration: BoxDecoration(
+                color: isSelected ? activeColor : Colors.transparent,
+                shape: BoxShape.circle,
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: activeColor.withOpacity(0.35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : [],
+              ),
+              child: AnimatedScale(
+                scale: isSelected ? 1.05 : 0.95,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutBack,
+                child: Icon(
+                  icon,
+                  color: isSelected ? Colors.white : inactiveColor,
+                  size: 24,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 3),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutBack,
+              style: TextStyle(
+                color: isSelected ? activeColor : inactiveColor,
+                fontSize: 10,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+              ),
+              child: Text(label),
+            ),
+          ],
+        ),
       ),
     );
   }

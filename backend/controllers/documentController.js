@@ -119,7 +119,7 @@ class DocumentController {
       }
 
       if (!fs.existsSync(documentPath)) {
-        return res.status(404).json({ message: 'Document not found.' });
+        return res.status(404).json({ message: 'Document file not found on server.' });
       }
 
       const extension = path.extname(documentPath).toLowerCase();
@@ -129,22 +129,60 @@ class DocumentController {
 
       const canAccess = await verifyVendorDocumentAccess(req, requestedPath, vendorId);
       if (!canAccess) {
-        return res.status(403).json({ message: 'Access denied.' });
+        return res.status(403).json({ message: 'Access denied to this document.' });
       }
 
+      const fileName = path.basename(documentPath);
       const mimeType = MIME_TYPES[extension] || 'application/octet-stream';
+
       res.setHeader('Content-Type', mimeType);
-      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      // Defence in depth: even a malformed PDF/image cannot run script, navigate
-      // the parent, or be framed by a third party.
-      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'self'");
-      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+
       res.sendFile(documentPath);
     } catch (error) {
       console.error('Document preview error:', error);
       res.status(500).json({ message: 'Unable to preview document.' });
+    }
+  }
+
+  static async downloadDocument(req, res) {
+    try {
+      const requestedPath = req.query.path || req.query.file || req.query.url || '';
+      const vendorId = req.query.vendorId || req.query.vendor_id || null;
+      const documentPath = normalizeDocumentPath(requestedPath);
+
+      if (!documentPath) {
+        return res.status(400).json({ message: 'Invalid document path.' });
+      }
+
+      if (!fs.existsSync(documentPath)) {
+        return res.status(404).json({ message: 'Document file not found on server.' });
+      }
+
+      const extension = path.extname(documentPath).toLowerCase();
+      if (!ALLOWED_EXTENSIONS.has(extension)) {
+        return res.status(415).json({ message: 'Unsupported file type.' });
+      }
+
+      const canAccess = await verifyVendorDocumentAccess(req, requestedPath, vendorId);
+      if (!canAccess) {
+        return res.status(403).json({ message: 'Access denied to this document.' });
+      }
+
+      const fileName = path.basename(documentPath);
+      const mimeType = MIME_TYPES[extension] || 'application/octet-stream';
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      res.download(documentPath, fileName);
+    } catch (error) {
+      console.error('Document download error:', error);
+      res.status(500).json({ message: 'Unable to download document.' });
     }
   }
 }

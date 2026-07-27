@@ -8,10 +8,10 @@ import OrderDetailsModal from '../../components/vendor/OrderDetailsModal';
 const OrdersList = () => {
   const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
   const businessTypes = resolveBusinessTypes(null, user);
-  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
+  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
   const isCarWashOnly =
     isCarWashVendor &&
-    businessTypes.every((type) => String(type || '').trim().toLowerCase() === 'car wash');
+    businessTypes.every((type) => ['car services', 'car wash'].includes(String(type || '').trim().toLowerCase()));
   const [orders, setOrders] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -185,7 +185,7 @@ const OrdersList = () => {
           </h2>
           <p className="text-on-surface-variant font-medium">
             {isCarWashVendor
-              ? 'Real-time overview of car wash bookings, progress, and completion status.'
+              ? 'Real-time overview of car services bookings, progress, and completion status.'
               : "Real-time overview of your store's customer transactions."}
           </p>
           {message && (

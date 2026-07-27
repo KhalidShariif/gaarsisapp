@@ -56,7 +56,7 @@ const DocumentPicker = ({ id, label, file, onChange, hint, error }) => (
 );
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_PATTERN = /^\+?[0-9][0-9\s()-]{6,19}$/;
+const PHONE_PATTERN = /^\+?[0-9]{9,12}$/;
 const NAME_PATTERN = /^[\p{L}0-9 .,'&-]{2,80}$/u;
 const ACCEPTED_DOCUMENT_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg']);
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -85,7 +85,7 @@ const validateRegistration = (data) => {
   if (!NAME_PATTERN.test(ownerName)) errors.contact_name = 'Owner name must be 2–80 valid characters.';
   if (address.length < 5 || address.length > 255) errors.address = 'Location must be 5–255 characters.';
   if (!EMAIL_PATTERN.test(email)) errors.email = 'Enter a valid email address.';
-  if (!PHONE_PATTERN.test(phone)) errors.phone = 'Enter a valid phone number.';
+  if (!PHONE_PATTERN.test(phone)) errors.phone = 'Enter a valid phone number (e.g. +252613344556).';
   if (password.length < 10 || password.length > 72 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     errors.password = 'Password must be 10–72 characters and include a letter and a number.';
   }
@@ -110,12 +110,9 @@ const validateRegistration = (data) => {
     ['waafi_api_user_id', 'API User ID'],
     ['waafi_api_key', 'API Key'],
   ];
-  const hasAnyWaafiValue = waafiFields.some(([field]) => String(data[field] || '').trim());
-  if (hasAnyWaafiValue) {
-    for (const [field, label] of waafiFields) {
-      const value = String(data[field] || '').trim();
-      if (!value) errors[field] = `${label} is required when adding WaafiPay credentials.`;
-    }
+  for (const [field, label] of waafiFields) {
+    const value = String(data[field] || '').trim();
+    if (!value) errors[field] = `${label} is required.`;
   }
 
   return errors;
@@ -148,6 +145,17 @@ const Register = () => {
     const { id, value } = e.target;
     setFormData((prev) => ({ ...prev, [id]: value }));
     setFieldErrors((prev) => ({ ...prev, [id]: '' }));
+    setSubmitError('');
+  };
+
+  const handlePhoneChange = (e) => {
+    let raw = e.target.value;
+    let cleaned = raw.startsWith('+')
+      ? '+' + raw.slice(1).replace(/\D/g, '')
+      : raw.replace(/\D/g, '');
+    cleaned = cleaned.slice(0, 13);
+    setFormData((prev) => ({ ...prev, phone: cleaned }));
+    setFieldErrors((prev) => ({ ...prev, phone: '' }));
     setSubmitError('');
   };
 
@@ -427,10 +435,10 @@ const Register = () => {
                       <input
                         className="block w-full pl-12 pr-4 py-3.5 bg-surface-container-low border border-outline-variant/10 rounded-2xl text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium"
                         id="phone"
-                        placeholder="+252 610 000 000"
+                        placeholder="+252613344556"
                         value={formData.phone}
-                        onChange={handleChange}
-                        maxLength={20}
+                        onChange={handlePhoneChange}
+                        maxLength={13}
                         inputMode="tel"
                         autoComplete="tel"
                         aria-invalid={Boolean(fieldErrors.phone)}
@@ -517,9 +525,11 @@ const Register = () => {
 
                 <div className="space-y-4 rounded-2xl border border-outline-variant/10 bg-surface-container-low p-4">
                   <div>
-                    <p className="text-sm font-semibold text-on-surface">Hurmood Payment Credentials</p>
+                    <p className="text-sm font-semibold text-on-surface">
+                      Hurmood Payment Credentials <span className="text-red-500">*</span>
+                    </p>
                     <p className="text-[11px] text-on-surface-variant">
-                      Optional during registration. If you add one value, enter all three so the account can be enabled later without errors.
+                      Required for vendor payment setup. Enter all three Hurmood credentials.
                     </p>
                   </div>
 
@@ -581,7 +591,7 @@ const Register = () => {
                 <div className="space-y-2">
                   <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1">Business Types</label>
                   <div id="business_types" className={`grid gap-2 p-4 bg-surface-container-low border rounded-2xl ${fieldErrors.business_types ? 'border-rose-400' : 'border-outline-variant/10'}`}>
-                    {['Petrol Station', 'Gas Depot', 'Spare Parts Shop', 'Car Wash'].map(type => (
+                    {['Petrol Station', 'Gas Depot', 'Spare Parts Shop', 'Car Services'].map(type => (
                       <label key={type} className="flex items-center gap-2 text-sm text-on-surface cursor-pointer font-medium">
                         <input
                           type="checkbox"

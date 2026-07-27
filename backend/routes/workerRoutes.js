@@ -34,6 +34,7 @@ router.get('/jobs/:id', WorkerController.getJob);
 
 // Status workflow — the only mutations a worker is allowed to make.
 router.patch('/jobs/:id/accept', WorkerController.acceptJob);
+router.patch('/jobs/:id/decline', WorkerController.declineJob);
 router.patch('/jobs/:id/start', WorkerController.startJob);
 router.patch('/jobs/:id/ready', WorkerController.readyJob);
 router.patch('/jobs/:id/complete', WorkerController.completeJob);

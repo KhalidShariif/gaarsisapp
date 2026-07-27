@@ -109,85 +109,140 @@ class DeliveryApp extends StatelessWidget {
           themeAnimationDuration: const Duration(milliseconds: 250),
           themeAnimationCurve: Curves.easeInOut,
           initialRoute: AppRoutes.splash,
-          routes: {
-            AppRoutes.splash: (context) => const SplashScreen(),
-            AppRoutes.login: (context) => const LoginScreen(),
-            AppRoutes.signup: (context) => const SignUpScreen(),
-            AppRoutes.home: (context) => const HomeDashboardScreen(),
-            AppRoutes.selectService: (context) => const SelectServiceScreen(),
-            AppRoutes.selectStation: (context) =>
-                const SelectFuelStationScreen(),
-            AppRoutes.selectFuelType: (context) => const SelectFuelTypeScreen(),
-            AppRoutes.dieselSelection: (context) =>
-                const DieselSelectionScreen(),
-            AppRoutes.selectGasStation: (context) =>
-                const SelectGasStationScreen(),
-            AppRoutes.gasCylinderSelection: (context) =>
-                const GasCylinderSelectionScreen(),
-            AppRoutes.selectQuantity: (context) => const SelectQuantityScreen(),
-            AppRoutes.carWashServices: (context) =>
-                const CarWashServiceScreen(),
-            AppRoutes.carWashBooking: (context) =>
-                const CarWashBookingScreen(),
-            AppRoutes.carWashBookingDetails: (context) =>
-                const CarWashBookingDetailsScreen(),
-            AppRoutes.selectLocation: (context) =>
-                const SelectDeliveryLocationScreen(),
-            AppRoutes.deliveryLocationChoice: (context) =>
-                const DeliveryLocationChoiceScreen(),
-            AppRoutes.deliveryTime: (context) =>
-                const DeliveryTimeSelectionScreen(),
-            AppRoutes.payment: (context) =>
-                const PaymentMethodSelectionScreen(),
-            AppRoutes.priceSummary: (context) => const PriceSummaryScreen(),
-            AppRoutes.confirmation: (context) =>
-                const OrderConfirmationScreen(),
-            AppRoutes.status: (context) => const OrderStatusScreen(),
-            AppRoutes.liveTracking: (context) =>
-                const LiveDriverTrackingScreen(),
-            AppRoutes.profile: (context) => const ProfileScreen(),
-            AppRoutes.history: (context) => const OrderHistoryScreen(),
-            AppRoutes.notifications: (context) => const NotificationsScreen(),
-            AppRoutes.cart: (context) => const ShoppingCartScreen(),
-            AppRoutes.emptyCart: (context) => const EmptyCartScreen(),
-            AppRoutes.spareParts: (context) => const SparePartsShopScreen(),
-            AppRoutes.productDetails: (context) => const ProductDetailsScreen(),
-            AppRoutes.ratingReview: (context) => const RatingReviewScreen(),
-            AppRoutes.settings: (context) => const SettingsScreen(),
-            AppRoutes.personalInfo: (context) => const PersonalInfoScreen(),
-            AppRoutes.savedAddresses: (context) => const SavedAddressesScreen(),
-            AppRoutes.paymentMethods: (context) => const PaymentMethodsScreen(),
-            AppRoutes.offerDetails: (context) => const OfferDetailsScreen(),
-            AppRoutes.offersList: (context) => const OffersListScreen(),
-            AppRoutes.locationOnboarding: (context) =>
-                const LocationOnboardingScreen(),
+          onGenerateRoute: (settings) {
+            final routesMap = <String, WidgetBuilder>{
+              AppRoutes.splash: (context) => const SplashScreen(),
+              AppRoutes.login: (context) => const LoginScreen(),
+              AppRoutes.signup: (context) => const SignUpScreen(),
+              AppRoutes.home: (context) => const HomeDashboardScreen(),
+              AppRoutes.selectService: (context) => const SelectServiceScreen(),
+              AppRoutes.selectStation: (context) =>
+                  const SelectFuelStationScreen(),
+              AppRoutes.selectFuelType: (context) => const SelectFuelTypeScreen(),
+              AppRoutes.dieselSelection: (context) =>
+                  const DieselSelectionScreen(),
+              AppRoutes.selectGasStation: (context) =>
+                  const SelectGasStationScreen(),
+              AppRoutes.gasCylinderSelection: (context) =>
+                  const GasCylinderSelectionScreen(),
+              AppRoutes.selectQuantity: (context) => const SelectQuantityScreen(),
+              AppRoutes.carWashServices: (context) =>
+                  const CarWashServiceScreen(),
+              AppRoutes.carWashBooking: (context) =>
+                  const CarWashBookingScreen(),
+              AppRoutes.carWashBookingDetails: (context) =>
+                  const CarWashBookingDetailsScreen(),
+              AppRoutes.selectLocation: (context) =>
+                  const SelectDeliveryLocationScreen(),
+              AppRoutes.deliveryLocationChoice: (context) =>
+                  const DeliveryLocationChoiceScreen(),
+              AppRoutes.deliveryTime: (context) =>
+                  const DeliveryTimeSelectionScreen(),
+              AppRoutes.payment: (context) =>
+                  const PaymentMethodSelectionScreen(),
+              AppRoutes.priceSummary: (context) => const PriceSummaryScreen(),
+              AppRoutes.confirmation: (context) =>
+                  const OrderConfirmationScreen(),
+              AppRoutes.status: (context) => const OrderStatusScreen(),
+              AppRoutes.liveTracking: (context) =>
+                  const LiveDriverTrackingScreen(),
+              AppRoutes.profile: (context) => const ProfileScreen(),
+              AppRoutes.history: (context) => const OrderHistoryScreen(),
+              AppRoutes.notifications: (context) => const NotificationsScreen(),
+              AppRoutes.cart: (context) => const ShoppingCartScreen(),
+              AppRoutes.emptyCart: (context) => const EmptyCartScreen(),
+              AppRoutes.spareParts: (context) => const SparePartsShopScreen(),
+              AppRoutes.productDetails: (context) => const ProductDetailsScreen(),
+              AppRoutes.ratingReview: (context) => const RatingReviewScreen(),
+              AppRoutes.settings: (context) => const SettingsScreen(),
+              AppRoutes.personalInfo: (context) => const PersonalInfoScreen(),
+              AppRoutes.savedAddresses: (context) => const SavedAddressesScreen(),
+              AppRoutes.paymentMethods: (context) => const PaymentMethodsScreen(),
+              AppRoutes.offerDetails: (context) => const OfferDetailsScreen(),
+              AppRoutes.offersList: (context) => const OffersListScreen(),
+              AppRoutes.locationOnboarding: (context) =>
+                  const LocationOnboardingScreen(),
 
-            // Driver Routes
-            AppRoutes.driverDashboard: (context) =>
-                const DriverDashboardScreen(),
-            AppRoutes.driverDeliveries: (context) =>
-                const AssignedDeliveriesScreen(),
-            AppRoutes.driverDeliveryDetails: (context) =>
-                const DeliveryDetailsScreen(),
-            AppRoutes.driverProfile: (context) => const DriverProfileScreen(),
-            AppRoutes.driverHistory: (context) => const DriverHistoryScreen(),
-            AppRoutes.driverWallet: (context) => const EarningsWalletScreen(),
-            AppRoutes.driverNotifications: (context) =>
-                const DriverNotificationsScreen(),
+              // Driver Routes
+              AppRoutes.driverDashboard: (context) =>
+                  const DriverDashboardScreen(),
+              AppRoutes.driverDeliveries: (context) =>
+                  const AssignedDeliveriesScreen(),
+              AppRoutes.driverDeliveryDetails: (context) =>
+                  const DeliveryDetailsScreen(),
+              AppRoutes.driverProfile: (context) => const DriverProfileScreen(),
+              AppRoutes.driverHistory: (context) => const DriverHistoryScreen(),
+              AppRoutes.driverWallet: (context) => const EarningsWalletScreen(),
+              AppRoutes.driverNotifications: (context) =>
+                  const DriverNotificationsScreen(),
 
-            // Worker Routes
-            AppRoutes.workerDashboard: (context) =>
-                const WorkerDashboardScreen(),
-            AppRoutes.workerJobs: (context) =>
-                const WorkerJobsScreen(),
-            AppRoutes.workerHistory: (context) =>
-                const WorkerHistoryScreen(),
-            AppRoutes.workerProfile: (context) =>
-                const WorkerProfileScreen(),
-            AppRoutes.workerJobDetails: (context) =>
-                const WorkerJobDetailsScreen(),
-            AppRoutes.workerNotifications: (context) =>
-                const WorkerNotificationsScreen(),
+              // Worker Routes
+              AppRoutes.workerDashboard: (context) =>
+                  const WorkerDashboardScreen(),
+              AppRoutes.workerJobs: (context) =>
+                  const WorkerJobsScreen(),
+              AppRoutes.workerHistory: (context) =>
+                  const WorkerHistoryScreen(),
+              AppRoutes.workerProfile: (context) =>
+                  const WorkerProfileScreen(),
+              AppRoutes.workerJobDetails: (context) =>
+                  const WorkerJobDetailsScreen(),
+              AppRoutes.workerNotifications: (context) =>
+                  const WorkerNotificationsScreen(),
+            };
+
+            final builder = routesMap[settings.name];
+            if (builder == null) return null;
+
+            return PageRouteBuilder(
+              settings: settings,
+              transitionDuration: const Duration(milliseconds: 280),
+              reverseTransitionDuration: const Duration(milliseconds: 280),
+              pageBuilder: (context, animation, secondaryAnimation) =>
+                  builder(context),
+              transitionsBuilder: (context, animation, secondaryAnimation, child) {
+                // 1. Forward transition: Entering screen slides right-to-left (Offset(0.08, 0) -> Offset.zero) + Fade in
+                final forwardSlide = Tween<Offset>(
+                  begin: const Offset(0.08, 0.0),
+                  end: Offset.zero,
+                ).animate(
+                  CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+                );
+
+                final forwardFade = Tween<double>(begin: 0.0, end: 1.0).animate(
+                  CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+                );
+
+                // 2. Reverse transition: Returning to Home screen applies subtle zoom-out (Scale 1.03 -> 1.00) + Light fade
+                final secondaryScale = Tween<double>(begin: 1.0, end: 1.03).animate(
+                  CurvedAnimation(
+                    parent: secondaryAnimation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                );
+
+                final secondaryFade = Tween<double>(begin: 1.0, end: 0.94).animate(
+                  CurvedAnimation(
+                    parent: secondaryAnimation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                );
+
+                return SlideTransition(
+                  position: forwardSlide,
+                  child: FadeTransition(
+                    opacity: forwardFade,
+                    child: ScaleTransition(
+                      scale: secondaryScale,
+                      child: FadeTransition(
+                        opacity: secondaryFade,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
           },
         );
       },

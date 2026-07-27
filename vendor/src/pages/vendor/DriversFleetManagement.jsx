@@ -20,10 +20,11 @@ const AVAILABILITY_STATUS_META = {
 };
 
 const DRIVER_STATUS_META = {
-  available: { label: 'Available', cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
-  busy:      { label: 'Busy',      cls: 'bg-amber-100  text-amber-700  border border-amber-200'  },
-  offline:   { label: 'Offline',   cls: 'bg-slate-100  text-slate-500  border border-slate-200'  },
-  inactive:  { label: 'Inactive',  cls: 'bg-red-50     text-red-500    border border-red-200'    },
+  online:    { label: 'ONLINE',   cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  available: { label: 'ONLINE',   cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
+  busy:      { label: 'BUSY',     cls: 'bg-amber-100  text-amber-700  border border-amber-200'  },
+  offline:   { label: 'OFFLINE',  cls: 'bg-slate-100  text-slate-500  border border-slate-200'  },
+  inactive:  { label: 'INACTIVE', cls: 'bg-red-50     text-red-500    border border-red-200'    },
 };
 
 const VEHICLE_OPTIONS = ['Motorcycle', 'TukTuk', 'Pickup Truck', 'Fuel Tanker (Small)'];
@@ -42,12 +43,16 @@ const EMPTY_WORKER_FORM = {
 const EMPTY_DRIVER_FORM = {
   first_name: '', last_name: '', email: '', username: '', phone: '', password: '',
   vehicle_type: 'Motorcycle', plate_number: '', address: '', dob: '',
-  emergency_contact_name: '', emergency_contact_phone: '',
-  guardian_name: '', guardian_phone: '',
   sponsor_name: '', sponsor_phone: '', sponsor_address: '',
 };
 
 /* ─── Helpers ───────────────────────────────────────────────────────────────── */
+const getMaxDob = () => {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - 15);
+  return d.toISOString().split('T')[0];
+};
+
 const FieldErr = ({ msg }) => msg ? <p className="text-xs font-semibold text-red-500 mt-1">{msg}</p> : null;
 
 const StatusBadge = ({ status, meta }) => {
@@ -165,11 +170,24 @@ const CarWashWorkersTab = ({ notify }) => {
     return vendorServices; // Only vendor-created active services; no hardcoded fallback
   }, [vendorServices]);
 
+  const resolveWorkerStatus = (w) => {
+    const accountStatus = String(w.worker_status || (w.is_active === 0 ? 'inactive' : 'active')).toLowerCase();
+    if (accountStatus === 'inactive') return 'inactive';
+    
+    const avail = String(w.availability_status || w.status || '').toLowerCase();
+    if (avail === 'busy' || w.current_booking_code) return 'busy';
+    
+    const isOnline = Boolean(Number(w.is_online) === 1 || w.is_online === true || avail === 'available' || avail === 'online' || w.is_available === 1 || w.is_available === true);
+    if (isOnline) return 'online';
+    
+    return 'offline';
+  };
+
   const stats = useMemo(() => {
     const total = workers.length;
-    const available = workers.filter(w => w.availability_status === 'available' && w.worker_status === 'active').length;
-    const busy = workers.filter(w => w.availability_status === 'busy').length;
-    const offline = workers.filter(w => w.availability_status === 'offline').length;
+    const available = workers.filter(w => resolveWorkerStatus(w) === 'online' || resolveWorkerStatus(w) === 'available').length;
+    const busy = workers.filter(w => resolveWorkerStatus(w) === 'busy').length;
+    const offline = workers.filter(w => resolveWorkerStatus(w) === 'offline').length;
     const active = busy;
     return { total, available, busy, offline, active };
   }, [workers]);
@@ -179,7 +197,11 @@ const CarWashWorkersTab = ({ notify }) => {
     return workers.filter(w => {
       const fullName = `${w.first_name || w.name || ''} ${w.last_name || ''}`.toLowerCase();
       const matchSearch = !q || fullName.includes(q) || w.name?.toLowerCase().includes(q) || w.phone?.includes(q) || w.email?.toLowerCase().includes(q);
-      const matchStatus = statusFilter === 'all' || w.availability_status === statusFilter || (statusFilter === 'inactive' && w.worker_status === 'inactive');
+      const wStatus = resolveWorkerStatus(w);
+      const matchStatus = statusFilter === 'all' || 
+        (statusFilter === 'online' && (wStatus === 'online' || wStatus === 'available')) || 
+        (statusFilter === 'available' && (wStatus === 'online' || wStatus === 'available')) || 
+        wStatus === statusFilter;
       return matchSearch && matchStatus;
     });
   }, [workers, search, statusFilter]);
@@ -244,7 +266,7 @@ const CarWashWorkersTab = ({ notify }) => {
     }
 
     if (!form.skills || !Array.isArray(form.skills) || form.skills.length === 0) {
-      errors.skills = 'At least one Car Wash service/skill must be selected.';
+      errors.skills = 'At least one Car service/skill must be selected.';
     }
 
     if (!['active', 'inactive'].includes(form.worker_status)) {
@@ -254,6 +276,20 @@ const CarWashWorkersTab = ({ notify }) => {
     if (!['available', 'busy', 'offline'].includes(form.availability_status)) {
       errors.availability_status = 'Please select a valid availability status.';
     }
+
+    const maxDob = getMaxDob();
+    if (form.date_of_birth && form.date_of_birth > maxDob) {
+      errors.date_of_birth = 'Worker must be at least 15 years old.';
+    }
+
+    if (!form.guarantor_name || !form.guarantor_name.trim()) errors.guarantor_name = 'Sponsor name is required.';
+    if (!form.guarantor_phone || !form.guarantor_phone.trim()) {
+      errors.guarantor_phone = 'Sponsor phone is required.';
+    } else {
+      const gDigits = form.guarantor_phone.replace(/\D/g, '');
+      if (gDigits.length < 7 || gDigits.length > 15) errors.guarantor_phone = 'Enter a valid sponsor phone.';
+    }
+    if (!form.guarantor_address || !form.guarantor_address.trim()) errors.guarantor_address = 'Sponsor address is required.';
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -340,10 +376,10 @@ const CarWashWorkersTab = ({ notify }) => {
         const worker = res.data.data;
         const tmpPwd = worker?.initialPassword || res.data.initialPassword;
         const msg = editing
-          ? 'Car Wash worker updated successfully.'
+          ? 'Car Services worker updated successfully.'
           : tmpPwd
-            ? `Car Wash worker added successfully. Temporary password: ${tmpPwd}`
-            : 'Car Wash worker added successfully.';
+            ? `Car Services worker added successfully. Temporary password: ${tmpPwd}`
+            : 'Car Services worker added successfully.';
         notify(msg);
         setShowForm(false);
         load();
@@ -378,10 +414,10 @@ const CarWashWorkersTab = ({ notify }) => {
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <StatCard label="Total Workers" value={stats.total} />
-        <StatCard label="Available Workers" value={stats.available} />
+        <StatCard label="Online Workers" value={stats.available} />
         <StatCard label="Busy Workers" value={stats.busy} accent />
         <StatCard label="Offline Workers" value={stats.offline} />
-        <StatCard label="Active Car Wash Jobs" value={stats.active} />
+        <StatCard label="Active Car Services Jobs" value={stats.active} />
       </div>
 
       {/* Main Panel */}
@@ -402,19 +438,16 @@ const CarWashWorkersTab = ({ notify }) => {
               className="px-4 py-2.5 rounded-xl bg-surface-container-high border-none outline-none text-sm focus:ring-2 focus:ring-cyan-500"
             >
               <option value="all">All Statuses</option>
-              <option value="available">Available</option>
+              <option value="online">Online</option>
               <option value="busy">Busy</option>
               <option value="offline">Offline</option>
               <option value="inactive">Inactive</option>
             </select>
           </div>
           <div className="flex gap-2">
-            <button onClick={load} className="p-2.5 rounded-xl bg-surface-container-high hover:bg-surface-container transition-colors" title="Refresh">
-              <RefreshCw size={15} className="text-on-surface-variant" />
-            </button>
             <button onClick={openCreate} className="flex items-center gap-2 px-5 py-2.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-bold text-sm transition-colors shadow-sm">
               <Plus size={15} />
-              Add Car Wash Worker
+              Add Car Services Worker
             </button>
           </div>
         </div>
@@ -428,11 +461,11 @@ const CarWashWorkersTab = ({ notify }) => {
             <p className="font-bold text-on-surface text-base mb-1">
               {search || statusFilter !== 'all'
                 ? 'No workers match your search.'
-                : 'No Car Wash workers created yet. Add your first Car Wash worker.'}
+                : 'No Car Services workers created yet. Add your first Car Services worker.'}
             </p>
             {!search && statusFilter === 'all' && (
               <button onClick={openCreate} className="mt-4 flex items-center gap-2 px-5 py-2.5 bg-cyan-600 text-white rounded-xl font-bold text-sm">
-                <Plus size={15} /> Add Car Wash Worker
+                <Plus size={15} /> Add Car Services Worker
               </button>
             )}
           </div>
@@ -521,18 +554,9 @@ const CarWashWorkersTab = ({ notify }) => {
                         <span className="text-sm font-black text-on-surface">{w.completed_jobs || 0}</span>
                       </td>
 
-                      {/* Status: Availability & Account Status Badges */}
+                      {/* Status Badge */}
                       <td className="px-6 py-4">
-                        <div className="flex flex-col gap-1.5 items-start text-xs">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-on-surface-variant w-16">Availability:</span>
-                            <StatusBadge status={w.availability_status || w.status} meta={AVAILABILITY_STATUS_META} />
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-on-surface-variant w-16">Account:</span>
-                            <StatusBadge status={w.worker_status || (w.is_active ? 'active' : 'inactive')} meta={WORKER_STATUS_META} />
-                          </div>
-                        </div>
+                        <StatusBadge status={resolveWorkerStatus(w)} meta={DRIVER_STATUS_META} />
                       </td>
 
                       {/* Actions: Edit button ONLY */}
@@ -561,7 +585,7 @@ const CarWashWorkersTab = ({ notify }) => {
           <div className="bg-surface-container-lowest w-full max-w-5xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100vh-2rem)] animate-fade-in-up border border-outline-variant/10">
             <div className="px-8 py-5 bg-gradient-to-r from-cyan-600 to-cyan-500 text-white flex justify-between items-center shrink-0">
               <div>
-                <h3 className="text-xl font-bold">{editing ? 'Edit Car Wash Worker' : 'Add Car Wash Worker'}</h3>
+                <h3 className="text-xl font-bold">{editing ? 'Edit Car Services Worker' : 'Add Car Services Worker'}</h3>
                 <p className="text-sm text-white/75 mt-0.5">{editing ? 'Update worker details, status, and assigned skills.' : 'Add worker identity, contact details, status, and skills.'}</p>
               </div>
               <button onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-white/20 transition-colors"><X size={18} /></button>
@@ -596,20 +620,20 @@ const CarWashWorkersTab = ({ notify }) => {
                         <FieldErr msg={fieldErrors.phone} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Email (Optional)</label>
+                        <label className={lbl}>Email *</label>
                         <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="worker@example.com" />
                         <FieldErr msg={fieldErrors.email} />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className={lbl}>Username (Optional)</label>
+                        <label className={lbl}>Username *</label>
                         <input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="hassan_wash" />
                         <FieldErr msg={fieldErrors.username} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Password (Optional)</label>
-                        <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Min 6 chars if set'} />
+                        <label className={lbl}>Password {editing ? '(leave blank to keep)' : '*'}</label>
+                        <input type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Min 6 characters'} />
                         <FieldErr msg={fieldErrors.password} />
                       </div>
                     </div>
@@ -644,12 +668,14 @@ const CarWashWorkersTab = ({ notify }) => {
 
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className={lbl}>Date of Birth</label>
-                        <input type="date" value={form.date_of_birth} onChange={e => setForm(f => ({ ...f, date_of_birth: e.target.value }))} className={inp} />
+                        <label className={lbl}>Date of Birth *</label>
+                        <input type="date" max={getMaxDob()} value={form.date_of_birth} onChange={e => setForm(f => ({ ...f, date_of_birth: e.target.value }))} className={inp} />
+                        <FieldErr msg={fieldErrors.date_of_birth} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Address</label>
+                        <label className={lbl}>Address *</label>
                         <input value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
+                        <FieldErr msg={fieldErrors.address} />
                       </div>
                     </div>
                   </section>
@@ -658,16 +684,16 @@ const CarWashWorkersTab = ({ notify }) => {
                   <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Skills &amp; Notes</p>
-                      <h4 className="text-base font-bold text-on-surface">Car Wash Services &amp; Contacts</h4>
+                      <h4 className="text-base font-bold text-on-surface">Car Services &amp; Contacts</h4>
                     </div>
 
                     {/* Skills Selection */}
                     <div className="space-y-2">
-                      <label className={lbl}>Car Wash Skills / Services *</label>
+                      <label className={lbl}>Car Skills / Services *</label>
                       {skillOptions.length === 0 ? (
                         <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-center">
-                          <p className="text-xs font-bold text-amber-700">No active Car Wash services found.</p>
-                          <p className="text-xs text-amber-600 mt-1">Go to <strong>Car Wash Services</strong> and create active services first, then assign them as worker skills.</p>
+                          <p className="text-xs font-bold text-amber-700">No active Car services found.</p>
+                          <p className="text-xs text-amber-600 mt-1">Go to <strong>Car Services</strong> and create active services first, then assign them as worker skills.</p>
                         </div>
                       ) : (
                         <div className="grid grid-cols-2 gap-2 bg-cyan-50/40 p-3 rounded-xl border border-cyan-100/50">
@@ -683,18 +709,27 @@ const CarWashWorkersTab = ({ notify }) => {
                         </div>
                       )}
                       <FieldErr msg={fieldErrors.skills} />
+                    <div className="pt-2 border-t border-outline-variant/10">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Support</p>
+                      <h4 className="text-base font-bold text-on-surface mb-3">Sponsor Contacts</h4>
+                      <div className="grid grid-cols-2 gap-4 mb-3">
+                        <div className="space-y-1">
+                          <label className={lbl}>Sponsor Name *</label>
+                          <input value={form.guarantor_name || ''} onChange={e => setForm(f => ({ ...f, guarantor_name: e.target.value }))} className={inp} />
+                          <FieldErr msg={fieldErrors.guarantor_name} />
+                        </div>
+                        <div className="space-y-1">
+                          <label className={lbl}>Sponsor Phone *</label>
+                          <input value={form.guarantor_phone || ''} onChange={e => setForm(f => ({ ...f, guarantor_phone: e.target.value }))} className={inp} />
+                          <FieldErr msg={fieldErrors.guarantor_phone} />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className={lbl}>Sponsor Address *</label>
+                        <input value={form.guarantor_address || ''} onChange={e => setForm(f => ({ ...f, guarantor_address: e.target.value }))} className={inp} />
+                        <FieldErr msg={fieldErrors.guarantor_address} />
+                      </div>
                     </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input value={form.emergency_contact_name || ''} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input value={form.emergency_contact_phone || ''} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input value={form.guardian_name || ''} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input value={form.guardian_phone || ''} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-
-                    <div className="space-y-1">
                       <label className={lbl}>Notes</label>
                       <textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} placeholder="Any specific notes about the worker…" className={`${inp} resize-none`} />
                     </div>
@@ -806,11 +841,34 @@ const DeliveryDriversTab = ({ notify }) => {
   const validate = () => {
     const errs = {};
     if (!form.first_name.trim()) errs.first_name = 'First name is required.';
-    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errs.email = 'Enter a valid email.';
-    if (form.phone) {
+    if (!form.last_name.trim()) errs.last_name = 'Last name is required.';
+    if (!form.username.trim()) errs.username = 'Username is required.';
+    if (!form.phone.trim()) {
+      errs.phone = 'Phone number is required.';
+    } else {
       const digits = form.phone.replace(/\D/g, '');
       if (digits.length < 7 || digits.length > 15) errs.phone = 'Enter a valid phone number.';
     }
+    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errs.email = 'Enter a valid email.';
+    if (!editing && !form.password) errs.password = 'Password is required.';
+    if (form.password && form.password.length < 6) errs.password = 'Password must be at least 6 characters.';
+    const maxDob = getMaxDob();
+    if (form.dob && form.dob > maxDob) {
+      errs.dob = 'Driver must be at least 15 years old.';
+    }
+    if (!form.plate_number || form.plate_number.trim().length !== 6) {
+      errs.plate_number = 'Plate number must be exactly 6 characters (e.g. ABC123).';
+    }
+
+    if (!form.sponsor_name || !form.sponsor_name.trim()) errs.sponsor_name = 'Sponsor name is required.';
+    if (!form.sponsor_phone || !form.sponsor_phone.trim()) {
+      errs.sponsor_phone = 'Sponsor phone is required.';
+    } else {
+      const sDigits = form.sponsor_phone.replace(/\D/g, '');
+      if (sDigits.length < 7 || sDigits.length > 15) errs.sponsor_phone = 'Enter a valid sponsor phone.';
+    }
+    if (!form.sponsor_address || !form.sponsor_address.trim()) errs.sponsor_address = 'Sponsor address is required.';
+
     setFieldErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -847,7 +905,17 @@ const DeliveryDriversTab = ({ notify }) => {
   const inp = 'w-full bg-surface-container-high px-4 py-3 rounded-xl border-none focus:ring-2 focus:ring-primary outline-none text-sm';
   const lbl = 'text-xs font-bold text-on-surface-variant uppercase tracking-widest';
 
-  const resolveStatus = (d) => String(d.status || (d.is_online ? 'available' : 'offline')).toLowerCase();
+  const resolveStatus = (d) => {
+    const accountStatus = String(d.status || (d.is_active === 0 ? 'inactive' : 'active')).toLowerCase();
+    if (accountStatus === 'inactive') return 'inactive';
+    
+    const s = String(d.status || '').toLowerCase();
+    if (s === 'busy') return 'busy';
+    const isOnline = Boolean(Number(d.is_online) === 1 || d.is_online === true || s === 'available' || s === 'online');
+    if (isOnline) return 'online';
+    
+    return 'offline';
+  };
 
   if (error) return (
     <div className="flex items-center justify-center py-20">
@@ -895,9 +963,6 @@ const DeliveryDriversTab = ({ notify }) => {
             </select>
           </div>
           <div className="flex gap-2">
-            <button onClick={load} className="p-2.5 rounded-xl bg-surface-container-high hover:bg-surface-container transition-colors" title="Refresh">
-              <RefreshCw size={15} className="text-on-surface-variant" />
-            </button>
             <button onClick={openCreate} className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-dim text-on-primary rounded-xl font-bold text-sm transition-colors shadow-sm">
               <Plus size={15} />
               Add Delivery Driver
@@ -1004,50 +1069,66 @@ const DeliveryDriversTab = ({ notify }) => {
                         <FieldErr msg={fieldErrors.first_name} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Last Name</label>
+                        <label className={lbl}>Last Name *</label>
                         <input name="last_name" value={form.last_name} onChange={e => setForm(f => ({ ...f, last_name: e.target.value }))} className={inp} placeholder="e.g. Farah" />
+                        <FieldErr msg={fieldErrors.last_name} />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className={lbl}>Username</label>
+                        <label className={lbl}>Username *</label>
                         <input name="username" value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} className={inp} placeholder="abdi_driver" />
+                        <FieldErr msg={fieldErrors.username} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Email</label>
+                        <label className={lbl}>Email *</label>
                         <input type="email" name="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} className={inp} placeholder="driver@example.com" />
                         <FieldErr msg={fieldErrors.email} />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className={lbl}>Phone</label>
+                        <label className={lbl}>Phone *</label>
                         <input name="phone" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} className={inp} placeholder="+252 …" />
                         <FieldErr msg={fieldErrors.phone} />
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Date of Birth</label>
-                        <input type="date" name="dob" value={form.dob} onChange={e => setForm(f => ({ ...f, dob: e.target.value }))} className={inp} />
+                        <label className={lbl}>Date of Birth *</label>
+                        <input type="date" max={getMaxDob()} name="dob" value={form.dob} onChange={e => setForm(f => ({ ...f, dob: e.target.value }))} className={inp} />
+                        <FieldErr msg={fieldErrors.dob} />
                       </div>
                     </div>
                     <div className="space-y-1">
-                      <label className={lbl}>Password {editing ? '(leave blank to keep)' : '(optional — auto-generated)'}</label>
-                      <input type="password" name="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Auto-generated if blank'} />
+                      <label className={lbl}>Password {editing ? '(leave blank to keep)' : '*'}</label>
+                      <input type="password" name="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} className={inp} placeholder={editing ? 'Leave blank to keep current' : 'Min 6 characters'} />
+                      <FieldErr msg={fieldErrors.password} />
                     </div>
                     <div className="space-y-1">
-                      <label className={lbl}>Address</label>
+                      <label className={lbl}>Address *</label>
                       <input name="address" value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} className={inp} placeholder="e.g. Wadajir, Mogadishu" />
+                      <FieldErr msg={fieldErrors.address} />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-1">
-                        <label className={lbl}>Vehicle Type</label>
+                        <label className={lbl}>Vehicle Type *</label>
                         <select name="vehicle_type" value={form.vehicle_type} onChange={e => setForm(f => ({ ...f, vehicle_type: e.target.value }))} className={inp}>
                           {VEHICLE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                         </select>
                       </div>
                       <div className="space-y-1">
-                        <label className={lbl}>Plate Number</label>
-                        <input name="plate_number" value={form.plate_number} onChange={e => setForm(f => ({ ...f, plate_number: e.target.value }))} className={inp} placeholder="ABC-1234" />
+                        <label className={lbl}>Plate Number * (6 Characters)</label>
+                        <input 
+                          name="plate_number" 
+                          maxLength={6}
+                          value={form.plate_number} 
+                          onChange={e => {
+                            const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+                            setForm(f => ({ ...f, plate_number: val }));
+                          }} 
+                          className={`${inp} uppercase font-mono tracking-wider`} 
+                          placeholder="ABC123" 
+                        />
+                        <FieldErr msg={fieldErrors.plate_number} />
                       </div>
                     </div>
                   </section>
@@ -1056,21 +1137,13 @@ const DeliveryDriversTab = ({ notify }) => {
                   <section className="space-y-4 rounded-2xl bg-white border border-outline-variant/10 p-6 shadow-sm">
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface-variant mb-1">Support</p>
-                      <h4 className="text-base font-bold text-on-surface">Emergency & Sponsor Contacts</h4>
+                      <h4 className="text-base font-bold text-on-surface">Sponsor Contacts</h4>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Name</label><input name="emergency_contact_name" value={form.emergency_contact_name} onChange={e => setForm(f => ({ ...f, emergency_contact_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Emergency Contact Phone</label><input name="emergency_contact_phone" value={form.emergency_contact_phone} onChange={e => setForm(f => ({ ...f, emergency_contact_phone: e.target.value }))} className={inp} /></div>
+                      <div className="space-y-1"><label className={lbl}>Sponsor Name *</label><input name="sponsor_name" value={form.sponsor_name} onChange={e => setForm(f => ({ ...f, sponsor_name: e.target.value }))} className={inp} /><FieldErr msg={fieldErrors.sponsor_name} /></div>
+                      <div className="space-y-1"><label className={lbl}>Sponsor Phone *</label><input name="sponsor_phone" value={form.sponsor_phone} onChange={e => setForm(f => ({ ...f, sponsor_phone: e.target.value }))} className={inp} /><FieldErr msg={fieldErrors.sponsor_phone} /></div>
                     </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Guardian Name</label><input name="guardian_name" value={form.guardian_name} onChange={e => setForm(f => ({ ...f, guardian_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Guardian Phone</label><input name="guardian_phone" value={form.guardian_phone} onChange={e => setForm(f => ({ ...f, guardian_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-1"><label className={lbl}>Sponsor Name</label><input name="sponsor_name" value={form.sponsor_name} onChange={e => setForm(f => ({ ...f, sponsor_name: e.target.value }))} className={inp} /></div>
-                      <div className="space-y-1"><label className={lbl}>Sponsor Phone</label><input name="sponsor_phone" value={form.sponsor_phone} onChange={e => setForm(f => ({ ...f, sponsor_phone: e.target.value }))} className={inp} /></div>
-                    </div>
-                    <div className="space-y-1"><label className={lbl}>Sponsor Address</label><input name="sponsor_address" value={form.sponsor_address} onChange={e => setForm(f => ({ ...f, sponsor_address: e.target.value }))} className={inp} /></div>
+                    <div className="space-y-1"><label className={lbl}>Sponsor Address *</label><input name="sponsor_address" value={form.sponsor_address} onChange={e => setForm(f => ({ ...f, sponsor_address: e.target.value }))} className={inp} /><FieldErr msg={fieldErrors.sponsor_address} /></div>
                     <div className="rounded-2xl bg-primary-container/40 p-4 border border-primary-container">
                       <div className="flex items-start gap-3">
                         <CalendarDays size={16} className="text-primary-dim mt-0.5 shrink-0" />
@@ -1111,7 +1184,7 @@ const DeliveryDriversTab = ({ notify }) => {
 ═══════════════════════════════════════════════════════════════════════════════ */
 const TABS = [
   { id: 'drivers',  label: 'Delivery Drivers',  icon: Truck,    color: 'primary' },
-  { id: 'workers',  label: 'Car Wash Workers',   icon: Droplets, color: 'cyan'    },
+  { id: 'workers',  label: 'Car Services Workers', icon: Droplets, color: 'cyan'    },
 ];
 
 const PersonnelManagement = () => {
@@ -1122,7 +1195,7 @@ const PersonnelManagement = () => {
   const toastTimerRef = useRef(null);
 
   const businessTypes = resolveBusinessTypes(vendor, user);
-  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
+  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
 
   const visibleTabs = isCarWashVendor ? TABS : [TABS[0]];
 
@@ -1150,7 +1223,7 @@ const PersonnelManagement = () => {
         <div>
           <h2 className="text-3xl font-black font-headline text-on-surface tracking-tight">Personnel Management</h2>
           <p className="text-on-surface-variant max-w-lg leading-relaxed font-medium mt-1">
-            Manage your delivery drivers and Car Wash workers from one place.
+            Manage your delivery drivers and Car Services workers from one place.
           </p>
         </div>
         {/* Icon group */}
@@ -1162,7 +1235,7 @@ const PersonnelManagement = () => {
           {isCarWashVendor && (
             <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-cyan-50 border border-cyan-200">
               <Droplets size={16} className="text-cyan-600" />
-              <span className="text-xs font-bold text-cyan-600">Car Wash</span>
+              <span className="text-xs font-bold text-cyan-600">Car Services</span>
             </div>
           )}
         </div>

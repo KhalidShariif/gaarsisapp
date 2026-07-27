@@ -18,6 +18,8 @@ import {
   MapPin,
   Droplets
 } from 'lucide-react';
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import api from '../../utils/api';
 import { clearSession } from '../../utils/auth';
@@ -28,20 +30,21 @@ import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType'
 
 const Sidebar = ({ isMobile = false, onClose }) => {
   const navigate = useNavigate();
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const { vendor } = useVendorProfile();
   const vendorName = getVendorDisplayName(vendor);
   const businessTypes = resolveBusinessTypes(vendor, JSON.parse(localStorage.getItem('vendor_user') || 'null'));
-  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Wash');
+  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
   const isCarWashOnly =
     isCarWashVendor &&
-    businessTypes.every((type) => String(type || '').trim().toLowerCase() === 'car wash');
+    businessTypes.every((type) => ['car services', 'car wash'].includes(String(type || '').trim().toLowerCase()));
   const navItems = [
     { name: 'Dashboard', path: '/vendor', icon: LayoutDashboard, end: true },
     ...(isCarWashVendor
       ? [
-          { name: 'Car Wash Services', path: '/vendor/car_wash_services', icon: Droplets },
+          { name: 'Car Services', path: '/vendor/car_wash_services', icon: Droplets },
           { name: 'Delivery Personnel', path: '/vendor/drivers_fleet_management', icon: Users },
-          { name: 'Car Wash Bookings', path: '/vendor/car_wash_bookings', icon: ClipboardList },
+          { name: 'Car Services Bookings', path: '/vendor/car_wash_bookings', icon: ClipboardList },
         ]
       : []),
     ...(!isCarWashVendor || !isCarWashOnly
@@ -54,7 +57,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
           { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
         ]
       : []),
-    // Non-car-wash vendors manage delivery drivers here. (Car Wash vendors reach
+    // Non-Car-Services vendors manage delivery drivers here. (Car Services vendors reach
     // the same Personnel page via the "Delivery Personnel" item above.)
     ...(!isCarWashVendor
       ? [{ name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users }]
@@ -72,9 +75,9 @@ const Sidebar = ({ isMobile = false, onClose }) => {
   ];
   const carWashOnlyNavNames = new Set([
     'Dashboard',
-    'Car Wash Services',
+    'Car Services',
     'Delivery Personnel',
-    'Car Wash Bookings',
+    'Car Services Bookings',
     'Reports',
     'Settlement',
     'Reviews',
@@ -152,7 +155,7 @@ const Sidebar = ({ isMobile = false, onClose }) => {
             <p className="text-[10px] text-on-surface-variant font-medium truncate">Vendor Account</p>
           </div>
           <button 
-            onClick={handleLogout}
+            onClick={() => setShowLogoutConfirm(true)}
             title="Logout"
             className="p-2 text-on-surface-variant hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
           >
@@ -160,6 +163,44 @@ const Sidebar = ({ isMobile = false, onClose }) => {
           </button>
         </div>
       </div>
+
+      {showLogoutConfirm && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="bg-white border border-slate-100 rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl text-center space-y-6 animate-in zoom-in-95 duration-200">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 text-red-600 flex items-center justify-center shadow-inner">
+              <LogOut size={26} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-bold text-slate-900">Confirm Logout</h3>
+              <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                Are you sure you want to log out?
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-3 px-4 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider hover:bg-slate-50 transition-colors"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  handleLogout();
+                }}
+                className="flex-1 py-3 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-red-500/25 transition-all"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </aside>
   );
 };

@@ -945,7 +945,7 @@ class DriverController {
         return res.status(400).json({ success: false, message: 'Verification code is required' });
       }
 
-      const isValid = await DriverModel.verifyDeliveryOtp(deliveryId, driverId, code);
+      const isValid = await DriverModel.verifyOTP(deliveryId, code, driverId);
 
       if (isValid) {
         await DriverModel.markCodeVerified(deliveryId);

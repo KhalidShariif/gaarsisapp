@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, NavLink } from 'react-router-dom';
 import api from '../../utils/api';
 import { clearSession } from '../../utils/auth';
@@ -17,11 +18,13 @@ import {
   MapPin,
   Package,
   BarChart3,
-  Landmark
+  Landmark,
+  Layers
 } from 'lucide-react';
 
 const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollapse }) => {
   const navigate = useNavigate();
+  const [showLogoutConfirm, setShowLogoutConfirm] = React.useState(false);
   const isCollapsed = !isMobile && collapsed;
 
   const handleLogout = async () => {
@@ -42,11 +45,9 @@ const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollaps
     { path: '/admin/drivers', icon: Truck, label: 'Drivers' },
     { path: '/admin/products', icon: Package, label: 'Products' },
     { path: '/admin/operations', icon: ClipboardList, label: 'Orders & Deliveries' },
-    { path: '/admin/payments', icon: CreditCard, label: 'Payments' },
     { path: '/admin/reports', icon: FileText, label: 'Reports' },
-    { path: '/admin/commissions', icon: BarChart3, label: 'Commissions' },
     { path: '/admin/settlements', icon: Landmark, label: 'Settlements' },
-    { path: '/admin/delivery-zones', icon: MapPin, label: 'Delivery Zones' },
+    { path: '/admin/module-requests', icon: Layers, label: 'Module Requests' },
     { path: '/admin/settings', icon: Settings, label: 'Settings' },
   ];
 
@@ -103,13 +104,51 @@ const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollaps
 
       <div className="p-4 border-t border-slate-800/50">
         <button 
-          onClick={handleLogout}
+          onClick={() => setShowLogoutConfirm(true)}
           className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-slate-400 hover:text-white hover:bg-red-500/10 hover:text-red-500 transition-all group"
         >
           <LogOut size={18} />
           {!isCollapsed && <span className="text-sm font-semibold">Logout</span>}
         </button>
       </div>
+
+      {showLogoutConfirm && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl text-center space-y-6 text-white animate-in zoom-in-95 duration-200">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-red-500/10 text-red-400 flex items-center justify-center shadow-inner">
+              <LogOut size={26} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-bold text-white">Confirm Logout</h3>
+              <p className="text-xs text-slate-400 leading-relaxed font-medium">
+                Are you sure you want to log out?
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-3 px-4 rounded-xl border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:bg-slate-800 transition-colors"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  handleLogout();
+                }}
+                className="flex-1 py-3 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-red-500/25 transition-all"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </aside>
   );
 };

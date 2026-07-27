@@ -261,7 +261,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(_isOnline ? 'Available' : 'Offline',
+                        Text(_isOnline ? 'Online' : 'Offline',
                             style: const TextStyle(color: WorkerColors.ink, fontSize: 14, fontWeight: FontWeight.w700)),
                         Text(_isOnline ? 'You are visible to vendors' : 'You are not receiving jobs',
                             style: const TextStyle(color: WorkerColors.inkSoft, fontSize: 11.5)),

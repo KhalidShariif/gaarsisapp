@@ -952,7 +952,7 @@ class _CarWashBookingDetailsScreenState
           const Icon(Icons.verified, color: Color(0xFF047857), size: 38),
           const SizedBox(height: 8),
           const Text(
-            'Your Car Wash service has been completed.',
+            'Your Car service has been completed.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Color(0xFF065F46),
@@ -1226,7 +1226,7 @@ class _CarWashBookingDetailsScreenState
     setState(() => _reviewing = true);
     try {
       final response = await ApiService.post(
-        '/customer/car-wash/bookings/$_bookingId/review',
+        '/customer/car-wash/bookings/$_bookingId/rate',
         {'rating': rating, 'comment': comment},
       );
       final body =

@@ -1,234 +1,574 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../utils/api';
-import { 
-  Download, 
-  ChevronDown, 
-  TrendingUp, 
-  Users, 
-  ShoppingCart, 
-  Star,
-  ArrowUpRight,
-  BarChart3,
-  Timer,
-  ShieldCheck,
-  Dot
+import {
+  FileText, Download, Printer, Filter, Calendar, Loader2, RefreshCw,
+  Search, CheckCircle2, DollarSign, ShoppingCart, Truck, Users, Store,
+  Car, ShieldCheck, CreditCard, ChevronRight, BarChart3, AlertCircle,
+  Wrench, Activity, MapPin, UserCheck, Clock
 } from 'lucide-react';
 import {
-  BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip,
-  LineChart, Line
+  BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip
 } from 'recharts';
-import { useToast, PageLoader } from '../components/ui';
+import { useToast } from '../components/ui';
+import { exportCsv, exportExcel, exportPdf } from '../utils/reportExport';
 
+const money = (v) => `$${Number.parseFloat(v || 0).toFixed(2)}`;
 
+const ADMIN_REPORT_TYPES = [
+  { id: 'platform_summary', name: 'Platform Summary Report' },
+  { id: 'vendors', name: 'Vendors Report' },
+  { id: 'customers', name: 'Customers Report' },
+  { id: 'drivers', name: 'Delivery Drivers Report' },
+  { id: 'car_workers', name: 'Car Services Workers Report' },
+  { id: 'orders', name: 'Orders Report' },
+  { id: 'deliveries', name: 'Deliveries Report' },
+  { id: 'car_services', name: 'Car Services Bookings Report' },
+  { id: 'subscription_payments', name: 'Subscription Payments Report' },
+  { id: 'system_activity', name: 'System Activity Report' },
+];
 
-const MiniStat = ({ label, value, trend, icon: Icon, colorClass }) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-    <div className="flex justify-between items-start mb-4">
-      <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-400">
-        <Icon size={20} />
-      </div>
-      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${colorClass}`}>
-        {trend}
-      </span>
-    </div>
-    <div>
-       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">{label}</p>
-       <h4 className="text-2xl font-bold text-slate-900 dark:text-white">{value}</h4>
-    </div>
-  </div>
-);
+const DATE_PRESETS = [
+  { id: 'today', name: 'Today' },
+  { id: 'yesterday', name: 'Yesterday' },
+  { id: 'last_7_days', name: 'Last 7 Days' },
+  { id: 'this_month', name: 'This Month' },
+  { id: 'last_month', name: 'Last Month' },
+  { id: 'this_year', name: 'This Year' },
+  { id: 'custom', name: 'Custom Range' },
+];
 
-const ReportsPage = () => {
+const getPresetDates = (preset) => {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  if (preset === 'today') {
+    const s = fmt(now);
+    return { from: s, to: s };
+  }
+  if (preset === 'yesterday') {
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    const s = fmt(y);
+    return { from: s, to: s };
+  }
+  if (preset === 'last_7_days') {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 6);
+    return { from: fmt(d), to: fmt(now) };
+  }
+  if (preset === 'last_month') {
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const first = new Date(y, m - 1, 1);
+    const last = new Date(y, m, 0);
+    return { from: fmt(first), to: fmt(last) };
+  }
+  if (preset === 'this_year') {
+    const first = new Date(now.getFullYear(), 0, 1);
+    return { from: fmt(first), to: fmt(now) };
+  }
+  // Default this_month
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  return { from: fmt(first), to: fmt(now) };
+};
+
+const AdminReports = () => {
   const toast = useToast();
-  const [stats, setStats] = React.useState(null);
-  const [loading, setLoading] = React.useState(true);
-  const [activeFilter, setActiveFilter] = React.useState('all');
-  const [activePeriod, setActivePeriod] = React.useState('month');
-  const [showPeriodDropdown, setShowPeriodDropdown] = React.useState(false);
 
-  const fetchStats = React.useCallback(async (period = activePeriod) => {
-    try {
-      setLoading(true);
-      const response = await api.get(`/admin/stats?period=${period}`);
-      setStats(response.data);
-    } catch (err) {
-      console.error('Failed to fetch reports stats', err);
-    } finally {
-      setLoading(false);
+  // Selection states
+  const [reportType, setReportType] = useState('platform_summary');
+  const [datePreset, setDatePreset] = useState('this_month');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+
+  // Admin Filters
+  const [vendorId, setVendorId] = useState('');
+  const [customerId, setCustomerId] = useState('');
+  const [driverId, setDriverId] = useState('');
+  const [workerId, setWorkerId] = useState('');
+  const [orderStatus, setOrderStatus] = useState('all');
+  const [bookingStatus, setBookingStatus] = useState('all');
+  const [subscriptionStatus, setSubscriptionStatus] = useState('all');
+  const [zone, setZone] = useState('');
+
+  // Entities Lists for Filters
+  const [vendorsList, setVendorsList] = useState([]);
+  const [customersList, setCustomersList] = useState([]);
+  const [driversList, setDriversList] = useState([]);
+  const [workersList, setWorkersList] = useState([]);
+
+  // Report Data
+  const [reportData, setReportData] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [hasGenerated, setHasGenerated] = useState(false);
+
+  // Fetch Entity Option Lists
+  useEffect(() => {
+    Promise.all([
+      api.get('/admin/vendors').catch(() => ({ data: [] })),
+      api.get('/admin/users?role=customer').catch(() => ({ data: [] })),
+      api.get('/admin/users?role=driver').catch(() => ({ data: [] })),
+      api.get('/admin/users?role=worker').catch(() => ({ data: [] })),
+    ]).then(([vRes, cRes, dRes, wRes]) => {
+      setVendorsList(vRes.data?.data || vRes.data || []);
+      setCustomersList(cRes.data || []);
+      setDriversList(dRes.data || []);
+      setWorkersList(wRes.data || []);
+    });
+  }, []);
+
+  const activeRange = useMemo(() => {
+    if (datePreset === 'custom') {
+      return { from: customFrom, to: customTo };
     }
-  }, [activePeriod]);
+    return getPresetDates(datePreset);
+  }, [datePreset, customFrom, customTo]);
 
-  React.useEffect(() => {
-    fetchStats();
-  }, [activePeriod, fetchStats]);
+  const handleGenerateReport = async (e) => {
+    if (e) e.preventDefault();
+    const { from, to } = activeRange;
 
-  if (loading) return <PageLoader label="Loading reports..." />;
+    if (!from || !to) {
+      toast?.error?.('Please select a valid date range.');
+      return;
+    }
+    if (from > to) {
+      toast?.error?.('Start date cannot be after end date.');
+      return;
+    }
 
-  const defaults = {
-    revenue: 0,
-    newCustomers: 0,
-    activeOrders: 0,
-    activeDrivers: 0,
-    revenueTrends: [],
-    efficiencyData: [],
-    fuelDistribution: []
+    setGenerating(true);
+    try {
+      const res = await api.get('/admin/reports/generate', {
+        params: {
+          type: reportType,
+          from,
+          to,
+          vendorId: vendorId || undefined,
+          customerId: customerId || undefined,
+          driverId: driverId || undefined,
+          workerId: workerId || undefined,
+          orderStatus: orderStatus !== 'all' ? orderStatus : undefined,
+          bookingStatus: bookingStatus !== 'all' ? bookingStatus : undefined,
+          subscriptionStatus: subscriptionStatus !== 'all' ? subscriptionStatus : undefined,
+          zone: zone.trim() || undefined,
+        },
+      });
+
+      const data = res.data?.data;
+      if (data) {
+        setReportData({
+          ...data,
+          meta: {
+            title: data.title || ADMIN_REPORT_TYPES.find((r) => r.id === reportType)?.name || 'Admin Report',
+            from,
+            to,
+            generated_at: new Date().toISOString(),
+            applied_filters: [
+              vendorId ? `Vendor: ${vendorsList.find((v) => String(v.id) === String(vendorId))?.business_name || vendorId}` : null,
+              customerId ? `Customer ID: ${customerId}` : null,
+              driverId ? `Driver ID: ${driverId}` : null,
+              workerId ? `Worker ID: ${workerId}` : null,
+              orderStatus !== 'all' ? `Order Status: ${orderStatus}` : null,
+              bookingStatus !== 'all' ? `Booking Status: ${bookingStatus}` : null,
+              subscriptionStatus !== 'all' ? `Sub Status: ${subscriptionStatus}` : null,
+              zone.trim() ? `Zone: ${zone.trim()}` : null,
+            ].filter(Boolean),
+          },
+        });
+        setHasGenerated(true);
+        toast?.success?.('Platform Admin report generated.');
+      }
+    } catch (err) {
+      console.error('Failed to generate report:', err);
+      toast?.error?.(err.response?.data?.message || 'Could not generate report.');
+    } finally {
+      setGenerating(false);
+    }
   };
 
-  const reportsData = stats ? { ...defaults, ...stats } : defaults;
+  const handleExport = async (format) => {
+    if (!reportData) return;
+    setExporting(true);
+    try {
+      if (format === 'csv') exportCsv(reportData);
+      else if (format === 'excel') await exportExcel(reportData);
+      else if (format === 'pdf') await exportPdf(reportData, { companyName: 'FuelDirect Platform Admin' });
+      else if (format === 'print') window.print();
+    } catch (err) {
+      console.error('Export failed:', err);
+      toast?.error?.('Failed to export report.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const chartData = useMemo(() => {
+    if (!reportData || !reportData.rows || reportData.rows.length === 0) return null;
+    if (['platform_summary', 'revenue'].includes(reportType)) {
+      return reportData.rows.slice(0, 15).reverse().map((r) => ({
+        name: r.date || 'Day',
+        Orders: r.total_orders || r.orders_count || 0,
+        Revenue: r.daily_revenue || r.gross_order_volume || r.total_revenue || 0,
+      }));
+    }
+    return null;
+  }, [reportData, reportType]);
+
   return (
-    <div className="space-y-10">
-      {/* Page Header */}
-      <div className="flex justify-between items-center">
-        <div>
-           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Reports</h2>
-           <p className="text-sm text-slate-500">Comprehensive overview of platform performance.</p>
-        </div>
-        <button 
-          onClick={() => {
-            if (!stats) return toast.info('No stats to export.');
-            const headers = ['Metric', 'Value'];
-            const rows = [
-              ['Total Revenue', reportsData.revenue],
-              ['New Customers', reportsData.newCustomers],
-              ['Active Orders', reportsData.activeOrders],
-              ['Active Drivers', reportsData.activeDrivers]
-            ];
-            const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-            const blob = new Blob([csvContent], { type: 'text/csv' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `report_${new Date().getTime()}.csv`;
-            a.click();
-          }}
-          className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white font-bold rounded-lg hover:bg-primary-700 transition-colors text-sm uppercase tracking-wider"
-        >
-           <Download size={16} /> Export
-        </button>
+    <div className="space-y-6">
+      {/* Page Title */}
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Admin Platform Report Generator</h1>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 font-medium">
+          System-wide administrative reports based strictly on platform management database data.
+        </p>
       </div>
 
-      {/* Filter Row */}
-      <div className="flex flex-wrap items-center justify-between gap-6">
-          <div className="flex items-center gap-3">
-             <button 
-               onClick={() => setActiveFilter('all')}
-               className={`px-5 py-2.5 font-bold rounded-xl text-[10px] uppercase tracking-widest transition-all ${activeFilter === 'all' ? 'bg-primary-600 text-white shadow-md' : 'bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:text-slate-800 dark:text-slate-200'}`}
-             >
-               All Reports
-             </button>
-             <button 
-               onClick={() => setActiveFilter('financial')}
-               className={`flex items-center gap-2 px-5 py-2.5 font-bold rounded-xl border transition-all text-[10px] uppercase tracking-widest group ${activeFilter === 'financial' ? 'bg-primary-600 text-white border-primary-600 shadow-md' : 'bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-800 dark:text-slate-200'}`}
-             >
-                Financial
-             </button>
-             <button 
-               onClick={() => setActiveFilter('operations')}
-               className={`flex items-center gap-2 px-5 py-2.5 font-bold rounded-xl border transition-all text-[10px] uppercase tracking-widest group ${activeFilter === 'operations' ? 'bg-primary-600 text-white border-primary-600 shadow-md' : 'bg-slate-100 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:text-slate-800 dark:text-slate-200'}`}
-             >
-                Operations
-             </button>
-          </div>
-         <div className="flex items-center gap-3 relative">
-            <span className="text-[10px] font-black text-slate-600 uppercase tracking-[3px]">Period:</span>
-            <button 
-              onClick={() => setShowPeriodDropdown(!showPeriodDropdown)}
-              className="flex items-center gap-2 text-primary-500 text-[10px] font-bold uppercase tracking-widest hover:text-primary-400 transition-colors"
-            >
-               {activePeriod === 'today' ? 'Today' : 
-                activePeriod === 'week' ? 'Last 7 Days' : 
-                activePeriod === 'year' ? 'This Year' : 'Last 30 Days'} 
-               <ChevronDown size={14} className={`transition-transform ${showPeriodDropdown ? 'rotate-180' : ''}`} />
-            </button>
+      {/* ── Selection Parameters Card ── */}
+      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
+        <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <Filter size={18} className="text-primary-600" />
+          <h3 className="font-bold text-base text-slate-900 dark:text-white">Admin Report Parameters</h3>
+        </div>
 
-            {showPeriodDropdown && (
-              <div className="absolute top-full right-0 mt-2 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2">
-                {[
-                  { id: 'today', label: 'Today' },
-                  { id: 'week', label: 'Last 7 Days' },
-                  { id: 'month', label: 'Last 30 Days' },
-                  { id: 'year', label: 'This Year' }
-                ].map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => {
-                      setActivePeriod(p.id);
-                      setShowPeriodDropdown(false);
-                      setLoading(true);
-                    }}
-                    className={`w-full text-left px-4 py-2.5 text-[10px] font-bold uppercase tracking-widest transition-colors ${activePeriod === p.id ? 'text-primary-500 bg-primary-600/5' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:text-white hover:bg-slate-100 dark:bg-slate-800/50'}`}
-                  >
-                    {p.label}
-                  </button>
+        <form onSubmit={handleGenerateReport} className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* 1. Report Type */}
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                Report Type <span className="text-rose-500">*</span>
+              </label>
+              <select
+                className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none"
+                value={reportType}
+                onChange={(e) => setReportType(e.target.value)}
+              >
+                {ADMIN_REPORT_TYPES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
                 ))}
+              </select>
+            </div>
+
+            {/* 2. Date Range Preset */}
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                Date Range <span className="text-rose-500">*</span>
+              </label>
+              <select
+                className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none"
+                value={datePreset}
+                onChange={(e) => setDatePreset(e.target.value)}
+              >
+                {DATE_PRESETS.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Custom Date Range Pickers */}
+          {datePreset === 'custom' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">From Date</label>
+                <input
+                  type="date"
+                  required
+                  className="w-full p-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold outline-none text-slate-900 dark:text-white"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">To Date</label>
+                <input
+                  type="date"
+                  required
+                  className="w-full p-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold outline-none text-slate-900 dark:text-white"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Admin Optional Filters Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+            {/* Vendor Filter */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Vendor</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={vendorId}
+                onChange={(e) => setVendorId(e.target.value)}
+              >
+                <option value="">All Vendors</option>
+                {vendorsList.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.business_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Customer Filter */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Customer</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={customerId}
+                onChange={(e) => setCustomerId(e.target.value)}
+              >
+                <option value="">All Customers</option>
+                {customersList.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name || c.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Driver Filter */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Driver</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={driverId}
+                onChange={(e) => setDriverId(e.target.value)}
+              >
+                <option value="">All Drivers</option>
+                {driversList.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name || d.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Worker Filter */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Worker</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={workerId}
+                onChange={(e) => setWorkerId(e.target.value)}
+              >
+                <option value="">All Workers</option>
+                {workersList.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name || w.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Order Status */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Order Status</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={orderStatus}
+                onChange={(e) => setOrderStatus(e.target.value)}
+              >
+                <option value="all">All Orders</option>
+                <option value="pending">Pending</option>
+                <option value="accepted">Preparing</option>
+                <option value="on_the_way">On The Way</option>
+                <option value="delivered">Delivered</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+
+            {/* Booking Status */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Booking Status</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={bookingStatus}
+                onChange={(e) => setBookingStatus(e.target.value)}
+              >
+                <option value="all">All Bookings</option>
+                <option value="pending">Pending</option>
+                <option value="confirmed">Confirmed</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+
+            {/* Subscription Status */}
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Subscription Status</label>
+              <select
+                className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+                value={subscriptionStatus}
+                onChange={(e) => setSubscriptionStatus(e.target.value)}
+              >
+                <option value="all">All Subs</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+          </div>
+
+          {/* CTA Generate Button */}
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={generating}
+              className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {generating ? <Loader2 size={16} className="animate-spin" /> : <BarChart3 size={16} />}
+              Generate Report
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* ── Admin Report Preview Panel ── */}
+      {hasGenerated && reportData ? (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden p-6 space-y-6">
+          {/* Header & Export Actions Toolbar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">{reportData.meta.title}</h2>
+              <p className="text-xs font-semibold text-slate-500 mt-1">
+                Date Range: <strong>{reportData.meta.from}</strong> to <strong>{reportData.meta.to}</strong>
+              </p>
+              {reportData.meta.applied_filters.length > 0 && (
+                <p className="text-[11px] text-primary-600 dark:text-primary-400 font-semibold mt-0.5">
+                  Filters: {reportData.meta.applied_filters.join(' | ')}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Generated Date: {new Date(reportData.meta.generated_at).toLocaleString()} • Total Records: <strong>{reportData.rows?.length || 0}</strong>
+              </p>
+            </div>
+
+            {/* Export Toolbar */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => handleExport('pdf')}
+                disabled={exporting}
+                className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <FileText size={14} /> PDF
+              </button>
+              <button
+                onClick={() => handleExport('excel')}
+                disabled={exporting}
+                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <Download size={14} /> Excel
+              </button>
+              <button
+                onClick={() => handleExport('csv')}
+                disabled={exporting}
+                className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <Download size={14} /> CSV
+              </button>
+              <button
+                onClick={() => handleExport('print')}
+                className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-xl transition-colors flex items-center gap-1 cursor-pointer"
+              >
+                <Printer size={14} /> Print
+              </button>
+            </div>
+          </div>
+
+          {/* Admin Summary Metrics Grid */}
+          {reportData.summary && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              {Object.entries(reportData.summary).map(([k, v]) => {
+                const label = k.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+                const isMoney = k.includes('revenue') || k.includes('sales') || k.includes('spent') || k.includes('fees') || k.includes('subscription');
+                return (
+                  <div key={k} className="bg-slate-50 dark:bg-slate-800/50 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</p>
+                    <h4 className="text-lg font-extrabold text-slate-900 dark:text-white mt-1">
+                      {isMoney ? money(v) : v}
+                    </h4>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Useful Chart (if summary or revenue report) */}
+          {chartData && (
+            <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Trend Chart</h4>
+              <div style={{ height: '220px' }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={chartData}>
+                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
+                    <YAxis stroke="#94a3b8" fontSize={11} />
+                    <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', color: '#fff' }} />
+                    <Bar dataKey="Orders" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Admin Table */}
+          <div className="overflow-x-auto">
+            {reportData.rows && reportData.rows.length > 0 ? (
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {reportData.columns.map((c) => (
+                      <th key={c.key} className="px-4 py-3">
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-semibold text-slate-700 dark:text-slate-300">
+                  {reportData.rows.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                      {reportData.columns.map((c) => {
+                        const val = row[c.key];
+                        if (c.type === 'money') {
+                          return (
+                            <td key={c.key} className="px-4 py-3 font-extrabold text-emerald-600 dark:text-emerald-400">
+                              {money(val)}
+                            </td>
+                          );
+                        }
+                        return (
+                          <td key={c.key} className="px-4 py-3">
+                            {val ?? '—'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="py-12 text-center text-xs font-bold text-slate-400">
+                No matching system records found for this report configuration.
               </div>
             )}
-         </div>
-      </div>
-
-      {/* Summary Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-         {(activeFilter === 'all' || activeFilter === 'financial') && (
-           <MiniStat label="Total Revenue" value={`$${Number(reportsData?.revenue || 0).toLocaleString()}`} trend="Live" icon={TrendingUp} colorClass="bg-success text-success border-success" />
-         )}
-         {(activeFilter === 'all' || activeFilter === 'financial') && (
-           <MiniStat label="Avg Order Value" value={`$${(reportsData?.activeOrders || 0) > 0 ? (Number(reportsData?.revenue || 0) / reportsData.activeOrders).toFixed(2) : '0.00'}`} trend="Live" icon={ArrowUpRight} colorClass="bg-blue-500 text-blue-500 border-blue-500" />
-         )}
-         {(activeFilter === 'all' || activeFilter === 'operations') && (
-           <MiniStat label="Active Orders" value={reportsData?.activeOrders || 0} trend="Live" icon={ShoppingCart} colorClass="bg-orange-500 text-orange-500 border-orange-500" />
-         )}
-         {(activeFilter === 'all' || activeFilter === 'operations') && (
-           <MiniStat label="Active Drivers" value={reportsData?.activeDrivers || 0} trend="Live" icon={Star} colorClass="bg-violet-500 text-violet-500 border-violet-500" />
-         )}
-      </div>
-
-      {/* Charts section */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-         {/* Sales Reports */}
-         {(activeFilter === 'all' || activeFilter === 'financial') && (
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
-              <div className="p-6 border-b border-slate-100 dark:border-slate-800">
-                <h4 className="font-bold text-slate-900 dark:text-white">Sales Overview</h4>
-                <p className="text-xs text-slate-500">Transaction history and daily peaks</p>
-              </div>
-              <div className="p-6">
-                  <div className="h-64 w-full">
-                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={reportsData?.revenueTrends || []}>
-                           <Bar dataKey="value" radius={[4, 4, 0, 0]} fill="#3B82F6" />
-                           <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#94A3B8', fontSize: 10}} dy={10} />
-                           <YAxis hide />
-                           <Tooltip cursor={{fill: '#F8FAFC'}} />
-                        </BarChart>
-                     </ResponsiveContainer>
-                  </div>
-              </div>
-           </div>
-         )}
-
-         {/* Operations / User Growth */}
-         {(activeFilter === 'all' || activeFilter === 'operations') && (
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
-              <div className="p-6 border-b border-slate-100 dark:border-slate-800">
-                <h4 className="font-bold text-slate-900 dark:text-white">{activeFilter === 'operations' ? 'Performance' : 'User Growth'}</h4>
-                <p className="text-xs text-slate-500">Operational performance over time</p>
-              </div>
-              <div className="p-6">
-                  <div className="h-64 w-full">
-                     <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={activeFilter === 'operations' ? reportsData?.efficiencyData : reportsData?.revenueTrends || []}>
-                           <Line type="monotone" dataKey={activeFilter === 'operations' ? 'val' : 'value'} stroke="#3B82F6" strokeWidth={3} dot={{r: 4, fill: '#3B82F6'}} />
-                           <XAxis dataKey="name" hide />
-                           <Tooltip />
-                        </LineChart>
-                     </ResponsiveContainer>
-                  </div>
-              </div>
-           </div>
-         )}
-      </div>
+          </div>
+        </div>
+      ) : (
+        <div className="py-16 text-center text-xs font-bold text-slate-400 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          Select Report Type, Date Range, apply optional filters, and click <strong>Generate Report</strong> to view the Admin report.
+        </div>
+      )}
     </div>
   );
 };
 
-export default ReportsPage;
+export default AdminReports;

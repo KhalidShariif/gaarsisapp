@@ -414,13 +414,6 @@ const OffersPromotions = () => {
                   ))}
                 </select>
                 <button
-                  onClick={fetchOffers}
-                  className="px-4 py-2 bg-white text-on-surface text-sm font-bold rounded-lg border border-outline-variant/20 shadow-sm flex items-center gap-2 hover:bg-slate-50 transition-colors"
-                >
-                  <RefreshCw size={15} />
-                  Refresh
-                </button>
-                <button
                   onClick={handleExport}
                   className="px-4 py-2 bg-white text-on-surface text-sm font-bold rounded-lg border border-outline-variant/20 shadow-sm hover:bg-slate-50 transition-colors"
                 >
@@ -601,14 +594,6 @@ const OffersPromotions = () => {
               </div>
               <div className="flex gap-2">
                 <button onClick={handleAddReading} className="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg">Add Reading</button>
-                <button 
-                  onClick={fetchLpgData}
-                  disabled={isLpgLoading}
-                  className="px-4 py-2 bg-surface-container-low text-on-surface text-xs font-bold rounded-lg border border-outline-variant/10 flex items-center gap-2 hover:bg-slate-50 transition-colors disabled:opacity-50"
-                >
-                  <RefreshCw size={12} className={isLpgLoading ? 'animate-spin' : ''} />
-                  Refresh Feed
-                </button>
               </div>
             </div>
 

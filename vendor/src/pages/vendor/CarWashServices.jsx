@@ -225,7 +225,7 @@ const CarWashServices = () => {
             <Droplets size={22} />
           </div>
           <div>
-            <h1 className="text-2xl font-bold font-headline text-on-surface">Car Wash Services</h1>
+            <h1 className="text-2xl font-bold font-headline text-on-surface">Car Services</h1>
             <p className="text-sm text-on-surface-variant">
               Configure the services, vehicle pricing, and add-ons customers can book.
             </p>
@@ -233,12 +233,6 @@ const CarWashServices = () => {
         </div>
         {tab === 'services' && (
           <div className="flex items-center gap-2">
-            <button
-              onClick={load}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface text-xs font-bold transition-colors"
-            >
-              <RefreshCw size={14} /> Refresh
-            </button>
             <button
               onClick={() => openCreate()}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold shadow-lg shadow-blue-600/25 hover:bg-blue-700 transition-colors"
@@ -320,7 +314,7 @@ const CarWashServices = () => {
           <div className="mx-auto w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-4">
             <Inbox size={26} />
           </div>
-          <p className="text-base font-bold text-on-surface">No services created yet. Add your first Car Wash service.</p>
+          <p className="text-base font-bold text-on-surface">No services created yet. Add your first Car Service.</p>
           <p className="text-sm text-on-surface-variant mt-1 mb-6">
             Customers see nothing until you publish a service. Start from scratch or pick a common one below.
           </p>
@@ -416,7 +410,7 @@ const CarWashServices = () => {
           <div className="w-full max-w-lg rounded-3xl bg-surface-container-lowest border border-outline-variant/20 shadow-2xl max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between p-6 border-b border-outline-variant/15">
               <h2 className="font-headline text-xl font-bold text-on-surface">
-                {editing ? 'Edit service' : 'Add car wash service'}
+                {editing ? 'Edit service' : 'Add car service'}
               </h2>
               <button onClick={() => setShowForm(false)} className="p-1 rounded-full text-on-surface-variant hover:bg-surface-container-high">
                 <X size={18} />

@@ -2,7 +2,7 @@ import React from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
 import { Home, ClipboardList, History, User } from 'lucide-react';
 
-// ─── Car Wash Worker shell ────────────────────────────────────────────────────
+// ─── Car Services Worker shell ────────────────────────────────────────────────────
 // A phone-framed container (centered on desktop, full width on mobile) with a
 // simple 4-item bottom navigation, exactly like the reference design. Each
 // screen renders its own blue header inside the scroll area.

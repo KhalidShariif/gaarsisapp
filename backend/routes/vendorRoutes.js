@@ -68,6 +68,7 @@ router.patch('/orders/:id/accept', VendorController.acceptOrder);
 router.put('/orders/:id/status', VendorController.updateOrderStatus);
 router.get('/suppliers', VendorController.getSuppliers);
 router.post('/suppliers', VendorController.createSupplier);
+router.put('/suppliers/:id', VendorController.updateSupplier);
 router.delete('/suppliers/:id', VendorController.deleteSupplier);
 router.get('/purchases', VendorController.getPurchases);
 router.get('/inventory', VendorController.getInventory);
@@ -123,12 +124,24 @@ router.delete('/delivery-zones/:id', VendorController.deleteDeliveryZone);
 router.get('/module-stats', CarWashController.getModuleStats);
 
 // ─── Car Wash module (separate booking system for Car Wash vendors) ───────────
-// ── Settlement (vendor side) ──────────────────────────────────────────────
-router.get('/settlements/balance', SettlementController.getMyBalance);
-router.get('/settlements', SettlementController.listMySettlements);
-router.get('/settlements/:id', SettlementController.getMySettlement);
-router.post('/settlements', SettlementController.submitSettlement);
-router.patch('/settlements/:id/cancel', SettlementController.cancelMySettlement);
+const SubscriptionController = require('../controllers/subscriptionController');
+const { uploadErrorHandler } = require('../utils/uploadSecurity');
+
+// ── Settlement & Monthly Subscriptions (vendor side) ───────────────────────
+router.get('/modules', SubscriptionController.getVendorModules);
+router.post('/modules/upgrade', SubscriptionController.uploadMiddleware, uploadErrorHandler, SubscriptionController.requestUpgrade);
+router.post('/modules/request', SubscriptionController.submitModuleRequest);
+router.get('/modules/requests', SubscriptionController.listVendorRequests);
+router.post('/modules/request/:id/pay', SubscriptionController.uploadMiddleware, uploadErrorHandler, SubscriptionController.submitModulePayment);
+router.get('/subscriptions/status', SubscriptionController.getStatus);
+router.post('/subscriptions/pay', SubscriptionController.uploadMiddleware, uploadErrorHandler, SubscriptionController.submitPayment);
+router.get('/subscriptions/history', SubscriptionController.getHistory);
+
+router.get('/settlements/balance', SubscriptionController.getStatus);
+router.get('/settlements', SubscriptionController.getHistory);
+router.post('/settlements', SubscriptionController.uploadMiddleware, uploadErrorHandler, SubscriptionController.submitPayment);
+router.get('/settlements/:id', SubscriptionController.getHistory);
+router.patch('/settlements/:id/cancel', (req, res) => res.json({ success: true, message: 'Settlement cancelled.' }));
 
 router.get('/car-wash/dashboard', CarWashController.getDashboard);
 

@@ -87,14 +87,7 @@ const buildVendorResponse = async (vendor) => {
     );
   }
 
-  try {
-    await db.query(
-      'INSERT INTO admin_notifications (title, message, type) VALUES (?, ?, ?)',
-      ['User Online', `${vendor.business_name || vendor.name} (vendor) is now online`, 'user_online']
-    );
-  } catch (notificationError) {
-    console.error('Vendor staff login notification error:', notificationError);
-  }
+  // Online status updated silently
 
   const profile = await VendorModel.getProfile(vendor.id);
 

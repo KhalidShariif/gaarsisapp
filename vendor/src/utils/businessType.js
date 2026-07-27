@@ -26,7 +26,7 @@ export const hasBusinessType = (businessTypes, target) => {
 };
 
 export const getBusinessMode = (businessTypes) => {
-  if (hasBusinessType(businessTypes, 'Car Wash')) return 'car_wash';
+  if (hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash')) return 'car_wash';
   if (hasBusinessType(businessTypes, 'Spare Parts Shop')) return 'spare_parts';
   if (hasBusinessType(businessTypes, 'Gas Depot')) return 'gas_depot';
   if (hasBusinessType(businessTypes, 'Petrol Station')) return 'petrol_station';

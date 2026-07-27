@@ -95,12 +95,20 @@ class _WorkerJobDetailsScreenState extends State<WorkerJobDetailsScreen> {
   List<Map<String, dynamic>> _actions(Map job) {
     final s = job['status']?.toString();
     if (s == 'worker_assigned') {
-      return job['worker_accepted_at'] == null
-          ? [{'ep': 'accept', 'label': 'Accept Job', 'color': WorkerColors.green}]
-          : [{'ep': 'start', 'label': 'Start Washing', 'color': WorkerColors.blue}];
+      if (job['worker_accepted_at'] == null) {
+        return [
+          {'ep': 'accept', 'label': 'Accept Job', 'color': WorkerColors.green},
+          {'ep': 'decline', 'label': 'Decline Job', 'color': WorkerColors.rose},
+        ];
+      }
+      return [{'ep': 'start', 'label': 'Start Car Wash', 'color': WorkerColors.blue}];
     }
-    if (s == 'washing') return [{'ep': 'ready', 'label': 'Mark Vehicle Ready', 'color': WorkerColors.amber}];
-    if (s == 'ready') return [{'ep': 'complete', 'label': 'Complete Job', 'color': WorkerColors.green}];
+    if (s == 'worker_accepted') {
+      return [{'ep': 'start', 'label': 'Start Car Wash', 'color': WorkerColors.blue}];
+    }
+    if (s == 'washing' || s == 'ready') {
+      return [{'ep': 'complete', 'label': 'Complete Job', 'color': WorkerColors.green}];
+    }
     return [];
   }
 

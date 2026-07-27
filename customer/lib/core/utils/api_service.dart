@@ -49,11 +49,11 @@ class ApiService {
       if (defaultTargetPlatform == TargetPlatform.android) {
         return kDebugMode
             ? const [
-                'https://power-way-cooked-draw.trycloudflare.com/api', // ✅ Cloudflare tunnel (works on any network)
-                'http://10.212.216.76:5001/api', // Current active Ethernet IP
-                'http://172.20.10.6:5001/api', // Current PC Wi-Fi IP
+                'http://192.168.100.2:5001/api', // Current active IP (hotspot/ethernet)
+                'https://enrollment-class-clark-quantity.trycloudflare.com/api', // ✅ Active Cloudflare tunnel
+                'http://10.212.216.76:5001/api', // Previous Ethernet IP
+                'http://172.20.10.6:5001/api', // Previous Wi-Fi IP
                 'http://localhost:5001/api', // USB reverse port forwarding
-                'http://10.94.228.5:5001/api', // Previous PC Wi-Fi IP
                 'http://10.0.2.2:5001/api', // Android Emulator loopback
               ]
             : const [];
@@ -158,8 +158,9 @@ class ApiService {
   static Future<http.Response> _sendWithBackendRetry(
     String method,
     String endpoint,
-    Future<http.Response> Function(Uri url, Map<String, String> headers) send,
-  ) async {
+    Future<http.Response> Function(Uri url, Map<String, String> headers) send, {
+    bool allowRetry = true,
+  }) async {
     Future<http.Response> attempt({required bool forceRefresh}) async {
       final resolvedBaseUrl = await _resolveBaseUrl(forceRefresh: forceRefresh);
       final url = Uri.parse('$resolvedBaseUrl$endpoint');
@@ -171,26 +172,35 @@ class ApiService {
     try {
       return await attempt(forceRefresh: false);
     } catch (e) {
-      print('DEBUG: [$method] failed, refreshing backend URL: $e');
+      _baseUrlResolution = null;
+      print('DEBUG: [$method] failed ($e)');
+      if (!allowRetry) rethrow;
+      print('DEBUG: [$method] re-probing backend URL...');
       return attempt(forceRefresh: true);
     }
   }
 
   static Future<http.Response> post(
     String endpoint,
-    Map<String, dynamic> body,
-  ) async {
-    return _sendWithBackendRetry('POST', endpoint, (url, headers) async {
-      print('DEBUG: Payload: ${jsonEncode(body)}');
-      final response = await http
-          .post(url, headers: headers, body: jsonEncode(body))
-          .timeout(const Duration(seconds: 15));
-      print('DEBUG: [RESPONSE] ${response.statusCode} from $endpoint');
-      if (response.statusCode != 200 && response.statusCode != 201) {
-        print('DEBUG: [ERROR BODY] ${response.body}');
-      }
-      return response;
-    });
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    return _sendWithBackendRetry(
+      'POST',
+      endpoint,
+      (url, headers) async {
+        print('DEBUG: Payload: ${jsonEncode(body)}');
+        final response = await http
+            .post(url, headers: headers, body: jsonEncode(body))
+            .timeout(timeout);
+        print('DEBUG: [RESPONSE] ${response.statusCode} from $endpoint');
+        if (response.statusCode != 200 && response.statusCode != 201) {
+          print('DEBUG: [ERROR BODY] ${response.body}');
+        }
+        return response;
+      },
+      allowRetry: false,
+    );
   }
 
   static Future<http.Response> get(String endpoint) async {

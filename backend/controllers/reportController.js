@@ -1,4 +1,5 @@
 const ReportEngineModel = require('../models/reportEngineModel');
+const AdminReportEngineModel = require('../models/adminReportEngineModel');
 const VendorController = require('./vendorController');
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -33,8 +34,7 @@ class ReportController {
     res.json({ success: true, data: ReportEngineModel.REPORT_TYPES });
   }
 
-  // Vendor: always scoped to their own business — the vendor id comes from the
-  // JWT, never from the query string, so one vendor can't report on another.
+  // Vendor: scoped to their own business
   static async vendorGenerate(req, res) {
     try {
       const vendorId = await VendorController.resolveVendorId(req);
@@ -50,26 +50,29 @@ class ReportController {
     } catch (err) { fail(res, err); }
   }
 
-  // Admin: may generate a report for ANY vendor by passing ?vendorId=.
-  // It is required — every report query is vendor-scoped, so omitting it would
-  // silently return an empty report rather than an all-vendor aggregate.
+  // Admin: platform-wide reports across all vendors, users, modules, and admin filters
   static async adminGenerate(req, res) {
     try {
       const { from, to } = parseRange(req.query);
-      const vendorId = Number.parseInt(req.query.vendorId, 10);
-      if (!Number.isInteger(vendorId) || vendorId <= 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'A vendorId is required to generate a vendor report.',
-        });
-      }
-      const data = await ReportEngineModel.generate({
-        vendorId,
-        type: String(req.query.type || '').trim(),
+      const vendorId = req.query.vendorId ? Number.parseInt(req.query.vendorId, 10) : null;
+      const customerId = req.query.customerId ? Number.parseInt(req.query.customerId, 10) : null;
+      const driverId = req.query.driverId ? Number.parseInt(req.query.driverId, 10) : null;
+      const workerId = req.query.workerId ? Number.parseInt(req.query.workerId, 10) : null;
+
+      const data = await AdminReportEngineModel.generate({
+        type: String(req.query.type || 'platform_summary').trim(),
         from,
         to,
-        moduleKey: String(req.query.module || 'all').trim(),
+        vendorId,
+        customerId,
+        driverId,
+        workerId,
+        orderStatus: req.query.orderStatus ? String(req.query.orderStatus).trim() : null,
+        bookingStatus: req.query.bookingStatus ? String(req.query.bookingStatus).trim() : null,
+        subscriptionStatus: req.query.subscriptionStatus ? String(req.query.subscriptionStatus).trim() : null,
+        zone: req.query.zone ? String(req.query.zone).trim() : null,
       });
+
       res.json({ success: true, data });
     } catch (err) { fail(res, err); }
   }

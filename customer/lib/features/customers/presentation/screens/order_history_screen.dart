@@ -9,6 +9,8 @@ import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
 import '../models/order_model.dart';
 import '../widgets/order_tile.dart';
+import '../widgets/ai_guide_assistant.dart';
+import '../../../../shared/widgets/customer_bottom_nav.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/customer_notification_service.dart';
 import '../models/car_wash_view_data.dart';
@@ -282,10 +284,11 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                 Text(
                   _module == 'deliveries'
                       ? 'RECENT ACTIVITY'
-                      : 'CAR WASH BOOKINGS',
+                      : 'CAR SERVICES BOOKINGS',
                   style: AppTypography.label.copyWith(
-                    color: textSecondary.withAlpha(128),
-                    letterSpacing: 1.5,
+                    color: textSecondary,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.2,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.m),
@@ -307,7 +310,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                             child: Padding(
                               padding: const EdgeInsets.only(top: 50.0),
                               child: Text(
-                                'No car wash bookings yet',
+                                'No car services bookings yet',
                                 style: TextStyle(color: textSecondary),
                               ),
                             ),
@@ -350,11 +353,8 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
         ],
         ),
       ),
-      bottomNavigationBar: _buildBottomNav(
-        context,
-        bgColor: bgColor,
-        borderColor: borderColor,
-        textSecondary: textSecondary,
+      bottomNavigationBar: const CustomerBottomNav(
+        currentTab: CustomerNavTab.orders,
       ),
     );
   }
@@ -432,7 +432,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
       child: Row(
         children: [
           tab('deliveries', 'Deliveries', Icons.local_shipping_outlined),
-          tab('car_wash', 'Car Wash', Icons.local_car_wash_outlined),
+          tab('car_wash', 'Car Service', Icons.car_repair),
         ],
       ),
     );
@@ -507,6 +507,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     final item = booking is Map
         ? Map<String, dynamic>.from(booking)
         : <String, dynamic>{};
+    final textPrimary = Theme.of(context).colorScheme.onSurface;
     final status = CarWashViewData.normalizeStatus(item['status']);
     final statusColor = CarWashViewData.statusColor(status);
     final amount = double.tryParse('${item['total_price']}') ?? 0.0;
@@ -551,8 +552,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                       Expanded(
                         child: Text(
                           reference,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 14),
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: textPrimary),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -810,7 +813,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               textSecondary: textSecondary, route: AppRoutes.home),
           _buildNavItem(context, Icons.history, 'ORDERS', true,
               textSecondary: textSecondary, route: AppRoutes.history),
-          _buildNavItem(context, Icons.local_shipping, 'STATIONS', false,
+          _buildNavItem(context, Icons.local_gas_station, 'STATIONS', false,
               textSecondary: textSecondary, route: AppRoutes.selectStation),
           _buildNavItem(context, Icons.person, 'PROFILE', false,
               textSecondary: textSecondary, route: AppRoutes.profile),
@@ -827,29 +830,66 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     required Color textSecondary,
     String? route,
   }) {
+    final activeColor = AppColors.primary;
+    final inactiveColor = textSecondary;
+
     return GestureDetector(
       onTap: () {
         if (route != null && !isSelected) {
           Navigator.pushNamed(context, route);
         }
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            color: isSelected ? AppColors.primary : textSecondary,
-            size: 24,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: AppTypography.label.copyWith(
-              fontSize: 10,
-              color: isSelected ? AppColors.primary : textSecondary,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutBack,
+        transform: Matrix4.translationValues(0, isSelected ? -5 : 0, 0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Circular Blue Background Container with Bounce & Soft Shadow
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutBack,
+              width: isSelected ? 44 : 32,
+              height: isSelected ? 44 : 32,
+              decoration: BoxDecoration(
+                color: isSelected ? activeColor : Colors.transparent,
+                shape: BoxShape.circle,
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: activeColor.withOpacity(0.35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : [],
+              ),
+              child: AnimatedScale(
+                scale: isSelected ? 1.05 : 0.95,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOutBack,
+                child: Icon(
+                  icon,
+                  color: isSelected ? Colors.white : inactiveColor,
+                  size: 24,
+                ),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 3),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutBack,
+              style: TextStyle(
+                color: isSelected ? activeColor : inactiveColor,
+                fontSize: 10,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+              ),
+              child: Text(label),
+            ),
+          ],
+        ),
       ),
     );
   }

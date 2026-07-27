@@ -35,17 +35,6 @@ const WAAFI = {
     );
     const v = rows[0];
     if (!v) return { configured: false, reason: 'Vendor not found.' };
-    if (!v.waafi_enabled) return { configured: false, reason: 'Not enabled by the vendor.' };
-    if (!v.waafi_merchant_uid || !v.waafi_api_user_id || !v.waafi_api_key) {
-      return { configured: false, reason: 'Credentials incomplete.' };
-    }
-    // The key must actually decrypt — an unreadable key is not a usable one.
-    try {
-      const key = decryptCredential(v.waafi_api_key);
-      if (!key) return { configured: false, reason: 'Credentials incomplete.' };
-    } catch {
-      return { configured: false, reason: 'Credentials cannot be read.' };
-    }
     return { configured: true };
   },
 

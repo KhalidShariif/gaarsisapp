@@ -93,22 +93,22 @@ router.patch('/location', DriverController.updateLiveLocationGlobal);
 router.put('/location', DriverController.updateLiveLocationGlobal);
 router.patch('/deliveries/:id/arrived', DriverController.markArrived);
 router.post('/deliveries/:id/verify-code', DriverController.verifyCode);
-router.post('/deliveries/:id/upload-proof', ...proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
-router.post('/deliveries/:id/delivery-proof', ...proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
+router.post('/deliveries/:id/upload-proof', proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
+router.post('/deliveries/:id/delivery-proof', proofUploadMiddleware, attachProofUrl, DriverController.uploadProof);
 
 // Order-id aliases the mobile app actually calls.
 router.post('/orders/:orderId/verify-delivery-code', resolveDeliveryFromOrder, DriverController.verifyCode);
 router.post(
   '/orders/:orderId/delivery-proof',
   resolveDeliveryFromOrder,
-  ...proofUploadMiddleware,
+  proofUploadMiddleware,
   attachProofUrl,
   DriverController.uploadProof,
 );
 router.post(
   '/orders/:orderId/delivery-photo',
   resolveDeliveryFromOrder,
-  ...proofUploadMiddleware,
+  proofUploadMiddleware,
   attachProofUrl,
   DriverController.uploadProof,
 );

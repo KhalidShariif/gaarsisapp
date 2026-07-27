@@ -46,11 +46,11 @@ class ServiceDetailModel {
       actionText: 'Shop Spare Parts',
     ),
     ServiceDetailModel(
-      title: 'Car Wash',
-      description: 'Book a car wash service',
+      title: 'Car Service',
+      description: 'Book a car service',
       imageUrl: AppAssets.battery,
-      icon: Icons.local_car_wash,
-      actionText: 'Find Car Wash',
+      icon: Icons.car_repair,
+      actionText: 'Find Car Service',
     ),
   ];
 }

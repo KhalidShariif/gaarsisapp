@@ -168,23 +168,151 @@ class NotificationModel {
     }
   }
 
-  static async createAdminNotification(title, message, type) {
-    const [result] = await db.query(
-      'INSERT INTO admin_notifications (title, message, type) VALUES (?, ?, ?)',
-      [title, message, type]
-    );
-    return result.insertId;
+  static async ensureAdminSchema() {
+    if (this._adminSchemaReady) return;
+    try {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS admin_notifications (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          title VARCHAR(255) NOT NULL,
+          message TEXT NOT NULL,
+          category VARCHAR(50) NOT NULL DEFAULT 'system',
+          severity VARCHAR(20) NOT NULL DEFAULT 'info',
+          type VARCHAR(80) NOT NULL DEFAULT 'system_event',
+          related_id VARCHAR(100) DEFAULT NULL,
+          target_url VARCHAR(255) DEFAULT NULL,
+          is_read TINYINT(1) NOT NULL DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          INDEX idx_an_category (category),
+          INDEX idx_an_read (is_read),
+          INDEX idx_an_type (type),
+          INDEX idx_an_created (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+      `);
+
+      await db.query(`ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS category VARCHAR(50) NOT NULL DEFAULT 'system' AFTER message`).catch(() => {});
+      await db.query(`ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS severity VARCHAR(20) NOT NULL DEFAULT 'info' AFTER category`).catch(() => {});
+      await db.query(`ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS related_id VARCHAR(100) DEFAULT NULL AFTER type`).catch(() => {});
+      await db.query(`ALTER TABLE admin_notifications ADD COLUMN IF NOT EXISTS target_url VARCHAR(255) DEFAULT NULL AFTER related_id`).catch(() => {});
+
+      // Clean out routine online noise notifications
+      await db.query(`DELETE FROM admin_notifications WHERE type = 'user_online' OR title = 'User Online' OR message LIKE '%is now online%'`).catch(() => {});
+
+      this._adminSchemaReady = true;
+    } catch (err) {
+      console.error('[ADMIN NOTIFICATION SCHEMA ERROR]', err);
+    }
   }
 
-  static async getAdminNotifications(limit = 50) {
-    const [rows] = await db.query(
-      'SELECT * FROM admin_notifications ORDER BY created_at DESC LIMIT ?',
-      [limit]
+  static async createAdminNotification(params = {}) {
+    await this.ensureAdminSchema();
+
+    let title, message, category, severity, type, relatedId, targetUrl, io;
+
+    if (typeof params === 'string') {
+      title = arguments[0] || 'System Notification';
+      message = arguments[1] || '';
+      type = arguments[2] || 'system';
+      category = 'system';
+      severity = 'info';
+    } else {
+      ({
+        title = 'System Notification',
+        message = '',
+        category = 'system',
+        severity = 'info',
+        type = 'general',
+        relatedId = null,
+        targetUrl = null,
+        io = null
+      } = params);
+    }
+
+    // Skip routine user_online messages
+    if (type === 'user_online' || title === 'User Online' || String(message).includes('is now online')) {
+      return null;
+    }
+
+    // Deduplication check: skip if identical notification created in last 5 minutes
+    if (type && relatedId) {
+      const [recent] = await db.query(
+        `SELECT id FROM admin_notifications WHERE type = ? AND related_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL 5 MINUTE) LIMIT 1`,
+        [type, String(relatedId)]
+      );
+      if (recent.length > 0) {
+        return recent[0].id;
+      }
+    }
+
+    const [result] = await db.query(
+      `INSERT INTO admin_notifications
+         (title, message, category, severity, type, related_id, target_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        title,
+        message,
+        category,
+        severity,
+        type,
+        relatedId ? String(relatedId) : null,
+        targetUrl || null
+      ]
     );
-    return rows;
+
+    const notificationId = result.insertId;
+
+    if (io && typeof io.emit === 'function') {
+      io.emit('admin_notification', {
+        id: notificationId,
+        title,
+        message,
+        category,
+        severity,
+        type,
+        related_id: relatedId,
+        target_url: targetUrl,
+        is_read: 0,
+        created_at: new Date().toISOString()
+      });
+    }
+
+    return notificationId;
+  }
+
+  static async getAdminNotifications(params = {}) {
+    await this.ensureAdminSchema();
+
+    const limit = typeof params === 'object' && params.limit ? parseInt(params.limit, 10) : (typeof params === 'number' ? params : 50);
+    const category = typeof params === 'object' && params.category ? params.category : 'all';
+    const unreadOnly = typeof params === 'object' && (params.unreadOnly || params.unread === 'true');
+
+    let sql = `SELECT * FROM admin_notifications WHERE 1=1`;
+    const queryParams = [];
+
+    if (category && category !== 'all') {
+      sql += ` AND category = ?`;
+      queryParams.push(category);
+    }
+
+    if (unreadOnly) {
+      sql += ` AND is_read = 0`;
+    }
+
+    sql += ` ORDER BY created_at DESC LIMIT ?`;
+    queryParams.push(Number(limit) || 50);
+
+    const [rows] = await db.query(sql, queryParams);
+
+    const [[countRow]] = await db.query(`SELECT COUNT(*) AS unread_count FROM admin_notifications WHERE is_read = 0`);
+
+    return {
+      notifications: rows,
+      unread_count: Number(countRow?.unread_count || 0)
+    };
   }
 
   static async markAsRead(id) {
+    await this.ensureAdminSchema();
     const [result] = await db.query(
       'UPDATE admin_notifications SET is_read = 1 WHERE id = ?',
       [id]
@@ -193,6 +321,7 @@ class NotificationModel {
   }
 
   static async markAllAsRead() {
+    await this.ensureAdminSchema();
     const [result] = await db.query(
       'UPDATE admin_notifications SET is_read = 1 WHERE is_read = 0'
     );

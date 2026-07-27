@@ -1,15 +1,42 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Building2, Lock, Mail, MapPin, Phone, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Building2, Edit2, Lock, Mail, MapPin, Phone, Plus, Trash2, X } from 'lucide-react';
 import api from '../../utils/api';
 import { vName, vEmail, vPhone, vRequired, buildErrors } from '../../utils/formValidation';
 
 const FieldErr = ({ msg }) => (msg ? <p className="text-xs font-medium text-red-500 mt-1">{msg}</p> : null);
+
+const SUPPLIER_TYPES = [
+  { id: 'Petrol/Diesel', label: 'Petrol/Diesel Supplier' },
+  { id: 'Gas Cylinder', label: 'Gas Cylinder Supplier' },
+  { id: 'Spare Parts', label: 'Spare Parts Supplier' },
+];
+
+export const renderSupplierBadges = (supplierTypes) => {
+  const types = Array.isArray(supplierTypes) ? supplierTypes : [];
+  if (types.length === 0) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+        Not Assigned
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {types.map((type) => (
+        <span key={type} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+          {type}
+        </span>
+      ))}
+    </div>
+  );
+};
 
 const emptyForm = {
   business_name: '',
   email: '',
   location: '',
   phone: '',
+  supplier_types: [],
 };
 
 const SuppliersDirectory = () => {
@@ -19,6 +46,8 @@ const SuppliersDirectory = () => {
   const [error, setError] = useState('');
   const [message, setMessage] = useState({ text: '', type: '' });
   const [showModal, setShowModal] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editingSupplierId, setEditingSupplierId] = useState(null);
   const [selectedSupplier, setSelectedSupplier] = useState(null);
   const [formData, setFormData] = useState(emptyForm);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -32,6 +61,9 @@ const SuppliersDirectory = () => {
       location: vRequired(formData.location, 'Location'),
       phone: vPhone(formData.phone, true),
     });
+    if (!formData.supplier_types || formData.supplier_types.length === 0) {
+      errors.supplier_types = 'Please select at least one Supplier Type.';
+    }
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -86,6 +118,38 @@ const SuppliersDirectory = () => {
     return supplier.business_name || supplier.name || supplier.email || supplier.contact_person || `Supplier #${supplier.id}`;
   };
 
+  const handleOpenAddModal = () => {
+    setEditMode(false);
+    setEditingSupplierId(null);
+    setFormData(emptyForm);
+    setFieldErrors({});
+    setShowModal(true);
+  };
+
+  const handleOpenEditModal = (supplier) => {
+    setEditMode(true);
+    setEditingSupplierId(supplier.id);
+    setFormData({
+      business_name: supplier.business_name || '',
+      email: supplier.email || supplier.contact_person || '',
+      location: supplier.location || '',
+      phone: supplier.phone || '',
+      supplier_types: Array.isArray(supplier.supplier_types) ? supplier.supplier_types : [],
+    });
+    setFieldErrors({});
+    setShowModal(true);
+  };
+
+  const toggleSupplierType = (typeId) => {
+    setFormData((prev) => {
+      const current = prev.supplier_types || [];
+      const updated = current.includes(typeId)
+        ? current.filter((t) => t !== typeId)
+        : [...current, typeId];
+      return { ...prev, supplier_types: updated };
+    });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!user?.id) return;
@@ -93,19 +157,27 @@ const SuppliersDirectory = () => {
 
     setSubmitting(true);
     try {
-      const response = await api.post('/vendor/suppliers', {
-        ...formData,
-        vendor_id: user.id,
-      });
+      let response;
+      if (editMode && editingSupplierId) {
+        response = await api.put(`/vendor/suppliers/${editingSupplierId}`, {
+          ...formData,
+          vendor_id: user.id,
+        });
+      } else {
+        response = await api.post('/vendor/suppliers', {
+          ...formData,
+          vendor_id: user.id,
+        });
+      }
 
       if (response.data.success) {
         setShowModal(false);
         setFormData(emptyForm);
         setFieldErrors({});
-        flash('Supplier added successfully.', 'success');
+        flash(editMode ? 'Supplier updated successfully.' : 'Supplier added successfully.', 'success');
         fetchSuppliers();
       } else {
-        flash(response.data.message || 'Failed to add supplier.', 'error');
+        flash(response.data.message || 'Failed to save supplier.', 'error');
       }
     } catch (err) {
       console.error('Failed to save supplier', err);
@@ -164,7 +236,7 @@ const SuppliersDirectory = () => {
         <div>
           <h2 className="text-3xl font-bold font-headline tracking-tight text-on-surface">Suppliers Network</h2>
           <p className="text-on-surface-variant font-medium mt-1">
-            Keep vendor contacts organized with business name, email, location, and phone.
+            Manage suppliers with specific product categories (Petrol/Diesel, Gas Cylinder, Spare Parts).
           </p>
           {message.text && (
             <div
@@ -180,7 +252,7 @@ const SuppliersDirectory = () => {
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          onClick={handleOpenAddModal}
           className="flex items-center gap-2 px-6 py-3 bg-primary hover:bg-primary-dim text-on-primary rounded-xl font-bold shadow-sm transition-all shadow-primary-container"
         >
           <Plus size={18} />
@@ -215,7 +287,7 @@ const SuppliersDirectory = () => {
           <table className="w-full text-left">
             <thead>
               <tr className="bg-surface-container-low/30 border-b border-outline-variant/10">
-                <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Business</th>
+                <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Business & Category</th>
                 <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Email</th>
                 <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Location</th>
                 <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Phone</th>
@@ -227,9 +299,12 @@ const SuppliersDirectory = () => {
               {suppliers.length > 0 ? suppliers.map((supplier) => (
                 <tr key={supplier.id} className="hover:bg-surface-container-low/30 transition-colors">
                   <td className="px-8 py-5 text-on-surface font-bold">
-                    <div className="flex items-center gap-2">
-                      <Building2 size={16} className="text-primary" />
-                      <span>{getSupplierLabel(supplier)}</span>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <Building2 size={16} className="text-primary shrink-0" />
+                        <span>{getSupplierLabel(supplier)}</span>
+                      </div>
+                      <div>{renderSupplierBadges(supplier.supplier_types)}</div>
                     </div>
                   </td>
                   <td className="px-8 py-5 text-on-surface-variant">
@@ -254,11 +329,15 @@ const SuppliersDirectory = () => {
                     {new Date(supplier.created_at).toLocaleDateString()}
                   </td>
                   <td className="px-8 py-5 text-right">
-                    <button onClick={() => setSelectedSupplier(supplier)} className="text-primary font-bold text-xs mr-4">
+                    <button onClick={() => handleOpenEditModal(supplier)} className="text-primary font-bold text-xs mr-3 inline-flex items-center gap-1">
+                      <Edit2 size={13} />
+                      Edit
+                    </button>
+                    <button onClick={() => setSelectedSupplier(supplier)} className="text-slate-600 font-bold text-xs mr-3">
                       Details
                     </button>
                     <button onClick={() => handleDelete(supplier)} className="text-red-600 font-bold text-xs inline-flex items-center gap-1">
-                      <Trash2 size={14} />
+                      <Trash2 size={13} />
                       Delete
                     </button>
                   </td>
@@ -277,12 +356,12 @@ const SuppliersDirectory = () => {
 
       {showModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl p-8 shadow-2xl">
+          <div className="bg-white rounded-3xl w-full max-w-2xl p-8 shadow-2xl overflow-y-auto max-h-[90vh]">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h3 className="text-2xl font-bold">Onboard New Supplier</h3>
+                <h3 className="text-2xl font-bold">{editMode ? 'Edit Supplier' : 'Onboard New Supplier'}</h3>
                 <p className="text-sm text-slate-500 mt-1">
-                  Capture the supplier business name and the best email for procurement contact.
+                  Specify supplier details and select the product types they provide.
                 </p>
               </div>
               <button onClick={() => setShowModal(false)} className="p-2 rounded-full hover:bg-slate-100">
@@ -293,9 +372,9 @@ const SuppliersDirectory = () => {
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase mb-2">Business Name</label>
+                  <label className="block text-xs font-bold uppercase mb-2">Business Name *</label>
                   <input
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none"
+                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
                     value={formData.business_name}
                     onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
                     placeholder="Supplier business name"
@@ -303,10 +382,10 @@ const SuppliersDirectory = () => {
                   <FieldErr msg={fieldErrors.business_name} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase mb-2">Supplier Email</label>
+                  <label className="block text-xs font-bold uppercase mb-2">Supplier Email *</label>
                   <input
                     type="email"
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none"
+                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     placeholder="supplier@example.com"
@@ -317,9 +396,9 @@ const SuppliersDirectory = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase mb-2">Location</label>
+                  <label className="block text-xs font-bold uppercase mb-2">Location *</label>
                   <input
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none"
+                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
                     value={formData.location}
                     onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                     placeholder="City, district, or address"
@@ -327,15 +406,50 @@ const SuppliersDirectory = () => {
                   <FieldErr msg={fieldErrors.location} />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold uppercase mb-2">Phone</label>
+                  <label className="block text-xs font-bold uppercase mb-2">Phone *</label>
                   <input
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none"
+                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="+252..."
                   />
                   <FieldErr msg={fieldErrors.phone} />
                 </div>
+              </div>
+
+              {/* Required Supplier Type Multi-Select */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5">
+                <label className="block text-xs font-bold uppercase mb-1 text-slate-700">
+                  Supplier Type * <span className="normal-case text-slate-500 font-normal">(Select at least one)</span>
+                </label>
+                <p className="text-xs text-slate-500 mb-3">
+                  Indicate what types of products this supplier provides to auto-filter them during procurement.
+                </p>
+                <div className="space-y-2">
+                  {SUPPLIER_TYPES.map((type) => {
+                    const isChecked = (formData.supplier_types || []).includes(type.id);
+                    return (
+                      <label
+                        key={type.id}
+                        onClick={() => toggleSupplierType(type.id)}
+                        className={`flex items-center p-3 rounded-xl border cursor-pointer transition-all ${
+                          isChecked ? 'bg-white border-primary shadow-sm' : 'bg-transparent border-slate-200 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}} // handled by parent label click
+                            className="w-4 h-4 accent-primary rounded"
+                          />
+                          <span className="font-bold text-sm text-slate-800">{type.label}</span>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                <FieldErr msg={fieldErrors.supplier_types} />
               </div>
 
               <div className="flex justify-end gap-4 mt-8">
@@ -351,7 +465,7 @@ const SuppliersDirectory = () => {
                   disabled={submitting}
                   className="px-8 py-3 bg-primary text-white rounded-xl font-bold shadow-lg disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : 'Save Supplier'}
+                  {submitting ? 'Saving...' : editMode ? 'Update Supplier' : 'Save Supplier'}
                 </button>
               </div>
             </form>
@@ -364,8 +478,8 @@ const SuppliersDirectory = () => {
           <div className="bg-white rounded-3xl w-full max-w-md p-8 shadow-2xl">
             <div className="flex items-start justify-between gap-4 mb-6">
               <div>
-                <h3 className="text-2xl font-bold">Supplier Information</h3>
-                <p className="text-sm text-slate-500 mt-1">Quick look at the supplier contact details.</p>
+                <h3 className="text-2xl font-bold">Supplier Details</h3>
+                <p className="text-sm text-slate-500 mt-1">Contact and category information.</p>
               </div>
               <button onClick={() => setSelectedSupplier(null)} className="p-2 rounded-full hover:bg-slate-100">
                 <X size={18} />
@@ -373,19 +487,40 @@ const SuppliersDirectory = () => {
             </div>
 
             <div className="space-y-4 text-sm">
-              <p><strong className="block text-xs uppercase text-slate-500">Business Name</strong>{getSupplierLabel(selectedSupplier)}</p>
+              <div>
+                <strong className="block text-xs uppercase text-slate-500 mb-1">Business Name</strong>
+                <span className="font-bold text-slate-800 text-base">{getSupplierLabel(selectedSupplier)}</span>
+              </div>
+
+              <div>
+                <strong className="block text-xs uppercase text-slate-500 mb-1">Supplier Type(s)</strong>
+                {renderSupplierBadges(selectedSupplier.supplier_types)}
+              </div>
+
               <p><strong className="block text-xs uppercase text-slate-500">Supplier Email</strong>{selectedSupplier.email || selectedSupplier.contact_person || 'N/A'}</p>
               <p><strong className="block text-xs uppercase text-slate-500">Location</strong>{selectedSupplier.location || 'N/A'}</p>
               <p><strong className="block text-xs uppercase text-slate-500">Phone</strong>{selectedSupplier.phone || 'N/A'}</p>
-              <p><strong className="block text-xs uppercase text-slate-500">Date</strong>{new Date(selectedSupplier.created_at).toLocaleDateString()}</p>
+              <p><strong className="block text-xs uppercase text-slate-500">Date Added</strong>{new Date(selectedSupplier.created_at).toLocaleDateString()}</p>
             </div>
 
-            <button
-              onClick={() => setSelectedSupplier(null)}
-              className="mt-8 w-full px-6 py-3 bg-primary text-white rounded-xl font-bold"
-            >
-              Close
-            </button>
+            <div className="mt-8 flex gap-3">
+              <button
+                onClick={() => {
+                  const s = selectedSupplier;
+                  setSelectedSupplier(null);
+                  handleOpenEditModal(s);
+                }}
+                className="flex-1 px-6 py-3 bg-slate-100 text-slate-700 rounded-xl font-bold hover:bg-slate-200"
+              >
+                Edit Details
+              </button>
+              <button
+                onClick={() => setSelectedSupplier(null)}
+                className="flex-1 px-6 py-3 bg-primary text-white rounded-xl font-bold"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -394,3 +529,4 @@ const SuppliersDirectory = () => {
 };
 
 export default SuppliersDirectory;
+

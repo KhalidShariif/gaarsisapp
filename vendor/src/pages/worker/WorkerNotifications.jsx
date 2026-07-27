@@ -62,7 +62,7 @@ const WorkerNotifications = () => {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13.5px] font-bold text-slate-800">{meta.title}</p>
                     <p className="truncate text-[12px] text-slate-400">
-                      {n.service_name || 'Car wash'}{n.customer_name ? ` • ${n.customer_name}` : ''}
+                      {n.service_name || 'Car Service'}{n.customer_name ? ` • ${n.customer_name}` : ''}
                       {n.booking_code ? ` • ${n.booking_code}` : ''}
                     </p>
                   </div>

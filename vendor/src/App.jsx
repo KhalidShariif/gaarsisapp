@@ -20,12 +20,10 @@ import AdminVendors from './pages/admin/Vendors';
 import AdminDrivers from './pages/admin/Drivers';
 import AdminProducts from './pages/admin/Products';
 import AdminOperations from './pages/admin/Operations';
-import AdminPayments from './pages/admin/Payments';
 import AdminReports from './pages/admin/Reports';
-import AdminCommissions from './pages/admin/CommissionReports';
-import AdminDeliveryZones from './pages/admin/DeliveryZones';
 import AdminSettings from './pages/admin/Settings';
 import AdminSettlements from './pages/admin/Settlements';
+import AdminModuleRequests from './pages/admin/ModuleRequests';
 
 // ── Vendor shell + pages ──
 import VendorLayout from './components/vendor/Layout';
@@ -98,12 +96,12 @@ function App() {
                     <Route path="products" element={<AdminProducts />} />
                     <Route path="categories" element={<Navigate to="/admin/products" replace />} />
                     <Route path="operations" element={<AdminOperations />} />
-                    <Route path="payments" element={<AdminPayments />} />
+                    <Route path="payments" element={<Navigate to="/admin/settlements" replace />} />
                     <Route path="reports" element={<AdminReports />} />
-                    <Route path="commissions" element={<AdminCommissions />} />
+                    <Route path="commissions" element={<Navigate to="/admin/settlements" replace />} />
                     <Route path="settlements" element={<AdminSettlements />} />
-                    <Route path="delivery-zones" element={<AdminDeliveryZones />} />
                     <Route path="settings" element={<AdminSettings />} />
+                    <Route path="module-requests" element={<AdminModuleRequests />} />
                   </Route>
                 </Route>
 
@@ -112,25 +110,37 @@ function App() {
                   <Route path="/vendor" element={<VendorLayout />}>
                     <Route index element={<VendorDashboard />} />
                     <Route path="products_management" element={<VendorProducts />} />
+                    <Route path="products" element={<Navigate to="/vendor/products_management" replace />} />
                     <Route path="purchases_history" element={<VendorPurchases />} />
+                    <Route path="purchases" element={<Navigate to="/vendor/purchases_history" replace />} />
                     <Route path="inventory_management" element={<VendorInventory />} />
+                    <Route path="inventory" element={<Navigate to="/vendor/inventory_management" replace />} />
                     <Route path="orders_list" element={<VendorOrders />} />
+                    <Route path="orders" element={<Navigate to="/vendor/orders_list" replace />} />
                     <Route path="orders/:orderId" element={<OrderDetail />} />
                     <Route path="delivery_tracking" element={<VendorDeliveries />} />
+                    <Route path="deliveries" element={<Navigate to="/vendor/delivery_tracking" replace />} />
                     <Route path="delivery_tracking/:orderId" element={<OrderDetail />} />
                     <Route path="drivers_fleet_management" element={<VendorDrivers />} />
+                    <Route path="drivers" element={<Navigate to="/vendor/drivers_fleet_management" replace />} />
                     <Route path="suppliers_directory" element={<VendorSuppliers />} />
+                    <Route path="suppliers" element={<Navigate to="/vendor/suppliers_directory" replace />} />
                     <Route path="reports_analytics" element={<VendorReports />} />
+                    <Route path="reports" element={<Navigate to="/vendor/reports_analytics" replace />} />
                     <Route path="analytics" element={<VendorAnalytics />} />
                     <Route path="customer_reviews" element={<VendorReviews />} />
+                    <Route path="reviews" element={<Navigate to="/vendor/customer_reviews" replace />} />
                     <Route path="delivery_zones" element={<VendorZones />} />
+                    <Route path="zones" element={<Navigate to="/vendor/delivery_zones" replace />} />
                     <Route path="offers_promotions" element={<VendorOffers />} />
+                    <Route path="offers" element={<Navigate to="/vendor/offers_promotions" replace />} />
                     <Route path="settings" element={<VendorSettings />} />
                     <Route path="settlements" element={<VendorSettlements />} />
                     <Route path="car_wash_services" element={<VendorCarWashServices />} />
-                    {/* car_wash_workers now lives inside drivers_fleet_management (Personnel Management) */}
+                    <Route path="car-wash-services" element={<Navigate to="/vendor/car_wash_services" replace />} />
                     <Route path="car_wash_workers" element={<Navigate to="/vendor/drivers_fleet_management" replace />} />
                     <Route path="car_wash_bookings" element={<VendorCarWashBookings />} />
+                    <Route path="car-wash-bookings" element={<Navigate to="/vendor/car_wash_bookings" replace />} />
                     <Route path="car_wash_bookings/:bookingId" element={<CarWashBookingDetail />} />
                   </Route>
                 </Route>

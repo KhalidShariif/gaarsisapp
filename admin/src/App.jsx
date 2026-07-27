@@ -5,14 +5,13 @@ import Dashboard from './pages/Dashboard';
 import UsersPage from './pages/Users';
 import VendorsPage from './pages/Vendors';
 import OperationsPage from './pages/Operations';
-import PaymentsPage from './pages/Payments';
 import ReportsPage from './pages/Reports';
 import LoginPage from './pages/Login';
 import SettingsPage from './pages/Settings';
 import DriversPage from './pages/Drivers';
-import AdminDeliveryZones from './pages/DeliveryZones';
 import ProductsPage from './pages/Products';
-import CommissionReportsPage from './pages/CommissionReports';
+import SubscriptionPayments from './pages/SubscriptionPayments';
+import ModuleRequests from './pages/ModuleRequests';
 
 import { Navigate, Outlet } from 'react-router-dom';
 
@@ -67,12 +66,14 @@ function App() {
             <Route path="vendors" element={<VendorsPage />} />
             <Route path="drivers" element={<DriversPage />} />
             <Route path="operations" element={<OperationsPage />} />
-            <Route path="payments" element={<PaymentsPage />} />
+            <Route path="payments" element={<Navigate to="/settlements" replace />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="products" element={<ProductsPage />} />
             <Route path="settings" element={<SettingsPage />} />
-            <Route path="delivery-zones" element={<AdminDeliveryZones />} />
-            <Route path="commissions" element={<CommissionReportsPage />} />
+            <Route path="commissions" element={<Navigate to="/settlements" replace />} />
+            <Route path="settlements" element={<SubscriptionPayments />} />
+            <Route path="subscriptions" element={<SubscriptionPayments />} />
+            <Route path="module-requests" element={<ModuleRequests />} />
           </Route>
         </Route>
       </Routes>

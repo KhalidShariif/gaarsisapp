@@ -17,7 +17,7 @@ import SparePartsDashboard from '../../components/vendor/SparePartsDashboard';
 // Every business module is a fully independent dashboard. This page only decides
 // which tabs the vendor owns and renders exactly ONE dashboard at a time.
 const MODULES = [
-  { key: 'car_wash', label: 'Car Wash', businessType: 'Car Wash', icon: Droplets, Component: CarWashDashboard },
+  { key: 'car_wash', label: 'Car Services', businessType: 'Car Services', icon: Droplets, Component: CarWashDashboard },
   { key: 'gas', label: 'Gas Depot', businessType: 'Gas Depot', icon: Flame, Component: GasDepotDashboard },
   { key: 'petrol', label: 'Petrol Station', businessType: 'Petrol Station', icon: Fuel, Component: PetrolDashboard },
   { key: 'spare_parts', label: 'Spare Parts', businessType: 'Spare Parts Shop', icon: Settings, Component: SparePartsDashboard },
@@ -34,7 +34,7 @@ const DashboardOverview = () => {
 
   // Only the modules this vendor actually owns become tabs.
   const availableModules = useMemo(
-    () => MODULES.filter((m) => hasBusinessType(businessTypes, m.businessType)),
+    () => MODULES.filter((m) => hasBusinessType(businessTypes, m.businessType) || (m.key === 'car_wash' && hasBusinessType(businessTypes, 'Car Wash'))),
     [businessTypes]
   );
 
@@ -50,6 +50,7 @@ const DashboardOverview = () => {
   const [refreshNonce, setRefreshNonce] = useState(0);
   useEffect(() => {
     const bump = () => setRefreshNonce((n) => n + 1);
+    window.addEventListener('vendor-system-refresh', bump);
     const token = getToken();
     let socket = null;
     if (token) {
@@ -63,6 +64,7 @@ const DashboardOverview = () => {
       if (document.visibilityState === 'visible') bump();
     }, 60000);
     return () => {
+      window.removeEventListener('vendor-system-refresh', bump);
       if (socket) socket.disconnect();
       window.clearInterval(interval);
     };
@@ -117,7 +119,7 @@ const DashboardOverview = () => {
         </div>
         <h2 className="text-xl font-bold text-on-surface font-headline mb-2">No business modules assigned</h2>
         <p className="text-on-surface-variant font-medium">
-          Your account has no business type yet. Contact an administrator to enable Car Wash, Gas Depot,
+          Your account has no business type yet. Contact an administrator to enable Car Services, Gas Depot,
           Petrol Station, or Spare Parts for your business.
         </p>
       </div>

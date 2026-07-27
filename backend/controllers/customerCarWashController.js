@@ -18,7 +18,7 @@ const {
 // Customers may only browse APPROVED + ACTIVE car-wash vendors, and may only
 // ever read or create bookings that belong to their own customer record.
 
-const CAR_WASH_BUSINESS_TYPE = 'Car Wash';
+const CAR_WASH_BUSINESS_TYPE = 'Car Services';
 
 const toNum = (v) => Number.parseFloat(v || 0) || 0;
 
@@ -40,6 +40,19 @@ const resolveCustomerId = async (req) => {
     throw Object.assign(new Error('Customer profile not found.'), { statusCode: 404 });
   }
   return customer.id;
+};
+
+const resolveCustomerDetails = async (req) => {
+  const [rows] = await db.query(
+    `SELECT c.id AS customer_id, c.first_name, c.last_name, u.username, u.phone
+     FROM customers c
+     JOIN users u ON c.user_id = u.id
+     WHERE c.user_id = ?`,
+    [req.user.id]
+  );
+  if (rows.length > 0) return rows[0];
+  const customerId = await resolveCustomerId(req);
+  return { customer_id: customerId, first_name: null, last_name: null, username: null, phone: null };
 };
 
 // Notify the vendor a paid booking is in their queue (DB + socket, best-effort).
@@ -169,7 +182,7 @@ class CustomerCarWashController {
                 MIN(s.estimated_minutes) AS min_duration
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
-         JOIN business_types bt ON bt.id = vbt.business_type_id AND bt.name = ?
+         JOIN business_types bt ON bt.id = vbt.business_type_id AND (bt.name = ? OR bt.name = 'Car Wash')
          LEFT JOIN car_wash_services s
               ON s.vendor_id = v.id AND s.status = 'active' AND s.is_available = 1
          LEFT JOIN vendor_reviews r ON r.vendor_id = v.id
@@ -215,7 +228,7 @@ class CustomerCarWashController {
                 v.is_open, v.opening_time, v.closing_time
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
-         JOIN business_types bt ON bt.id = vbt.business_type_id AND bt.name = ?
+         JOIN business_types bt ON bt.id = vbt.business_type_id AND (bt.name = ? OR bt.name = 'Car Wash')
          WHERE v.id = ? AND v.verification_status = 'verified' AND v.status = 'active'`,
         [CAR_WASH_BUSINESS_TYPE, vendorId]
       );
@@ -281,16 +294,22 @@ class CustomerCarWashController {
     let conn;
     try {
       await ensureCarWashSchema();
-      const customerId = await resolveCustomerId(req);
       const {
         vendor_id, service_id, addon_ids = [], vehicle_type_id,
         vehicle_type_name, vehicle_brand, vehicle_model, vehicle_plate, vehicle_color,
         scheduled_date, scheduled_time, service_address, notes, payment_phone,
       } = req.body;
 
+      const customerInfo = await resolveCustomerDetails(req);
+      const customerId = customerInfo.customer_id;
+      const fullName = [customerInfo.first_name, customerInfo.last_name].filter(Boolean).join(' ').trim();
+      const customerName = fullName || customerInfo.username || 'Customer';
+      const phoneDigits = String(payment_phone || '').replace(/\D/g, '');
+      const customerPhone = customerInfo.phone || phoneDigits || null;
+      const custAddress = String(service_address || '').trim() || null;
+
       // ── Validation ───────────────────────────────────────────────────────
       const errors = {};
-      const phoneDigits = String(payment_phone || '').replace(/\D/g, '');
       if (phoneDigits.length < 7 || phoneDigits.length > 15) {
         errors.payment_phone = 'Enter a valid Waafi/EVC Plus number.';
       }
@@ -321,11 +340,10 @@ class CustomerCarWashController {
         return res.status(400).json({ success: false, message: 'Please correct the highlighted fields.', errors });
       }
 
-      conn = await db.getConnection();
-      await conn.beginTransaction();
-
-      // Vendor must be approved, active and open for business.
-      const [[vendor]] = await conn.query(
+      // ── Pre-transaction reads (no conn held so pool can't deadlock) ──────
+      // 1. Verify vendor
+      console.log('[DEBUG createBooking] 1. Querying vendor...');
+      const [[vendor]] = await db.query(
         `SELECT v.id, v.business_name, v.name, v.is_open, v.user_id
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
@@ -333,74 +351,72 @@ class CustomerCarWashController {
          WHERE v.id = ? AND v.verification_status = 'verified' AND v.status = 'active'`,
         [CAR_WASH_BUSINESS_TYPE, vendor_id]
       );
-      if (!vendor) throw badRequest('This car wash vendor is not available.');
-      if (!vendor.is_open) throw badRequest('This vendor is currently closed and cannot take bookings.');
+      if (!vendor) return res.status(400).json({ success: false, message: 'This car wash vendor is not available.' });
+      if (!vendor.is_open) return res.status(400).json({ success: false, message: 'This vendor is currently closed and cannot take bookings.' });
 
-      // Service must belong to that vendor and be bookable.
-      const [[service]] = await conn.query(
+      // 2. Verify service
+      console.log('[DEBUG createBooking] 2. Querying service...');
+      const [[service]] = await db.query(
         `SELECT * FROM car_wash_services
          WHERE id = ? AND vendor_id = ? AND status = 'active' AND is_available = 1`,
         [service_id, vendor_id]
       );
-      if (!service) throw badRequest('That service is no longer available.');
+      if (!service) return res.status(400).json({ success: false, message: 'That service is no longer available.' });
 
-      // Vehicle type pricing — must be one of the vendor's ACTIVE types.
+      // 3. Vehicle type (optional)
       let vehicle = null;
       if (vehicle_type_id) {
-        const [[v]] = await conn.query(
+        const [[v]] = await db.query(
           "SELECT * FROM car_wash_vehicle_types WHERE id = ? AND vendor_id = ? AND status = 'active'",
           [vehicle_type_id, vendor_id]
         );
-        if (!v) throw badRequest('The selected vehicle type is no longer available.');
+        if (!v) return res.status(400).json({ success: false, message: 'The selected vehicle type is no longer available.' });
         vehicle = v;
       }
 
-      // Add-ons must belong to the same vendor and be available.
+      // 4. Add-ons
       const ids = Array.isArray(addon_ids) ? addon_ids.map(Number).filter(Number.isInteger) : [];
       let addonRows = [];
       if (ids.length > 0) {
-        const [rows] = await conn.query(
+        const [rows] = await db.query(
           `SELECT * FROM car_wash_addons
            WHERE vendor_id = ? AND is_available = 1 AND id IN (${ids.map(() => '?').join(',')})`,
           [vendor_id, ...ids]
         );
         addonRows = rows;
-        if (addonRows.length !== ids.length) throw badRequest('One or more add-ons are unavailable.');
+        if (addonRows.length !== ids.length) return res.status(400).json({ success: false, message: 'One or more add-ons are unavailable.' });
       }
 
-      // Duplicate guard: same customer, vendor, service, date and time.
-      const [[dupe]] = await conn.query(
-        `SELECT id FROM car_wash_bookings
-         WHERE customer_id = ? AND vendor_id = ? AND service_id = ?
-           AND scheduled_date = ? AND scheduled_time = ?
-           AND status NOT IN ('cancelled', 'completed')
-         LIMIT 1`,
-        [customerId, vendor_id, service_id, scheduled_date, scheduled_time]
-      );
-      if (dupe) throw badRequest('You already have a booking for this service at that time.');
+      // 5. Check worker slot availability
+      console.log('[DEBUG createBooking] 3. Checking worker slot availability...');
+      const availability = await CarWashModel.checkWorkerSlotAvailability({
+        vendor_id,
+        service_id,
+        scheduled_date,
+        scheduled_time,
+      });
 
-      // Slot guard: the vendor can't take two bookings in the same slot.
-      const [[slotTaken]] = await conn.query(
-        `SELECT id FROM car_wash_bookings
-         WHERE vendor_id = ? AND scheduled_date = ? AND scheduled_time = ?
-           AND status NOT IN ('cancelled', 'completed')
-         LIMIT 1`,
-        [vendor_id, scheduled_date, scheduled_time]
-      );
-      if (slotTaken) throw badRequest('That time slot has just been taken. Please pick another.');
+      if (!availability.available) {
+        return res.status(400).json({
+          success: false,
+          code: 'NO_WORKER_AVAILABLE',
+          message: 'No worker is available at this time. Please choose another time.',
+          suggestedSlots: availability.suggestedSlots,
+          errors: { time: 'No worker available at this time.' },
+        });
+      }
 
       // ── Server-side pricing (client totals are never trusted) ────────────
+      console.log('[DEBUG createBooking] 4. Calculating pricing...');
       const basePrice = toNum(service.base_price);
       const vehiclePrice = vehicle ? toNum(vehicle.extra_price) : 0;
       const addonsPrice = addonRows.reduce((s, a) => s + toNum(a.price), 0);
-      const discount = 0; // reserved for future promo codes
+      const discount = 0;
       const total = Math.max(0, basePrice + vehiclePrice + addonsPrice - discount);
       const duration = Number(service.estimated_minutes || 0) +
         (vehicle ? Number(vehicle.extra_minutes || 0) : 0) +
         addonRows.reduce((s, a) => s + Number(a.duration_minutes || 0), 0);
 
-      const bookingReference = await nextBookingReference(conn);
-      const bookingCode = bookingReference;
       const vehicleLabel = vehicle?.name || String(vehicle_type_name || '').trim();
       const vehicleDetails = [vehicle_brand, vehicle_model, vehicle_color]
         .map((x) => String(x || '').trim()).filter(Boolean).join(' • ');
@@ -410,20 +426,82 @@ class CustomerCarWashController {
         String(notes || '').trim() || null,
       ].filter(Boolean);
 
+      // 6. Process payment BEFORE creating a visible booking for vendor
+      console.log('[DEBUG createBooking] 5. Processing payment...');
+      const io = req.app.get('io');
+      let paymentResult;
+      try {
+        const provider = await PaymentProviders.resolveProvider(vendor_id, req.body?.payment_provider);
+        const providerPayment = await provider.purchase({
+          customerId,
+          vendorId: vendor_id,
+          payerAccount: phoneDigits,
+          amount: Number(total),
+          description: `Car service: ${service.name}`,
+          idempotencyKey: `carwash_${customerId}_${vendor_id}_${scheduled_date}_${scheduled_time}_${Date.now()}`.replace(/[^a-z0-9_]/gi, '_').slice(0, 120),
+        });
+        const transactionRef = providerPayment.transactionId || providerPayment.referenceId || null;
+        paymentResult = { status: 'paid', transactionRef };
+        console.log('[DEBUG createBooking] 5. Payment authorized:', paymentResult);
+      } catch (payErr) {
+        const msg = String(payErr.message || '').toLowerCase();
+        if (msg.includes('cancel') || msg.includes('user_cancel') || msg.includes('user cancelled') || msg.includes('closed')) {
+          return res.status(200).json({
+            success: false,
+            status: 'cancelled',
+            message: 'Payment was cancelled. No booking was created.',
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          status: 'failed',
+          message: payErr.message || 'Payment could not be completed. Please try again.',
+        });
+      }
+
+      // ── Now acquire transaction connection for atomic insert ──────────────
+      console.log('[DEBUG createBooking] 6. Acquiring transaction...');
+      conn = await db.getConnection();
+      await conn.beginTransaction();
+
+      // Re-verify availability inside the transaction (race-condition protection)
+      const finalAvailability = await CarWashModel.checkWorkerSlotAvailability({
+        vendor_id,
+        service_id,
+        scheduled_date,
+        scheduled_time,
+      });
+
+      if (!finalAvailability.available) {
+        await conn.rollback();
+        conn.release();
+        // Note: payment already processed — in production, issue refund here
+        return res.status(400).json({
+          success: false,
+          code: 'NO_WORKER_AVAILABLE',
+          message: 'No worker is available at this time. Please choose another time.',
+          suggestedSlots: finalAvailability.suggestedSlots,
+        });
+      }
+
+      const bookingCode = await nextBookingReference(conn);
+
+      // Insert confirmed paid booking
       const [result] = await conn.query(
         `INSERT INTO car_wash_bookings
            (vendor_id, booking_code, booking_reference, customer_id, customer_name, customer_phone,
-            service_id, service_name, vehicle_type_id, vehicle_type_name, vehicle_plate,
+            service_id, service_name, vehicle_type_id, vehicle_type_name, vehicle_plate, service_address,
             scheduled_date, scheduled_time, status,
-            base_price, vehicle_price, addons_price, discount, total_price, payment_status, notes, duration)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 'unpaid', ?, ?)`,
+            base_price, vehicle_price, addons_price, discount, total_price, payment_status, payment_ref, paid_at, notes, duration)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, 'paid', ?, NOW(), ?, ?)`,
         [
           vendor_id, bookingCode, bookingCode, customerId,
-          req.user.username || req.user.name || 'Customer', req.user.phone || null,
+          customerName, customerPhone,
           service.id, service.name, vehicle?.id || null, vehicleLabel,
-          String(vehicle_plate).trim().toUpperCase(),
+          String(vehicle_plate).trim().toUpperCase(), custAddress,
           scheduled_date, scheduled_time,
           basePrice, vehiclePrice, addonsPrice, discount, total,
+          paymentResult.transactionRef,
           noteParts.join('\n') || null,
           duration,
         ]
@@ -439,35 +517,29 @@ class CustomerCarWashController {
 
       await conn.commit();
 
-      // ── Charge via the existing Waafi integration, right after creation ──
-      // Paid → booking auto-confirms and the vendor is notified.
-      // Failed → booking stays pending/unpaid and the customer can retry.
-      const io = req.app.get('io');
-      const payment = await attemptBookingPayment({
-        booking: {
-          id: bookingId,
-          vendor_id,
-          booking_code: bookingCode,
-          service_name: service.name,
-          scheduled_date,
-          scheduled_time,
-          total_price: total,
-        },
-        customerId,
-        payerPhone: phoneDigits,
-        io,
-        providerId: req.body?.payment_provider,
-      });
+      const createdBooking = {
+        id: bookingId,
+        booking_code: bookingCode,
+        booking_reference: bookingCode,
+        vendor_id,
+        service_name: service.name,
+        scheduled_date,
+        scheduled_time,
+        total_price: total,
+        status: 'confirmed',
+        payment_status: 'paid',
+      };
+
+      // Notify vendor ONLY when payment is verified & booking confirmed
+      await notifyVendorOfBooking(io, createdBooking);
 
       res.status(201).json({
         success: true,
+        status: 'paid',
+        message: 'Payment successful. Your booking has been confirmed.',
         data: {
-          id: bookingId,
-          booking_code: bookingCode,
-          status: payment.status === 'paid' ? 'confirmed' : 'pending',
-          payment_status: payment.status === 'paid' ? 'paid' : 'unpaid',
-          payment,
-          total_price: total,
+          ...createdBooking,
+          payment: paymentResult,
           estimated_minutes: duration,
           scheduled_date,
           scheduled_time,
@@ -629,6 +701,46 @@ class CustomerCarWashController {
         return res.status(400).json({ success: false, message: result.message });
       }
       res.json({ success: true, data: result.booking });
+    } catch (err) { fail(res, err); }
+  }
+
+  // ── Customer Rating & Review ───────────────────────────────────────────
+  static async rateBooking(req, res) {
+    try {
+      await ensureCarWashSchema();
+      const customerId = await resolveCustomerId(req);
+      const bookingId = Number.parseInt(req.params.id, 10);
+      if (!Number.isInteger(bookingId)) throw badRequest('Invalid booking.');
+
+      const { rating, comment } = req.body;
+      const updatedBooking = await CarWashModel.rateBooking(bookingId, customerId, rating, comment);
+      
+      const io = req.app.get('io');
+      if (io) {
+        try {
+          io.to(`vendor_${updatedBooking.vendor_id}`).emit('car_wash_booking_updated', updatedBooking);
+        } catch (_) {}
+      }
+
+      res.json({ success: true, data: updatedBooking });
+    } catch (err) { fail(res, err); }
+  }
+
+  // ── Worker Slot Availability Check ─────────────────────────────────────
+  static async checkAvailability(req, res) {
+    try {
+      await ensureCarWashSchema();
+      const { vendor_id, service_id, scheduled_date, scheduled_time } = req.query;
+      if (!vendor_id || !scheduled_date || !scheduled_time) {
+        throw badRequest('Vendor ID, date, and time are required.');
+      }
+      const availability = await CarWashModel.checkWorkerSlotAvailability({
+        vendor_id: Number(vendor_id),
+        service_id: service_id ? Number(service_id) : null,
+        scheduled_date,
+        scheduled_time,
+      });
+      res.json({ success: true, data: availability });
     } catch (err) { fail(res, err); }
   }
 }

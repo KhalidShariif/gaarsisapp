@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   Store, Phone, Mail, User as UserIcon, ShieldCheck, CalendarDays, Lock, LogOut, Star,
@@ -33,6 +34,8 @@ const WorkerProfile = () => {
     }
   }, []);
 
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
   useEffect(() => { load(); }, [load]);
 
   const handleLogout = async () => {
@@ -64,7 +67,7 @@ const WorkerProfile = () => {
         <div className="mt-4 flex flex-col items-center">
           <Avatar name={name} src={profile.profile_image} size={84} ring />
           <p className="mt-3 text-[18px] font-bold">{name}</p>
-          <p className="text-[13px] text-white/85">Car Wash Worker</p>
+          <p className="text-[13px] text-white/85">Car Services Worker</p>
           <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[12px] font-semibold">
             <span className={`h-2 w-2 rounded-full ${isAvailable ? 'bg-green-400' : 'bg-slate-300'}`} />
             {isAvailable ? 'Available' : 'Offline'}
@@ -144,7 +147,7 @@ const WorkerProfile = () => {
           </button>
           <div className="h-px bg-slate-100" />
           <button
-            onClick={handleLogout}
+            onClick={() => setShowLogoutConfirm(true)}
             className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-rose-50"
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-500">
@@ -154,6 +157,44 @@ const WorkerProfile = () => {
           </button>
         </div>
       </div>
+
+      {showLogoutConfirm && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/65 backdrop-blur-md p-4 animate-in fade-in duration-200">
+          <div className="bg-white border border-slate-100 rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl text-center space-y-6 animate-in zoom-in-95 duration-200">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shadow-inner">
+              <LogOut size={26} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-bold text-slate-900">Confirm Logout</h3>
+              <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                Are you sure you want to log out?
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-3 px-4 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider hover:bg-slate-50 transition-colors"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  handleLogout();
+                }}
+                className="flex-1 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-rose-500/25 transition-all"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };

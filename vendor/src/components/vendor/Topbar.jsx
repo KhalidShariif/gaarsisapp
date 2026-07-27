@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Bell, CheckCircle2, Menu, PackageOpen, Truck, X } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { 
+  Search, Bell, CheckCircle2, Menu, PackageOpen, Truck, X, 
+  RefreshCw, Package, ShoppingBag, FileText, Settings, ArrowRight, Loader2,
+  MapPin, Tag, Wallet, MessageSquare, ShoppingCart, Droplets, Users, Plus
+} from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import VendorAvatar from './VendorAvatar';
 import { useVendorProfile } from '../../hooks/useVendorProfile';
@@ -9,6 +13,7 @@ import api, { SOCKET_URL } from '../../utils/api';
 
 const Topbar = ({ onMenuClick }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { vendor } = useVendorProfile();
   const vendorName = getVendorDisplayName(vendor);
   const user = useMemo(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'), []);
@@ -19,6 +24,129 @@ const Topbar = ({ onMenuClick }) => {
   const [loadingAlerts, setLoadingAlerts] = useState(false);
   const previousAlarmKeys = useRef(new Set());
   const alarmSnapshotReady = useRef(false);
+
+  // Global Search State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState({ pages: [], orders: [], products: [] });
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const searchRef = useRef(null);
+
+  // System navigation items for search — all pages included
+  const SYSTEM_PAGES = useMemo(() => [
+    { name: 'Dashboard', path: '/vendor', icon: Package, category: 'Pages', keywords: ['home', 'overview', 'dashboard', 'analytics'] },
+    { name: 'Car Services', path: '/vendor/car_wash_services', icon: Droplets, category: 'Pages', keywords: ['car wash', 'services', 'wash', 'car services'] },
+    { name: 'Car Services Bookings', path: '/vendor/car_wash_bookings', icon: CheckCircle2, category: 'Pages', keywords: ['car wash', 'car services', 'bookings', 'wash', 'booking'] },
+    { name: 'Delivery Personnel / Drivers', path: '/vendor/drivers_fleet_management', icon: Users, category: 'Pages', keywords: ['drivers', 'personnel', 'fleet', 'workers', 'delivery personnel'] },
+    { name: 'Products & Catalog', path: '/vendor/products_management', icon: Package, category: 'Pages', keywords: ['products', 'stock', 'catalog', 'items'] },
+    { name: 'Purchases History', path: '/vendor/purchases_history', icon: ShoppingCart, category: 'Pages', keywords: ['purchases', 'history', 'buy', 'stock entry'] },
+    { name: 'Inventory Management', path: '/vendor/inventory_management', icon: PackageOpen, category: 'Pages', keywords: ['inventory', 'low stock', 'warehouse'] },
+    { name: 'Orders List', path: '/vendor/orders_list', icon: ShoppingBag, category: 'Pages', keywords: ['orders', 'sales', 'pending', 'customer'] },
+    { name: 'Deliveries & Tracking', path: '/vendor/delivery_tracking', icon: Truck, category: 'Pages', keywords: ['deliveries', 'driver', 'tracking', 'dispatch'] },
+    { name: 'Suppliers Directory', path: '/vendor/suppliers_directory', icon: Package, category: 'Pages', keywords: ['suppliers', 'vendors', 'contacts'] },
+    { name: 'Reports & Analytics', path: '/vendor/reports_analytics', icon: FileText, category: 'Pages', keywords: ['reports', 'analytics', 'revenue', 'pdf', 'excel'] },
+    { name: 'Customer Reviews', path: '/vendor/customer_reviews', icon: MessageSquare, category: 'Pages', keywords: ['reviews', 'ratings', 'feedback', 'stars'] },
+    { name: 'Delivery Zones', path: '/vendor/delivery_zones', icon: MapPin, category: 'Pages', keywords: ['zones', 'delivery zones', 'coverage', 'locations', 'zone'] },
+    { name: 'Offers & Promotions', path: '/vendor/offers_promotions', icon: Tag, category: 'Pages', keywords: ['offers', 'promotions', 'discounts', 'deals', 'sales', 'offer'] },
+    { name: 'Settlement & Earnings', path: '/vendor/settlements', icon: Wallet, category: 'Pages', keywords: ['settlements', 'payouts', 'earnings', 'wallet', 'balance'] },
+    { name: 'Settings & Profile', path: '/vendor/settings', icon: Settings, category: 'Pages', keywords: ['settings', 'account', 'profile', 'password', 'waafi'] },
+  ], []);
+
+  // Global Refresh Action
+  const handleSystemRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await fetchNotifications({ silent: true });
+      window.dispatchEvent(new CustomEvent('vendor-system-refresh'));
+    } catch (err) {
+      console.error('Refresh error:', err);
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 800);
+    }
+  };
+
+  // Perform live search query
+  useEffect(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) {
+      setSearchResults({ pages: [], orders: [], products: [] });
+      setSearchOpen(false);
+      return;
+    }
+
+    setSearchOpen(true);
+    setSearchLoading(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const matchedPages = SYSTEM_PAGES.filter(
+          (p) => p.name.toLowerCase().includes(query) || p.keywords.some((k) => k.includes(query))
+        );
+
+        let matchedOrders = [];
+        let matchedProducts = [];
+
+        if (user?.id) {
+          const [ordersRes, productsRes] = await Promise.all([
+            api.get(`/vendor/orders?vendorId=${user.id}`).catch(() => ({ data: [] })),
+            api.get(`/vendor/products?vendorId=${user.id}`).catch(() => ({ data: [] })),
+          ]);
+
+          const rawOrders = Array.isArray(ordersRes.data) ? ordersRes.data : [];
+          const rawProducts = Array.isArray(productsRes.data) ? productsRes.data : [];
+
+          matchedOrders = rawOrders
+            .filter(
+              (o) =>
+                String(o.id || '').includes(query) ||
+                String(o.order_number || '').toLowerCase().includes(query) ||
+                String(o.customer_name || '').toLowerCase().includes(query) ||
+                String(o.status || '').toLowerCase().includes(query)
+            )
+            .slice(0, 5);
+
+          matchedProducts = rawProducts
+            .filter(
+              (p) =>
+                String(p.name || p.title || '').toLowerCase().includes(query) ||
+                String(p.category_name || p.category || '').toLowerCase().includes(query) ||
+                String(p.sku || '').toLowerCase().includes(query)
+            )
+            .slice(0, 5);
+        }
+
+        setSearchResults({
+          pages: matchedPages.slice(0, 3),
+          orders: matchedOrders,
+          products: matchedProducts,
+        });
+      } catch (err) {
+        console.error('Search error:', err);
+      } finally {
+        setSearchLoading(false);
+      }
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, user?.id, SYSTEM_PAGES]);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleSelectResult = (path) => {
+    setSearchOpen(false);
+    setSearchQuery('');
+    navigate(path);
+  };
 
   const ringAlarm = useCallback((title, message) => {
     try {
@@ -142,9 +270,31 @@ const Topbar = ({ onMenuClick }) => {
   ].slice(0, 12);
 
   const markRead = async (notification) => {
-    if (notification.is_live || Number(notification.is_read) === 1) return;
-    await api.patch(`/vendor/notifications/${notification.id}/read`);
-    setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, is_read: 1 } : item));
+    if (!notification.is_live && Number(notification.is_read) === 0) {
+      try {
+        await api.patch(`/vendor/notifications/${notification.id}/read`);
+        setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, is_read: 1 } : item));
+      } catch (err) {
+        console.error('Failed to mark notification as read:', err);
+      }
+    }
+    setIsOpen(false);
+
+    const type = String(notification.type || '').toLowerCase();
+    const title = String(notification.title || '').toLowerCase();
+    const msg = String(notification.message || '').toLowerCase();
+
+    if (type.includes('car_wash') || type.includes('car_service') || title.includes('car wash') || title.includes('car service') || msg.includes('booking cw-') || msg.includes('cw-')) {
+      navigate('/vendor/car_wash_bookings');
+    } else if (type.includes('order') || title.includes('order') || notification.order_id) {
+      if (notification.order_id) {
+        navigate(`/vendor/orders/${notification.order_id}`);
+      } else {
+        navigate('/vendor/orders_list');
+      }
+    } else if (type.includes('stock') || type.includes('lpg') || title.includes('stock') || title.includes('lpg')) {
+      navigate('/vendor/inventory_management');
+    }
   };
 
   const handleBellClick = () => {
@@ -172,20 +322,142 @@ const Topbar = ({ onMenuClick }) => {
         <Menu size={22} />
       </button>
 
-      {/* Search Bar */}
-      <div className="hidden sm:block flex-1 max-w-xl relative">
-        <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-outline pointer-events-none">
-          <Search size={18} />
-        </span>
-        <input
-          type="text"
-          placeholder="Search analytics, orders, or stock..."
-          className="block w-full pl-10 pr-3 py-2.5 rounded-xl border-none bg-surface-container-low text-sm placeholder-outline focus:ring-2 focus:ring-primary focus:bg-surface-container-lowest transition-colors"
-        />
+      {/* Functional Search Bar */}
+      <div ref={searchRef} className="hidden sm:block flex-1 max-w-xl relative">
+        <div className="relative flex items-center">
+          <span className="absolute left-3.5 text-on-surface-variant/60 pointer-events-none">
+            <Search size={18} />
+          </span>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onFocus={() => searchQuery.trim() && setSearchOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchQuery.trim()) {
+                setSearchOpen(false);
+                navigate(`/vendor/orders?search=${encodeURIComponent(searchQuery.trim())}`);
+              }
+              if (e.key === 'Escape') setSearchOpen(false);
+            }}
+            placeholder="Search analytics, orders, or stock..."
+            className="block w-full pl-10 pr-9 py-2.5 rounded-2xl border border-outline-variant/10 bg-surface-container-low text-sm placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary focus:bg-surface-container-lowest transition-all font-medium"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => { setSearchQuery(''); setSearchOpen(false); }}
+              className="absolute right-3 p-1 text-on-surface-variant/60 hover:text-on-surface rounded-full transition-colors"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {/* Search Results Dropdown Overlay */}
+        {searchOpen && (
+          <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-2xl border border-outline-variant/20 overflow-hidden z-50 animate-in fade-in duration-150">
+            {searchLoading ? (
+              <div className="p-4 text-center text-xs font-bold text-on-surface-variant flex items-center justify-center gap-2">
+                <Loader2 size={16} className="animate-spin text-primary" />
+                Searching system data...
+              </div>
+            ) : (
+              <div className="max-h-96 overflow-y-auto p-2 divide-y divide-outline-variant/10">
+                {searchResults.pages.length === 0 && searchResults.orders.length === 0 && searchResults.products.length === 0 ? (
+                  <div className="p-6 text-center text-xs font-semibold text-on-surface-variant">
+                    No results found for "<span className="font-bold text-on-surface">{searchQuery}</span>"
+                  </div>
+                ) : (
+                  <>
+                    {/* System Pages */}
+                    {searchResults.pages.length > 0 && (
+                      <div className="py-1">
+                        <p className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-on-surface-variant/70">
+                          System Navigation
+                        </p>
+                        {searchResults.pages.map((p) => (
+                          <button
+                            key={p.path}
+                            onClick={() => handleSelectResult(p.path)}
+                            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left hover:bg-surface-container-low transition-colors group"
+                          >
+                            <div className="p-2 bg-primary/10 text-primary rounded-xl">
+                              <p.icon size={16} />
+                            </div>
+                            <span className="text-xs font-bold text-on-surface flex-1">{p.name}</span>
+                            <ArrowRight size={14} className="text-on-surface-variant opacity-0 group-hover:opacity-100 transition-opacity" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Orders */}
+                    {searchResults.orders.length > 0 && (
+                      <div className="py-1">
+                        <p className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-on-surface-variant/70">
+                          Matching Orders
+                        </p>
+                        {searchResults.orders.map((o) => (
+                          <button
+                            key={o.id}
+                            onClick={() => handleSelectResult(`/vendor/orders`)}
+                            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left hover:bg-surface-container-low transition-colors group"
+                          >
+                            <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
+                              <ShoppingBag size={16} />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-on-surface truncate">
+                                Order #{o.order_number || o.id} — {o.customer_name || 'Customer'}
+                              </p>
+                              <p className="text-[10px] font-medium text-on-surface-variant uppercase">
+                                Status: {o.status || 'pending'}
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold text-primary">${Number(o.total_amount || 0).toFixed(2)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Products & Inventory */}
+                    {searchResults.products.length > 0 && (
+                      <div className="py-1">
+                        <p className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-on-surface-variant/70">
+                          Products & Stock
+                        </p>
+                        {searchResults.products.map((pr) => (
+                          <button
+                            key={pr.id}
+                            onClick={() => handleSelectResult(`/vendor/products_management`)}
+                            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left hover:bg-surface-container-low transition-colors group"
+                          >
+                            <div className="p-2 bg-amber-50 text-amber-600 rounded-xl">
+                              <Package size={16} />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-on-surface truncate">{pr.name || pr.title}</p>
+                              <p className="text-[10px] font-medium text-on-surface-variant">
+                                Stock: {pr.stock ?? 'N/A'} • {pr.category_name || 'General'}
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold text-on-surface">${Number(pr.price || 0).toFixed(2)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Right Tools - Notification & Profile */}
+      {/* Right Tools - Notifications & Profile */}
       <div className="flex items-center gap-2 sm:gap-4 lg:gap-6 sm:ml-4">
+
         {/* Notifications */}
         <div className="relative">
           <button

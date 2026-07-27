@@ -10,6 +10,7 @@ import '../../../../core/constants/app_typography.dart';
 import '../../../../core/constants/app_spacing.dart';
 import '../../../../shared/widgets/custom_button.dart';
 import '../../../../shared/widgets/custom_text_field.dart';
+import '../../../../shared/widgets/gaarsis_logo.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/services/google_auth_service.dart';
 import '../../../../core/services/google_identity_button.dart';
@@ -355,48 +356,13 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
-        child: Stack(
-          children: [
-            // Background Decorative Spare Parts (Animation)
-            _buildBackgroundSparePart(
-              'assets/images/brake_parts.png',
-              top: 100,
-              right: -20,
-              delay: 0.2,
-            ),
-            _buildBackgroundSparePart(
-              'assets/images/engine_parts.png',
-              bottom: 100,
-              left: -30,
-              delay: 0.5,
-            ),
-            _buildBackgroundSparePart(
-              'assets/images/spark_plug.png',
-              top: 300,
-              left: -10,
-              delay: 0.8,
-            ),
-
-            SingleChildScrollView(
+        child: SingleChildScrollView(
               child: FadeTransition(
                 opacity: _fadeAnimation,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Top Navigation Area
-                    Padding(
-                      padding: const EdgeInsets.all(AppSpacing.m),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon: Icon(Icons.arrow_back, color: cs.onSurface),
-                            style: IconButton.styleFrom(backgroundColor: cs.surface),
-                          ),
-                          const Spacer(),
-                        ],
-                      ),
-                    ),
+                    const SizedBox(height: AppSpacing.l),
 
                     // Logo Area
                     Center(
@@ -404,13 +370,9 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                         position: _logoSlideAnimation,
                         child: ScaleTransition(
                           scale: _logoScaleAnimation,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
-                            child: Image.asset(
-                              'assets/images/gaarsis_logo.png',
-                              height: 120,
-                              fit: BoxFit.contain,
-                            ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(vertical: AppSpacing.m),
+                            child: GaarsisLogo(height: 120),
                           ),
                         ),
                       ),
@@ -419,12 +381,14 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                     // Header Content
                     SlideTransition(
                       position: _textSlideAnimation,
-                      child: Padding(
+                      child: Container(
+                        width: double.infinity,
                         padding: const EdgeInsets.symmetric(
                           horizontal: AppSpacing.l,
                           vertical: AppSpacing.m,
                         ),
                         child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Text(
@@ -572,8 +536,6 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                 ),
               ),
             ),
-          ],
-        ),
       ),
     );
   }

@@ -238,11 +238,9 @@ const STATEMENTS = [
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS last_login DATETIME DEFAULT NULL`,
   `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS is_online TINYINT(1) NOT NULL DEFAULT 0`,
 
-  // Worker acknowledgement of an assigned job (the "Accept" step) is tracked
-  // separately so it doesn't require a new booking status value.
-  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS worker_accepted_at TIMESTAMP NULL DEFAULT NULL AFTER worker_assigned_at`,
-
-  // Workers are now a recognised actor in the booking audit trail.
+  `ALTER TABLE car_wash_workers ADD COLUMN IF NOT EXISTS total_ratings INT NOT NULL DEFAULT 0 AFTER rating`,
+  `ALTER TABLE car_wash_bookings ADD COLUMN IF NOT EXISTS worker_declined_at TIMESTAMP NULL DEFAULT NULL AFTER worker_accepted_at`,
+  `ALTER TABLE car_wash_bookings MODIFY COLUMN status ENUM('pending','confirmed','worker_assigned','worker_accepted','worker_declined','washing','ready','completed','cancelled','rejected','payment_failed') NOT NULL DEFAULT 'pending'`,
   `ALTER TABLE car_wash_booking_status_history MODIFY COLUMN actor_type ENUM('customer','vendor','system','worker') NOT NULL DEFAULT 'system'`,
 ];
 
@@ -283,6 +281,12 @@ async function migrateExistingBookings() {
      )
      WHERE sequence_name = 'booking_reference'`
   );
+
+  // Delete legacy unpaid draft bookings so they don't pollute vendor dashboard
+  await db.query(
+    `DELETE FROM car_wash_bookings
+     WHERE payment_status = 'unpaid' AND status IN ('pending', 'payment_failed')`
+  ).catch(() => {});
 
   // Backfill status-history for bookings that have a terminal/non-pending status
   // but no history row yet (happens for bookings created before the audit table).

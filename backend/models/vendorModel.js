@@ -15,8 +15,61 @@ async function passwordMatches(password, hash) {
 }
 
 class VendorModel {
+  static async migrateCarServiceProducts() {
+    try {
+      const [cats] = await db.query(
+        `SELECT id, name FROM categories WHERE LOWER(TRIM(name)) IN ('car wash', 'car service', 'car services')`
+      );
+      if (!cats || cats.length === 0) return;
+      const catIds = cats.map(c => c.id);
+
+      const [serviceProducts] = await db.query(
+        `SELECT * FROM products WHERE category_id IN (?)`,
+        [catIds]
+      );
+
+      for (const prod of serviceProducts) {
+        const [existing] = await db.query(
+          `SELECT id FROM car_wash_services WHERE vendor_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1`,
+          [prod.vendor_id, prod.name]
+        );
+
+        if (existing.length === 0) {
+          await db.query(
+            `INSERT INTO car_wash_services (vendor_id, name, description, base_price, estimated_minutes, is_available, status)
+             VALUES (?, ?, ?, ?, 30, ?, ?)`,
+            [
+              prod.vendor_id,
+              prod.name,
+              prod.description || `${prod.name} service`,
+              prod.selling_price || 0,
+              prod.is_active ? 1 : 0,
+              prod.is_active ? 'active' : 'inactive'
+            ]
+          );
+        }
+
+        try {
+          await db.query(`DELETE FROM inventory WHERE product_id = ?`, [prod.id]);
+          await db.query(`DELETE FROM products WHERE id = ?`, [prod.id]);
+        } catch (delErr) {
+          await db.query(`UPDATE products SET is_active = 0 WHERE id = ?`, [prod.id]);
+        }
+      }
+    } catch (err) {
+      console.error('[MIGRATION] Error migrating car service products:', err);
+    }
+  }
+
   static async getProducts(vendorId) {
-    const [rows] = await db.query('SELECT * FROM products WHERE vendor_id = ? AND is_active = 1', [vendorId]);
+    await VendorModel.migrateCarServiceProducts();
+    const [rows] = await db.query(
+      `SELECT p.* FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       WHERE p.vendor_id = ? AND p.is_active = 1
+       AND (c.name IS NULL OR LOWER(TRIM(c.name)) NOT IN ('car wash', 'car service', 'car services'))`,
+      [vendorId]
+    );
     return rows;
   }
 
@@ -168,6 +221,7 @@ class VendorModel {
   }
 
   static async getInventory(vendorId) {
+    await VendorModel.migrateCarServiceProducts();
     const hasOffers = await VendorModel.tableExists('offers');
 
     // Expire any offers whose end_date has passed
@@ -261,17 +315,21 @@ class VendorModel {
         ${offerCols}
       FROM products p
       LEFT JOIN inventory i ON p.id = i.product_id
+      LEFT JOIN categories c ON p.category_id = c.id
       JOIN vendors v ON p.vendor_id = v.id
       ${offerJoin}
       WHERE p.vendor_id = ? AND p.is_active = 1
+        AND (c.name IS NULL OR LOWER(TRIM(c.name)) NOT IN ('car wash', 'car service', 'car services'))
       ORDER BY p.name ASC
     `, queryParams);
     return rows;
   }
 
   static async createPurchase(vendorId, purchaseData) {
-    const { product_id, quantity, supplier_id, cost_price, selling_price } = purchaseData;
-    const invoiceNumber = String(purchaseData.invoice_number || '').trim() || null;
+    const { product_id, quantity, supplier_id, cost_price, selling_price, notes, purchase_date } = purchaseData;
+    const invoiceNumber = String(purchaseData.invoice_number || purchaseData.reference_number || '').trim() || null;
+    const notesContent = notes ? String(notes).trim() : null;
+    const pDate = purchase_date ? String(purchase_date).trim() : null;
     
     // Server-side recalculation for integrity
     const calcs = CalculationHelper.calculateProfit(quantity, cost_price, selling_price);
@@ -279,6 +337,7 @@ class VendorModel {
     const connection = await db.getConnection();
     try {
       await connection.query('ALTER TABLE purchases ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100) NULL AFTER purchase_date');
+      await connection.query('ALTER TABLE purchases ADD COLUMN IF NOT EXISTS notes TEXT NULL AFTER invoice_number');
 
       // Pre-check: Verify product belongs to vendor
       const [products] = await connection.query('SELECT id FROM products WHERE id = ? AND vendor_id = ?', [product_id, vendorId]);
@@ -290,8 +349,8 @@ class VendorModel {
 
       // 1. Create Purchase Record
       const [pResult] = await connection.query(
-        'INSERT INTO purchases (vendor_id, supplier_id, purchase_date, invoice_number, total_amount, expected_revenue, expected_profit, payment_status) VALUES (?, ?, CURDATE(), ?, ?, ?, ?, "paid")',
-        [vendorId, supplier_id, invoiceNumber, calcs.total_cost, calcs.expected_revenue, calcs.expected_profit]
+        'INSERT INTO purchases (vendor_id, supplier_id, purchase_date, invoice_number, notes, total_amount, expected_revenue, expected_profit, payment_status) VALUES (?, ?, COALESCE(?, CURDATE()), ?, ?, ?, ?, ?, "paid")',
+        [vendorId, supplier_id, pDate, invoiceNumber, notesContent, calcs.total_cost, calcs.expected_revenue, calcs.expected_profit]
       );
       const purchaseId = pResult.insertId;
 
@@ -761,9 +820,18 @@ class VendorModel {
   }
 
   static async getCategories() {
-    await VendorModel.ensureCategoryExists('Car Wash');
+    await VendorModel.migrateCarServiceProducts();
     const [rows] = await db.query('SELECT * FROM categories');
-    return rows;
+    const unique = [];
+    const seen = new Set();
+    for (const cat of rows) {
+      const norm = String(cat.name || '').trim().toLowerCase();
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        unique.push(cat);
+      }
+    }
+    return unique;
   }
 
   static async updateOrderStatus(orderId, vendorId, status) {
@@ -804,6 +872,17 @@ class VendorModel {
     VendorModel._supplierEmailSchemaReady = true;
   }
 
+  static async ensureSupplierTypesSchema() {
+    await VendorModel.ensureSupplierEmailSchema();
+    if (VendorModel._supplierTypesSchemaReady) return;
+    try {
+      await db.query('ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS supplier_types TEXT DEFAULT NULL AFTER location');
+    } catch (error) {
+      console.warn('[SUPPLIERS] Could not add supplier_types column:', error.message);
+    }
+    VendorModel._supplierTypesSchemaReady = true;
+  }
+
   static async ensureCategoryExists(categoryName) {
     const name = String(categoryName || '').trim();
     if (!name) return;
@@ -824,29 +903,41 @@ class VendorModel {
   }
 
   static async getSuppliers(vendorId) {
-    await VendorModel.ensureSupplierEmailSchema();
+    await VendorModel.ensureSupplierTypesSchema();
     const [rows] = await db.query(
-      `SELECT id, vendor_id, business_name, email, contact_person, location, phone, created_at
+      `SELECT id, vendor_id, business_name, email, contact_person, location, phone, supplier_types, created_at
        FROM suppliers
        WHERE vendor_id = ?
        ORDER BY created_at DESC`,
       [vendorId]
     );
-    return rows;
+    return rows.map(r => {
+      let types = [];
+      if (r.supplier_types) {
+        try {
+          types = JSON.parse(r.supplier_types);
+        } catch {
+          types = String(r.supplier_types).split(',').map(s => s.trim()).filter(Boolean);
+        }
+      }
+      return { ...r, supplier_types: Array.isArray(types) ? types : [] };
+    });
   }
 
   static async createSupplier(vendorId, supplierData) {
-    await VendorModel.ensureSupplierEmailSchema();
+    await VendorModel.ensureSupplierTypesSchema();
 
     const {
       business_name,
       email,
       contact_person,
       location,
-      phone
+      phone,
+      supplier_types
     } = supplierData;
 
     const supplierEmail = String(email || contact_person || '').trim();
+    const typesArr = Array.isArray(supplier_types) ? supplier_types : [];
 
     if (![business_name, supplierEmail, location, phone].every((value) => String(value || '').trim())) {
       const error = new Error('Business name, supplier email, location, and phone number are required.');
@@ -854,12 +945,52 @@ class VendorModel {
       throw error;
     }
 
+    if (typesArr.length === 0) {
+      const error = new Error('Select at least one Supplier Type.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const typesJson = JSON.stringify(typesArr);
+
     const [result] = await db.query(
-      `INSERT INTO suppliers (vendor_id, business_name, email, contact_person, location, phone)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [vendorId, business_name.trim(), supplierEmail, supplierEmail, location.trim(), phone.trim()]
+      `INSERT INTO suppliers (vendor_id, business_name, email, contact_person, location, phone, supplier_types)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [vendorId, business_name.trim(), supplierEmail, supplierEmail, location.trim(), phone.trim(), typesJson]
     );
     return result.insertId;
+  }
+
+  static async updateSupplier(vendorId, supplierId, supplierData) {
+    await VendorModel.ensureSupplierTypesSchema();
+
+    const {
+      business_name,
+      email,
+      contact_person,
+      location,
+      phone,
+      supplier_types
+    } = supplierData;
+
+    const supplierEmail = String(email || contact_person || '').trim();
+    const typesArr = Array.isArray(supplier_types) ? supplier_types : [];
+
+    if (typesArr.length === 0) {
+      const error = new Error('Select at least one Supplier Type.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const typesJson = JSON.stringify(typesArr);
+
+    const [result] = await db.query(
+      `UPDATE suppliers
+       SET business_name = ?, email = ?, contact_person = ?, location = ?, phone = ?, supplier_types = ?
+       WHERE id = ? AND vendor_id = ?`,
+      [business_name.trim(), supplierEmail, supplierEmail, location.trim(), phone.trim(), typesJson, supplierId, vendorId]
+    );
+    return result.affectedRows > 0;
   }
 
   static async deleteSupplier(vendorId, supplierId) {
@@ -900,7 +1031,7 @@ class VendorModel {
   }
 
   static async getStats(vendorId) {
-    await VendorModel.ensureCategoryExists('Car Wash');
+    await VendorModel.ensureCategoryExists('Car Services');
     // 1. Total Sales (Sum of total_amount for delivered orders)
     // We use LOWER(status) to be case-insensitive just in case
     const [salesRow] = await db.query(
@@ -938,14 +1069,14 @@ class VendorModel {
       JOIN order_items oi ON oi.order_id = o.id
       JOIN products p ON p.id = oi.product_id
       JOIN categories c ON c.id = p.category_id
-      WHERE o.vendor_id = ? AND LOWER(c.name) = 'car wash'
+      WHERE o.vendor_id = ? AND LOWER(c.name) IN ('car wash', 'car services', 'car service')
     `, [vendorId]);
 
     const [carWashServicesRow] = await db.query(`
       SELECT COUNT(*) AS car_wash_services
       FROM products p
       JOIN categories c ON c.id = p.category_id
-      WHERE p.vendor_id = ? AND p.is_active = 1 AND LOWER(c.name) = 'car wash'
+      WHERE p.vendor_id = ? AND p.is_active = 1 AND LOWER(c.name) IN ('car wash', 'car services', 'car service')
     `, [vendorId]);
 
     const fuel_stock = stockRows.find(r => Number(r.category_id) === 1)?.total_stock || 0;

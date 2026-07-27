@@ -1,90 +1,51 @@
-import React, { useState } from 'react';
-import { FileText, Loader2 } from 'lucide-react';
-import api from '../../utils/api';
+import React from 'react';
+import { Eye, Download, FileText } from 'lucide-react';
+import { API_URL } from '../../utils/api';
+import { getToken } from '../../utils/auth';
 
-/**
- * Opens a vendor document (NIRA ID, government patent, passport).
- *
- * These files are intentionally NOT served statically — they sit behind
- * GET /api/documents/preview, which authenticates the caller and verifies a
- * vendor may only read their own paperwork. A plain <a href> therefore cannot
- * work: it sends no Authorization header, which is why the old links returned
- * "Route not found".
- *
- * We fetch the file as a blob with the session token attached, then hand the
- * browser an object URL. The popup is opened synchronously on click so the user
- * gesture isn't lost to the await (which would trip popup blockers).
- */
 const SecureDocumentLink = ({ path, vendorId, label, className = '' }) => {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  if (!path) return null;
+  if (!path) return <span className="text-slate-400 font-normal">N/A</span>;
 
   const fileName = String(path).split('/').pop() || 'Document';
+  const token = getToken();
 
-  const open = async (e) => {
-    e.preventDefault();
-    if (loading) return;
-    setLoading(true);
-    setError('');
+  const baseUrl = (API_URL || 'http://localhost:5001/api').replace(/\/+$/, '');
+  const params = new URLSearchParams({ path });
+  if (vendorId) params.append('vendorId', vendorId);
+  if (token) params.append('token', token);
 
-    const win = window.open('', '_blank', 'noopener,noreferrer');
-
-    try {
-      const response = await api.get('/documents/preview', {
-        params: { path, ...(vendorId ? { vendorId } : {}) },
-        responseType: 'blob',
-      });
-
-      const blobUrl = URL.createObjectURL(response.data);
-      if (win) {
-        win.location.href = blobUrl;
-      } else {
-        // Popup blocked — fall back to a download.
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-      // Give the tab time to load before releasing the object URL.
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-    } catch (err) {
-      if (win) win.close();
-      // With responseType 'blob' an error body arrives as a Blob, so read it.
-      let message = 'Could not open this document.';
-      const data = err.response?.data;
-      if (data instanceof Blob) {
-        try {
-          const parsed = JSON.parse(await data.text());
-          message = parsed.message || message;
-        } catch { /* keep the default */ }
-      } else if (data?.message) {
-        message = data.message;
-      }
-      if (err.response?.status === 404) message = 'This document file is missing from the server.';
-      if (err.response?.status === 403) message = 'You are not allowed to view this document.';
-      setError(message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const viewUrl = `${baseUrl}/documents/preview?${params.toString()}`;
+  const downloadUrl = `${baseUrl}/documents/download?${params.toString()}`;
 
   return (
-    <span className="inline-flex flex-col gap-1">
-      <button
-        type="button"
-        onClick={open}
-        disabled={loading}
-        className={`inline-flex items-center gap-2 font-bold text-primary hover:underline disabled:opacity-60 ${className}`}
+    <div className={`inline-flex flex-wrap items-center gap-2 ${className}`}>
+      {/* View Document Button */}
+      <a
+        href={viewUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={`View ${fileName} in a new tab`}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary font-bold text-xs rounded-xl transition-all border border-primary/20"
       >
-        {loading ? <Loader2 size={14} className="animate-spin" /> : <FileText size={14} />}
-        {loading ? 'Opening…' : `${label || 'View'} ${fileName}`}
-      </button>
-      {error && <span className="text-xs font-semibold text-rose-600">{error}</span>}
-    </span>
+        <Eye size={14} />
+        <span>View Document</span>
+      </a>
+
+      {/* Download Button */}
+      <a
+        href={downloadUrl}
+        download
+        title={`Download ${fileName}`}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl transition-all border border-slate-200 dark:border-slate-700"
+      >
+        <Download size={14} />
+        <span>Download</span>
+      </a>
+
+      <span className="text-[11px] font-medium text-slate-400 truncate max-w-[160px]" title={fileName}>
+        ({fileName})
+      </span>
+    </div>
   );
 };
 

@@ -12,12 +12,35 @@ router.post('/login', AdminController.login);
 router.use(authenticateToken);
 router.use(authorizeAdmin);
 
-// ── Settlement (admin side) ─────────────────────────────────────────────────
-router.get('/settlements/overview', SettlementController.adminOverview);
-router.get('/settlements', SettlementController.adminList);
-router.get('/settlements/:id', SettlementController.adminGet);
-router.patch('/settlements/:id/confirm', SettlementController.adminConfirm);
-router.patch('/settlements/:id/reject', SettlementController.adminReject);
+const SubscriptionController = require('../controllers/subscriptionController');
+const DocumentController = require('../controllers/documentController');
+
+router.get('/documents/preview', DocumentController.previewDocument);
+router.get('/documents/download', DocumentController.downloadDocument);
+
+// ── Subscription & Settlement (admin side) ──────────────────────────────────
+router.get('/subscriptions', SubscriptionController.adminList);
+router.post('/subscriptions/:id/approve', SubscriptionController.adminApprove);
+router.post('/subscriptions/:id/reject', SubscriptionController.adminReject);
+router.get('/module-requests', SubscriptionController.adminListModuleRequests);
+router.post('/module-requests/:id/approve', SubscriptionController.adminApproveModule);
+router.post('/module-requests/:id/reject', SubscriptionController.adminRejectModule);
+router.post('/module-requests/:id/approve-payment', SubscriptionController.adminApproveModulePayment);
+router.post('/module-requests/:id/reject-payment', SubscriptionController.adminRejectModulePayment);
+
+// ── Subscription Pricing Management (admin side) ─────────────────────────
+router.get('/subscription-pricing', SubscriptionController.getPricing);
+router.put('/subscription-pricing/:id', SubscriptionController.updatePricing);
+router.get('/subscription-pricing/history', SubscriptionController.getPricingHistory);
+
+router.get('/subscriptions/overview', SubscriptionController.adminOverview);
+router.get('/settlements/overview', SubscriptionController.adminOverview);
+router.get('/settlements', SubscriptionController.adminList);
+router.get('/settlements/:id', SubscriptionController.adminList);
+router.patch('/settlements/:id/confirm', SubscriptionController.adminApprove);
+router.post('/settlements/:id/approve', SubscriptionController.adminApprove);
+router.patch('/settlements/:id/reject', SubscriptionController.adminReject);
+router.post('/settlements/:id/reject', SubscriptionController.adminReject);
 
 router.get('/dashboard', AdminController.getDashboard);
 router.get('/stats', AdminController.getDashboard);
@@ -25,8 +48,25 @@ router.get('/users', AdminController.getUsers);
 router.put('/users/:id', AdminController.updateUser);
 router.delete('/users/:id', AdminController.deleteUser);
 router.post('/logout', AdminController.logout);
+const { secureUpload } = require('../utils/uploadSecurity');
+const uploadVendorDocuments = secureUpload({
+  destination: 'uploads/vendor-documents/',
+  prefix: 'document',
+  allowed: ['pdf', 'jpg', 'png', 'jpeg', 'webp'],
+  maxBytes: 10 * 1024 * 1024,
+});
+
 router.get('/vendors', AdminController.getVendors);
-router.post('/vendors', AdminController.createVendor);
+router.post(
+  '/vendors',
+  uploadVendorDocuments.fields([
+    { name: 'nira_id_document', maxCount: 1 },
+    { name: 'government_patent_document', maxCount: 1 },
+    { name: 'passport_document', maxCount: 1 },
+    { name: 'logo_document', maxCount: 1 },
+  ]),
+  AdminController.createVendor
+);
 router.get('/vendors/:id', AdminController.getVendorById);
 router.get('/vendors/:id/waafi-settings', AdminController.getVendorWaafiSettings);
 router.put('/vendors/:id/waafi-settings', AdminController.updateVendorWaafiSettings);
@@ -77,8 +117,10 @@ router.get('/delivery-zones', AdminController.getAllDeliveryZones);
 router.put('/delivery-zones/:id', AdminController.updateDeliveryZone);
 router.delete('/delivery-zones/:id', AdminController.deleteDeliveryZone);
 
-// Report generator — admin may report on any vendor via ?vendorId=
-router.get('/reports/types', ReportController.listTypes);
-router.get('/reports/generate', ReportController.adminGenerate);
+// Profile & Security
+router.get('/profile', AdminController.getProfile);
+router.put('/security/email', AdminController.updateSecurityEmail);
+router.put('/security/password', AdminController.updateSecurityPassword);
+router.post('/security/logout-other-sessions', AdminController.logoutOtherSessions);
 
 module.exports = router;

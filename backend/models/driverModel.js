@@ -780,6 +780,10 @@ class DriverModel {
     return matches;
   }
 
+  static async verifyDeliveryOtp(deliveryId, driverId, otp) {
+    return DriverModel.verifyOTP(deliveryId, otp, driverId);
+  }
+
   static async markCodeVerified(deliveryId) {
     await DriverModel.ensureDeliveryProofSchema();
     await db.query(

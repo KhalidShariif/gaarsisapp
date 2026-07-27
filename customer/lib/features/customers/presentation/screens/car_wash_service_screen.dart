@@ -114,7 +114,7 @@ class _CarWashServiceScreenState extends State<CarWashServiceScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
-          'Car Wash Services',
+          'Car Services',
           style: TextStyle(
             color: Color(0xFF0F172A),
             fontSize: 18,

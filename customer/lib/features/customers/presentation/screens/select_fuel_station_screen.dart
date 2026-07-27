@@ -8,6 +8,7 @@ import '../../../../core/constants/app_spacing.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
 import '../../../../core/theme/theme_provider.dart';
+import '../../../../shared/widgets/customer_bottom_nav.dart';
 
 class SelectFuelStationScreen extends StatefulWidget {
   const SelectFuelStationScreen({super.key});
@@ -223,7 +224,7 @@ class _SelectFuelStationScreenState extends State<SelectFuelStationScreen> {
             ),
 
             // Bottom Nav
-            _buildBottomNav(context),
+            const CustomerBottomNav(currentTab: CustomerNavTab.stations),
           ],
         ),
       ),
@@ -280,35 +281,59 @@ class _SelectFuelStationScreenState extends State<SelectFuelStationScreen> {
       child: Column(
         children: [
           Container(
-            height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             decoration: BoxDecoration(
               color: searchBg,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusL),
-              border: Border.all(color: borderColor.withAlpha(76)),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: borderColor.withAlpha(100)),
             ),
             child: Row(
               children: [
-                Icon(Icons.search, color: textSecondary.withAlpha(153)),
-                const SizedBox(width: AppSpacing.s),
+                Icon(
+                  Icons.search,
+                  color: textSecondary.withAlpha(200),
+                  size: 22,
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
-                    style: TextStyle(color: textPrimary),
+                    style: TextStyle(
+                      color: textPrimary,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w400,
+                    ),
                     onChanged: (val) {
-                      _searchQuery = val;
-                      _applyFilters();
+                      setState(() {
+                        _searchQuery = val;
+                        _applyFilters();
+                      });
                     },
                     decoration: InputDecoration(
                       hintText: 'Search for fuel stations...',
                       hintStyle: TextStyle(
-                        color: textSecondary.withAlpha(120),
-                        fontSize: 13,
+                        color: textSecondary.withAlpha(160),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w400,
                       ),
                       border: InputBorder.none,
-                      isCollapsed: true,
                     ),
                   ),
                 ),
+                if (_searchQuery.isNotEmpty)
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _searchQuery = '';
+                        _applyFilters();
+                      });
+                    },
+                    child: Icon(
+                      Icons.clear,
+                      color: textSecondary,
+                      size: 20,
+                    ),
+                  ),
               ],
             ),
           ),

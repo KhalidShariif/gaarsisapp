@@ -322,12 +322,13 @@ const DriversPage = () => {
                       />
                    </div>
                    <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Plate Number</label>
+                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Plate Number (6 Characters)</label>
                       <input 
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="ABC-1234"
+                        maxLength={6}
+                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all uppercase font-mono tracking-wider"
+                        placeholder="ABC123"
                         value={formData.plate_number}
-                        onChange={e => setFormData({...formData, plate_number: e.target.value})}
+                        onChange={e => setFormData({...formData, plate_number: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)})}
                       />
                    </div>
                    <div className="space-y-2">
@@ -349,8 +350,6 @@ const DriversPage = () => {
                       />
                    </div>
                    {[
-                     ['Emergency Contact Name', 'emergency_contact_name'], ['Emergency Contact Phone', 'emergency_contact_phone'],
-                     ['Parent / Guardian Name', 'guardian_name'], ['Parent / Guardian Phone', 'guardian_phone'],
                      ['Sponsor Name', 'sponsor_name'], ['Sponsor Phone', 'sponsor_phone'],
                      ['Sponsor Address', 'sponsor_address']
                    ].map(([label, key]) => (

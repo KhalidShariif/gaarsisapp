@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../utils/api';
-import { vRequired, vPositive, vNonNegative, buildErrors } from '../../utils/formValidation';
-
-const FieldErr = ({ msg }) => (msg ? <p className="text-xs font-medium text-red-500 mt-1">{msg}</p> : null);
+import LogPurchaseModal from '../../components/vendor/LogPurchaseModal';
 
 const PurchasesHistory = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
+  
   const [purchases, setPurchases] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -17,16 +17,8 @@ const PurchasesHistory = () => {
   const [showModal, setShowModal] = useState(false);
   const [products, setProducts] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [formData, setFormData] = useState({
-    product_id: '',
-    supplier_id: '',
-    invoice_number: '',
-    quantity: 100,
-    cost_price: 0,
-    selling_price: 0
-  });
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [isLockedProduct, setIsLockedProduct] = useState(false);
 
   useEffect(() => {
     if (user && user.id) {
@@ -36,6 +28,18 @@ const PurchasesHistory = () => {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const isNewPurchase = searchParams.get('newPurchase') === 'true';
+    const prodIdParam = searchParams.get('productId');
+    if (isNewPurchase || prodIdParam) {
+      if (prodIdParam) {
+        setSelectedProductId(prodIdParam);
+        setIsLockedProduct(true);
+      }
+      setShowModal(true);
+    }
+  }, [searchParams]);
 
   const fetchPurchases = async () => {
     if (!user || !user.id) return;
@@ -66,235 +70,75 @@ const PurchasesHistory = () => {
     }
   };
 
-  const handleLogPurchase = async (e) => {
-    e.preventDefault();
-    if (!user || !user.id) return;
-    
-    const errors = buildErrors({
-      product_id: vRequired(formData.product_id, 'Product'),
-      supplier_id: vRequired(formData.supplier_id, 'Supplier'),
-      quantity: vPositive(formData.quantity, 'Quantity'),
-      cost_price: vNonNegative(formData.cost_price, 'Cost price'),
-      selling_price: vPositive(formData.selling_price, 'Selling price'),
-    });
-    setFieldErrors(errors);
-    if (Object.keys(errors).length) {
-      setMessage('Please correct the highlighted fields.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const payload = { 
-        ...formData, 
-        vendor_id: user.id,
-        quantity: parseFloat(formData.quantity),
-        cost_price: parseFloat(formData.cost_price),
-        selling_price: parseFloat(formData.selling_price)
-      };
-      const response = await api.post('/vendor/purchase', payload);
-      
-      if (response.data.success) {
-        setShowModal(false);
-        setFormData({
-          product_id: '',
-          supplier_id: '',
-          invoice_number: '',
-          quantity: 100,
-          cost_price: 0,
-          selling_price: 0
-        });
-        fetchPurchases();
-        setMessage('Success: Purchase logged, stock increased, and profit metrics updated!');
-        setTimeout(() => setMessage(''), 5000);
-      } else {
-        const errMsg = response.data?.message || 'The server rejected the transaction.';
-        console.error('[DEBUG] Server Rejected Purchase:', errMsg);
-        setMessage(`Error: ${errMsg}`);
-      }
-    } catch (err) {
-      console.error('CRITICAL: Procurement Network/Execution Error:', err);
-      if (err.response?.data?.errors) setFieldErrors(err.response.data.errors);
-      setMessage(err.response?.data?.message || 'Network Error: Could not connect to server.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const totalSpending = purchases.reduce((sum, p) => sum + parseFloat(p.total_amount || 0), 0);
   const totalExpectedProfit = purchases.reduce((sum, p) => sum + parseFloat(p.expected_profit || 0), 0);
   const activeSuppliersCount = [...new Set(purchases.map(p => p.supplier_id))].length;
 
-  const calcTotalCost = (formData.quantity || 0) * (formData.cost_price || 0);
-  const calcRevenue = (formData.quantity || 0) * (formData.selling_price || 0);
-  const calcProfit = calcRevenue - calcTotalCost;
-
-  const getSupplierName = (supplier) => {
-    return supplier.business_name || supplier.name || supplier.email || supplier.contact_person || `Supplier #${supplier.id}`;
-  };
-
-  const getSupplierOptionLabel = (supplier) => {
-    const name = getSupplierName(supplier);
-    const email = supplier.email || supplier.contact_person || '';
-    if (email && supplier.phone) return `${name} - ${email} (${supplier.phone})`;
-    if (email) return `${name} - ${email}`;
-    return supplier.phone ? `${name} (${supplier.phone})` : name;
-  };
-
-  if (!user || !user.id) {
-    return (
-      <div className="flex items-center justify-center min-h-64">
-        <div className="bg-red-50 border border-red-200 rounded-xl p-8 text-center max-w-md">
-          <div className="text-4xl mb-4">🔐</div>
-          <h2 className="text-xl font-bold text-red-700 mb-2">Authentication Required</h2>
-          <p className="text-red-600 mb-4">Please log in to view your purchase history.</p>
-          <button onClick={() => window.location.href = '/login'} className="bg-red-600 text-white px-6 py-2 rounded-lg hover:bg-red-700">Go to Login</button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!loading && error) {
-    return (
-      <div className="flex items-center justify-center min-h-64">
-        <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-8 text-center max-w-md">
-          <div className="text-4xl mb-4">⚠️</div>
-          <h2 className="text-xl font-bold text-yellow-700 mb-2">Error Loading Purchases</h2>
-          <p className="text-yellow-600 mb-4">{error}</p>
-          <button onClick={fetchPurchases} className="bg-yellow-600 text-white px-6 py-2 rounded-lg hover:bg-yellow-700">Retry</button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-7xl mx-auto py-4 space-y-10">
-      {/* Page Header Section */}
-      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-        <div>
-          <h2 className="text-3xl font-bold font-headline tracking-tight text-on-surface">Supplier Purchases</h2>
-          <p className="text-on-surface-variant mt-1 font-medium">Track and manage inbound inventory from your supplier network.</p>
-          {message && (
-            <div className={`mt-4 p-4 rounded-xl text-sm font-bold animate-fade-in ${message.includes('Error') || message.includes('Selection Required') || message.includes('Invalid Input') ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-green-100 text-green-700 border border-green-200'}`}>
-              {message}
-            </div>
-          )}
-        </div>
-        <button 
-          onClick={() => setShowModal(true)}
-          className="inline-flex items-center gap-2 bg-primary hover:bg-primary-dim text-on-primary px-6 py-3 rounded-xl font-bold shadow-md transition-all active:scale-95"
-        >
-          <span className="material-symbols-outlined">add</span>
-          Log New Purchase
-        </button>
-      </section>
+      {/* Log Purchase Modal rendered unconditionally to ensure hook count consistency */}
+      <LogPurchaseModal
+        isOpen={showModal}
+        onClose={() => {
+          setShowModal(false);
+          setSelectedProductId('');
+          setIsLockedProduct(false);
+          navigate('/vendor/purchases_history', { replace: true });
+        }}
+        onSuccess={(msg) => {
+          setMessage(msg);
+          fetchPurchases();
+          setTimeout(() => setMessage(''), 5000);
+        }}
+        initialProductId={selectedProductId}
+        lockProduct={isLockedProduct}
+        productsList={products}
+        suppliersList={suppliers}
+      />
 
-      {/* Log Purchase Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-xl p-8 shadow-2xl overflow-y-auto max-h-[90vh]">
-            <h3 className="text-2xl font-bold mb-6 font-headline">Log New Purchase</h3>
-            <form onSubmit={handleLogPurchase} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase mb-2">Select Product</label>
-                  <select 
-                    required 
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
-                    value={formData.product_id}
-                    onChange={e => {
-                      const prod = products.find(p => p.id == e.target.value);
-                      setFormData({...formData, product_id: e.target.value, cost_price: prod?.cost_price || 0, selling_price: prod?.selling_price || 0});
-                    }}
-                  >
-                    <option value="">Choose a product...</option>
-                    {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                  <FieldErr msg={fieldErrors.product_id} />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase mb-2">Select Supplier</label>
-                  <select 
-                    required 
-                    className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
-                    value={formData.supplier_id}
-                    onChange={e => setFormData({...formData, supplier_id: e.target.value})}
-                  >
-                    <option value="">Choose a supplier...</option>
-                    {suppliers.map(s => <option key={s.id} value={s.id}>{getSupplierOptionLabel(s)}</option>)}
-                  </select>
-                  <FieldErr msg={fieldErrors.supplier_id} />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold uppercase mb-2">Invoice Number</label>
-                <input
-                  type="text"
-                  className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
-                  placeholder="INV-0001 or supplier invoice no."
-                  value={formData.invoice_number}
-                  onChange={e => setFormData({...formData, invoice_number: e.target.value})}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase mb-2">Quantity</label>
-                  <input type="number" min="1" className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold" value={formData.quantity} onChange={e => setFormData({...formData, quantity: e.target.value})} />
-                  <FieldErr msg={fieldErrors.quantity} />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase mb-2">Unit Cost ($)</label>
-                  <input type="number" step="0.01" min="0" className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold" value={formData.cost_price} onChange={e => setFormData({...formData, cost_price: e.target.value})} />
-                  <FieldErr msg={fieldErrors.cost_price} />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase mb-2">Sell Price ($)</label>
-                  <input type="number" step="0.01" min="0.01" className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold text-green-700" value={formData.selling_price} onChange={e => setFormData({...formData, selling_price: e.target.value})} />
-                  <FieldErr msg={fieldErrors.selling_price} />
-                </div>
-              </div>
-
-              <div className="bg-primary/5 p-6 rounded-2xl border border-primary/10">
-                <h4 className="text-xs font-bold uppercase text-primary mb-4">Financial Projections</h4>
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="space-y-1">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Total Cost</p>
-                    <p className="text-lg font-extrabold text-slate-700">${calcTotalCost.toFixed(2)}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Expected Revenue</p>
-                    <p className="text-lg font-extrabold text-slate-700">${calcRevenue.toFixed(2)}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Projected Profit</p>
-                    <p className={`text-lg font-extrabold ${calcProfit > 0 ? 'text-green-600' : 'text-red-500'}`}>${calcProfit.toFixed(2)}</p>
-                  </div>
-                </div>
-                {calcProfit <= 0 && formData.product_id && (
-                  <div className="mt-4 p-3 bg-red-50 border border-red-100 rounded-xl flex items-center gap-2 text-red-600 text-[10px] font-bold uppercase">
-                    <span className="material-symbols-outlined text-sm">warning</span>
-                    Loss Warning: Selling price is below or equal to cost price.
-                  </div>
-                )}
-              </div>
-
-              <div className="flex justify-end gap-4">
-                <button type="button" onClick={() => setShowModal(false)} className="px-6 py-3 font-bold text-slate-500">Cancel</button>
-                <button 
-                  type="submit" 
-                  disabled={submitting}
-                  className={`px-8 py-3 rounded-xl font-bold shadow-lg active:scale-95 transition-all flex items-center gap-2 ${submitting ? 'bg-slate-400 cursor-not-allowed' : 'bg-primary text-white hover:bg-primary-dim'}`}
-                >
-                  {submitting && <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>}
-                  {submitting ? 'Logging Transaction...' : 'Confirm & Log Transaction'}
-                </button>
-              </div>
-            </form>
+      {(!user || !user.id) ? (
+        <div className="flex items-center justify-center min-h-64">
+          <div className="bg-red-50 border border-red-200 rounded-xl p-8 text-center max-w-md">
+            <div className="text-4xl mb-4">🔐</div>
+            <h2 className="text-xl font-bold text-red-700 mb-2">Authentication Required</h2>
+            <p className="text-red-600 mb-4">Please log in to view your purchase history.</p>
+            <button onClick={() => window.location.href = '/login'} className="bg-red-600 text-white px-6 py-2 rounded-lg hover:bg-red-700">Go to Login</button>
           </div>
         </div>
-      )}
+      ) : (!loading && error) ? (
+        <div className="flex items-center justify-center min-h-64">
+          <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-8 text-center max-w-md">
+            <div className="text-4xl mb-4">⚠️</div>
+            <h2 className="text-xl font-bold text-yellow-700 mb-2">Error Loading Purchases</h2>
+            <p className="text-yellow-600 mb-4">{error}</p>
+            <button onClick={fetchPurchases} className="bg-yellow-600 text-white px-6 py-2 rounded-lg hover:bg-yellow-700">Retry</button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Page Header Section */}
+          <section className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+            <div>
+              <h2 className="text-3xl font-bold font-headline tracking-tight text-on-surface">Supplier Purchases</h2>
+              <p className="text-on-surface-variant mt-1 font-medium">Track and manage inbound inventory from your supplier network.</p>
+              {message && (
+                <div className={`mt-4 p-4 rounded-xl text-sm font-bold animate-fade-in ${message.includes('Error') ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-green-100 text-green-700 border border-green-200'}`}>
+                  {message}
+                </div>
+              )}
+            </div>
+            <button 
+              onClick={() => {
+                setSelectedProductId('');
+                setIsLockedProduct(false);
+                setShowModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white px-4 py-2.5 rounded-xl font-bold shadow-md shadow-[#2563EB]/15 transition-all active:scale-95 text-sm shrink-0"
+            >
+              <span className="material-symbols-outlined text-lg">add</span>
+              Log Purchase
+            </button>
+          </section>
 
       {/* KPI Bento Grid */}
       <section className="grid grid-cols-1 md:grid-cols-4 gap-6">
@@ -391,6 +235,8 @@ const PurchasesHistory = () => {
            <span className="material-symbols-outlined text-[100px] opacity-20">analytics</span>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

@@ -130,7 +130,7 @@ export const DashboardError = ({ message, onRetry }) => (
   </div>
 );
 
-export const ModuleHeader = ({ icon: Icon, title, subtitle, onRefresh, accent = 'bg-blue-600 shadow-blue-600/20' }) => (
+export const ModuleHeader = ({ icon: Icon, title, subtitle, accent = 'bg-blue-600 shadow-blue-600/20' }) => (
   <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
     <div className="flex items-center gap-3">
       <div className={`w-11 h-11 rounded-2xl text-white flex items-center justify-center shadow-lg ${accent}`}>
@@ -141,14 +141,6 @@ export const ModuleHeader = ({ icon: Icon, title, subtitle, onRefresh, accent = 
         <p className="text-sm text-on-surface-variant">{subtitle}</p>
       </div>
     </div>
-    {onRefresh && (
-      <button
-        onClick={onRefresh}
-        className="self-start inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface text-xs font-bold transition-colors"
-      >
-        Refresh
-      </button>
-    )}
   </div>
 );
 

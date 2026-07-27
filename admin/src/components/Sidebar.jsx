@@ -15,7 +15,8 @@ import {
   ChevronLeft,
   MapPin,
   Package,
-  BarChart3
+  BarChart3,
+  Layers
 } from 'lucide-react';
 
 const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollapse }) => {
@@ -40,10 +41,9 @@ const Sidebar = ({ isMobile = false, onClose, collapsed = false, onToggleCollaps
     { path: '/drivers', icon: Truck, label: 'Drivers' },
     { path: '/products', icon: Package, label: 'Products' },
     { path: '/operations', icon: ClipboardList, label: 'Orders & Deliveries' },
-    { path: '/payments', icon: CreditCard, label: 'Payments' },
     { path: '/reports', icon: FileText, label: 'Reports' },
-    { path: '/commissions', icon: BarChart3, label: 'Commissions' },
-    { path: '/delivery-zones', icon: MapPin, label: 'Delivery Zones' },
+    { path: '/settlements', icon: CreditCard, label: 'Settlements' },
+    { path: '/module-requests', icon: Layers, label: 'Module Requests' },
     { path: '/settings', icon: Settings, label: 'Settings' },
   ];
 

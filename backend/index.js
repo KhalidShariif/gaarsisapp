@@ -102,6 +102,7 @@ const loginRateLimiter = (req, res, next) => {
 app.use(bodyParser.json({ limit: '1mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '1mb' }));
 app.get('/api/documents/preview', authenticateToken, documentController.previewDocument);
+app.get('/api/documents/download', authenticateToken, documentController.downloadDocument);
 
 // ─── Uploaded media ───────────────────────────────────────────────────────────
 // Only the PUBLIC media folders are served statically. `uploads/vendor-documents`
@@ -123,7 +124,7 @@ const uploadStaticOptions = {
     res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; sandbox");
   },
 };
-for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos', 'worker-photos', 'delivery-proofs']) {
+for (const folder of ['products', 'vendor-logos', 'drivers', 'customer-photos', 'worker-photos', 'delivery-proofs', 'receipts']) {
   app.use(
     `/uploads/${folder}`,
     express.static(path.join(__dirname, 'uploads', folder), uploadStaticOptions)

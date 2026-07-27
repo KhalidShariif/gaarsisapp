@@ -4,6 +4,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/utils/api_service.dart';
 import '../models/car_wash_view_data.dart';
+import '../widgets/checkout_progress.dart';
 
 /// Car Wash booking flow:
 ///   1. Select service  2. Add-ons  3. Vehicle details
@@ -56,6 +57,9 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   // Validation + submission
   final Map<String, String> _fieldErrors = {};
   bool _submitting = false;
+  bool _isProcessing = false;
+  CheckoutStage _stage = CheckoutStage.sending;
+  String? _stageFailReason;
 
   @override
   void didChangeDependencies() {
@@ -246,11 +250,22 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
 
   // ── Submission ───────────────────────────────────────────────────────────
   Future<void> _confirmBooking() async {
-    if (_submitting) return; // double-submit guard
-    setState(() => _submitting = true);
+    if (_submitting || _isProcessing) return; // double-submit guard
+    setState(() {
+      _submitting = true;
+      _isProcessing = true;
+      _stage = CheckoutStage.sending;
+      _stageFailReason = null;
+    });
+
     try {
       final dateStr =
           '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}';
+
+      // Step 1: Sending payment request
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (mounted) setState(() => _stage = CheckoutStage.awaitingApproval);
+
       final response = await ApiService.post(
         '/customer/car-wash/bookings',
         {
@@ -275,69 +290,63 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       );
       final body = jsonDecode(response.body);
       if (!mounted) return;
-      if (response.statusCode == 201 && body['success'] == true) {
-        final booking = body['data'];
-        final payment = booking['payment'] is Map ? booking['payment'] : {};
-        final paid = payment['status'] == 'paid';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              paid
-                  ? 'Payment confirmed — booking ${booking['booking_code']} is confirmed!'
-                  : 'Booking created. Payment pending: ${payment['message'] ?? 'approve the Waafi prompt or retry from the booking page.'}',
+
+      final statusStr = body['status']?.toString();
+      final isCancelled = statusStr == 'cancelled';
+      final isPaid = (response.statusCode == 201 || response.statusCode == 200) &&
+          body['success'] == true &&
+          (statusStr == 'paid' || statusStr == 'confirmed');
+      final isNoWorker = response.statusCode == 400 && body['code'] == 'NO_WORKER_AVAILABLE';
+
+      if (isPaid) {
+        setState(() => _stage = CheckoutStage.verifying);
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (mounted) setState(() => _stage = CheckoutStage.creatingOrder);
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (mounted) setState(() => _stage = CheckoutStage.completed);
+        await Future.delayed(const Duration(milliseconds: 1200));
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Payment successful. Your booking has been confirmed.'),
+              backgroundColor: AppColors.success,
+              duration: Duration(seconds: 4),
             ),
-            backgroundColor:
-                paid ? AppColors.success : AppColors.warning,
-            duration: const Duration(seconds: 5),
-          ),
-        );
-        Navigator.pushReplacementNamed(
-          context,
-          AppRoutes.carWashBookingDetails,
-          arguments: {'bookingId': booking['id']},
-        );
-      } else {
-        // Field-level errors from the backend land under the right inputs.
-        final errors = body['errors'];
-        if (errors is Map) {
-          _fieldErrors.clear();
-          errors.forEach((k, v) {
-            final key = k == 'vehicle_plate'
-                ? 'plate'
-                : k == 'scheduled_date'
-                    ? 'date'
-                    : k == 'scheduled_time'
-                        ? 'time'
-                        : k.toString();
-            _fieldErrors[key] = v.toString();
-          });
-          // Jump back to the step that owns the first error.
-          if (_fieldErrors.containsKey('plate') ||
-              _fieldErrors.containsKey('vehicle_type')) {
-            _step = 2;
-          } else if (_fieldErrors.containsKey('date') ||
-              _fieldErrors.containsKey('time') ||
-              _fieldErrors.containsKey('payment_phone')) {
-            _step = 3;
-          }
-          setState(() {});
+          );
+          Navigator.pushNamedAndRemoveUntil(
+            context,
+            AppRoutes.home,
+            (route) => false,
+          );
         }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-                Text(body['message']?.toString() ?? 'Booking failed.'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+      } else if (isCancelled) {
+        setState(() {
+          _stage = CheckoutStage.cancelled;
+          _stageFailReason = 'Payment was cancelled on phone. No booking was created.';
+        });
+      } else if (isNoWorker) {
+        final suggested = body['suggestedSlots'] is List ? (body['suggestedSlots'] as List).join(', ') : '';
+        final msg = suggested.isNotEmpty
+            ? 'No worker is available at this time. Please choose another time. (Suggested: $suggested)'
+            : 'No worker is available at this time. Please choose another time.';
+        setState(() {
+          _stage = CheckoutStage.failed;
+          _stageFailReason = msg;
+        });
+      } else {
+        final msg = body['message']?.toString() ?? 'Payment could not be completed. Please try again.';
+        setState(() {
+          _stage = CheckoutStage.failed;
+          _stageFailReason = msg;
+        });
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(ApiService.connectionErrorMessage),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        setState(() {
+          _stage = CheckoutStage.failed;
+          _stageFailReason = ApiService.connectionErrorMessage;
+        });
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -355,6 +364,29 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isProcessing) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final bgColor = isDark ? AppColors.backgroundDark : AppColors.background;
+
+      return Scaffold(
+        backgroundColor: bgColor,
+        body: CheckoutProgressView(
+          stage: _stage,
+          failReason: _stageFailReason,
+          canRetry: _stage == CheckoutStage.failed ||
+              _stage == CheckoutStage.cancelled ||
+              _stage == CheckoutStage.timedOut,
+          onRetry: () => _confirmBooking(),
+          onCancel: () {
+            setState(() {
+              _isProcessing = false;
+              _stageFailReason = null;
+            });
+          },
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -473,7 +505,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               Icon(Icons.local_car_wash, size: 52, color: Color(0xFF94A3B8)),
               SizedBox(height: 14),
               Text(
-                'This Vendor has not added any Car Wash services yet.',
+                'This Vendor has not added any Car services yet.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Color(0xFF0F172A),
@@ -483,7 +515,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               ),
               SizedBox(height: 8),
               Text(
-                'No Car Wash services are available from this Vendor yet.',
+                'No Car services are available from this Vendor yet.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Color(0xFF64748B),
@@ -508,7 +540,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
           return Semantics(
             button: true,
             selected: selected,
-            label: '${s['name'] ?? 'Car wash service'}, '
+            label: '${s['name'] ?? 'Car service'}, '
                 '\$${_asDouble(s['base_price']).toStringAsFixed(2)}',
             child: GestureDetector(
             onTap: selectService,
@@ -795,13 +827,14 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
   }
 
   // Step 2 — vehicle
+  // Step 2 — vehicle
   Widget _buildVehicleStep() {
     // Only the vendor's own active vehicle types — no hard-coded list.
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         const Text('Vehicle type',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
         if (_fieldErrors['vehicle_type'] != null)
           _inlineError(_fieldErrors['vehicle_type']!),
         const SizedBox(height: 8),
@@ -855,7 +888,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                       fontWeight: FontWeight.w600,
                       color: selected
                           ? AppColors.primary
-                          : const Color(0xFF334155),
+                          : const Color(0xFF0F172A),
                     ),
                   ),
                 ),
@@ -879,7 +912,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         const Text('Booking date',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
         if (_fieldErrors['date'] != null) _inlineError(_fieldErrors['date']!),
         const SizedBox(height: 8),
         GestureDetector(
@@ -916,8 +949,12 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                   _selectedDate == null
                       ? 'Choose a date'
                       : '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}',
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: _selectedDate == null
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFF0F172A)),
                 ),
               ],
             ),
@@ -925,12 +962,12 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         ),
         const SizedBox(height: 18),
         const Text('Time slot',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
         if (_fieldErrors['time'] != null) _inlineError(_fieldErrors['time']!),
         const SizedBox(height: 8),
         if (_selectedDate == null)
           const Text('Pick a date first to see available slots.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF94A3B8)))
+              style: TextStyle(fontSize: 13, color: Color(0xFF475569)))
         else if (_timeSlots.isEmpty)
           const Text('No slots remain for this date. Pick another day.',
               style: TextStyle(fontSize: 13, color: Color(0xFFEF4444)))
@@ -962,7 +999,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color:
-                          selected ? Colors.white : const Color(0xFF334155),
+                          selected ? Colors.white : const Color(0xFF0F172A),
                     ),
                   ),
                 ),
@@ -971,7 +1008,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
           ),
         const SizedBox(height: 18),
         const Text('Service location',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
         const SizedBox(height: 8),
         _radioTile('at_vendor', 'At the car wash location',
             Icons.storefront_outlined),
@@ -983,16 +1020,16 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         ],
         const SizedBox(height: 18),
         const Text('Payment',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
         const SizedBox(height: 8),
         // Waafi is the app's payment provider — no generic methods.
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: AppColors.success.withValues(alpha: 0.06),
+            color: const Color(0xFFECFDF5),
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: AppColors.success.withValues(alpha: 0.4)),
+                color: const Color(0xFFA7F3D0)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1000,11 +1037,11 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               const Row(
                 children: [
                   Icon(Icons.account_balance_wallet,
-                      size: 20, color: Color(0xFF10B981)),
+                      size: 20, color: Color(0xFF059669)),
                   SizedBox(width: 8),
                   Text('Waafi (EVC Plus)',
                       style: TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 14)),
+                          fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF065F46))),
                 ],
               ),
               const SizedBox(height: 6),
@@ -1012,12 +1049,17 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                 'When you confirm, a payment request is sent to your phone. '
                 'Approve the EVC prompt to complete your booking.',
                 style:
-                    TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    TextStyle(fontSize: 12, color: Color(0xFF047857)),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _paymentPhoneCtrl,
                 keyboardType: TextInputType.phone,
+                style: const TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
                 onChanged: (v) {
                   if (_fieldErrors.containsKey('payment_phone')) {
                     setState(
@@ -1026,21 +1068,26 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
                 },
                 decoration: InputDecoration(
                   labelText: 'Waafi / EVC Plus number *',
-                  labelStyle: const TextStyle(fontSize: 13),
+                  labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
                   hintText: '61xxxxxxx',
+                  hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                   errorText: _fieldErrors['payment_phone'],
                   isDense: true,
                   filled: true,
                   fillColor: AppColors.surface,
                   prefixIcon:
-                      const Icon(Icons.phone_android, size: 18),
+                      const Icon(Icons.phone_android, size: 18, color: Color(0xFF059669)),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: AppColors.border),
+                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: AppColors.border),
+                    borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppColors.primary, width: 1.5),
                   ),
                 ),
               ),
@@ -1228,6 +1275,11 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       child: TextField(
         controller: ctrl,
         maxLines: maxLines,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
         textCapitalization: capitalize
             ? TextCapitalization.characters
             : TextCapitalization.words,
@@ -1238,18 +1290,23 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
         },
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(fontSize: 13),
+          labelStyle: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
           errorText: error,
           isDense: true,
           filled: true,
           fillColor: AppColors.surface,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: AppColors.border),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: AppColors.border),
+            borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: AppColors.primary, width: 1.5),
           ),
         ),
       ),
@@ -1269,7 +1326,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               : AppColors.surface,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-              color: selected ? AppColors.primary : AppColors.border),
+              color: selected ? AppColors.primary : const Color(0xFFCBD5E1)),
         ),
         child: Row(
           children: [
@@ -1280,15 +1337,19 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(label,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600)),
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: selected
+                          ? AppColors.primary
+                          : const Color(0xFF0F172A))),
             ),
             Icon(
               selected
                   ? Icons.radio_button_checked
                   : Icons.radio_button_off,
               size: 20,
-              color: selected ? AppColors.primary : AppColors.border,
+              color: selected ? AppColors.primary : const Color(0xFFCBD5E1),
             ),
           ],
         ),
@@ -1324,7 +1385,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1333,7 +1394,7 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
               style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
-                  color: Color(0xFF94A3B8),
+                  color: Color(0xFF475569),
                   letterSpacing: 1)),
           const SizedBox(height: 8),
           ...rows,
@@ -1348,12 +1409,14 @@ class _CarWashBookingScreenState extends State<CarWashBookingScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: const Color(0xFF64748B)),
+          Icon(icon, size: 16, color: const Color(0xFF2563EB)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(text,
                 style: const TextStyle(
-                    fontSize: 13, color: Color(0xFF334155))),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F172A))),
           ),
         ],
       ),

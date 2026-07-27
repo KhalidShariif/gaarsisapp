@@ -38,6 +38,7 @@ const ALLOWED_VENDOR_BUSINESS_TYPES = new Set([
   'Petrol Station',
   'Gas Depot',
   'Spare Parts Shop',
+  'Car Services',
   'Car Wash',
 ]);
 
@@ -64,7 +65,16 @@ class VendorController {
       if (direct.length > 0) {
         return tokenId;
       }
+    }
 
+    if (req.user?.id) {
+      const [byUser] = await db.query('SELECT id FROM vendors WHERE user_id = ?', [req.user.id]);
+      if (byUser.length > 0) return byUser[0].id;
+    }
+
+    if (req.user?.email) {
+      const [byEmail] = await db.query('SELECT id FROM vendors WHERE email = ?', [req.user.email]);
+      if (byEmail.length > 0) return byEmail[0].id;
     }
 
     console.warn('[VENDOR] Could not resolve vendor_id');
@@ -92,6 +102,20 @@ class VendorController {
       const productData = { ...req.body, vendor_id: vendorId };
       if (req.file) {
         productData.image_url = `/uploads/products/${req.file.filename}`;
+      }
+
+      // Check category - block Car Services from being added as physical products
+      if (productData.category_id) {
+        const [catRows] = await db.query('SELECT name FROM categories WHERE id = ?', [productData.category_id]);
+        if (catRows.length > 0) {
+          const catName = String(catRows[0].name || '').trim().toLowerCase();
+          if (['car wash', 'car service', 'car services'].includes(catName)) {
+            return res.status(400).json({
+              success: false,
+              message: 'Car Services cannot be added as physical products. Please manage services on the Car Services page.'
+            });
+          }
+        }
       }
 
       // Field validation
@@ -128,6 +152,20 @@ class VendorController {
       const productData = { ...req.body };
       if (req.file) {
         productData.image_url = `/uploads/products/${req.file.filename}`;
+      }
+
+      // Check category - block Car Services from being updated as physical products
+      if (productData.category_id) {
+        const [catRows] = await db.query('SELECT name FROM categories WHERE id = ?', [productData.category_id]);
+        if (catRows.length > 0) {
+          const catName = String(catRows[0].name || '').trim().toLowerCase();
+          if (['car wash', 'car service', 'car services'].includes(catName)) {
+            return res.status(400).json({
+              success: false,
+              message: 'Car Services cannot be saved as physical products. Please manage services on the Car Services page.'
+            });
+          }
+        }
       }
 
       // Validate selling_price > 0 if provided
@@ -489,7 +527,7 @@ class VendorController {
 
   static async createPurchase(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    const { product_id, quantity, supplier_id, cost_price, selling_price, invoice_number } = req.body;
+    const { product_id, quantity, supplier_id, cost_price, selling_price, invoice_number, reference_number, notes, purchase_date } = req.body;
 
     if (!product_id || !supplier_id) {
       return res.status(400).json({ success: false, message: 'Product and supplier are required.' });
@@ -511,13 +549,16 @@ class VendorController {
 
     try {
       const calcs = await VendorModel.createPurchase(vendorId, {
-        product_id, quantity, supplier_id, cost_price, selling_price, invoice_number
+        product_id, quantity, supplier_id, cost_price, selling_price,
+        invoice_number: invoice_number || reference_number,
+        reference_number: reference_number || invoice_number,
+        notes, purchase_date
       });
       const io = req.app.get('io');
       if (io) io.emit('inventory-updated', { vendor_id: vendorId, product_id: Number(product_id) });
       res.status(201).json({
         success: true,
-        message: 'Purchase recorded and profit calculated',
+        message: 'Purchase logged and stock updated successfully.',
         data: calcs
       });
     } catch (error) {
@@ -541,13 +582,14 @@ class VendorController {
 
   static async createSupplier(req, res) {
     const vendorId = await VendorController.resolveVendorId(req);
-    const { business_name, name, email, phone, location } = req.body;
+    const { business_name, name, email, phone, location, supplier_types } = req.body;
     const supplierName = business_name || name;
     const errors = collect({
       business_name: !lenBetween(supplierName, 2, 100) ? 'Supplier name is required (2–100 characters).' : null,
       location: !isNonEmpty(location) ? 'Location is required.' : null,
       email: email && !isEmail(email) ? 'Enter a valid email address.' : null,
       phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      supplier_types: (!Array.isArray(supplier_types) || supplier_types.length === 0) ? 'Select at least one Supplier Type.' : null,
     });
     if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
     try {
@@ -558,6 +600,32 @@ class VendorController {
       res.status(error.statusCode || 500).json({
         success: false,
         message: error.statusCode ? error.message : 'Failed to create supplier'
+      });
+    }
+  }
+
+  static async updateSupplier(req, res) {
+    const vendorId = await VendorController.resolveVendorId(req);
+    const supplierId = req.params.id;
+    const { business_name, name, email, phone, location, supplier_types } = req.body;
+    const supplierName = business_name || name;
+    const errors = collect({
+      business_name: !lenBetween(supplierName, 2, 100) ? 'Supplier name is required (2–100 characters).' : null,
+      location: !isNonEmpty(location) ? 'Location is required.' : null,
+      email: email && !isEmail(email) ? 'Enter a valid email address.' : null,
+      phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+      supplier_types: (!Array.isArray(supplier_types) || supplier_types.length === 0) ? 'Select at least one Supplier Type.' : null,
+    });
+    if (errors) return res.status(400).json({ success: false, message: 'Validation failed.', errors });
+    try {
+      const updated = await VendorModel.updateSupplier(vendorId, supplierId, req.body);
+      if (!updated) return res.status(404).json({ success: false, message: 'Supplier not found.' });
+      res.json({ success: true, message: 'Supplier updated successfully' });
+    } catch (error) {
+      console.error('Vendor Update Supplier Error:', error);
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.statusCode ? error.message : 'Failed to update supplier'
       });
     }
   }
@@ -1239,22 +1307,6 @@ class VendorController {
       // Update online status for vendor's user if linked
       if (effectiveUserId) {
         await db.query('UPDATE users SET is_online = 1, last_seen = NOW(), last_login = NOW() WHERE id = ?', [effectiveUserId]);
-        
-        // Also fire notification
-        try {
-          await db.query(
-            'INSERT INTO admin_notifications (title, message, type) VALUES (?, ?, ?)',
-            ['User Online', `${vendor.business_name || vendor.name} (vendor) is now online`, 'user_online']
-          );
-        } catch (nErr) { console.error('Notification error:', nErr); }
-      } else {
-        // Still fire notification even if no user_id
-        try {
-          await db.query(
-            'INSERT INTO admin_notifications (title, message, type) VALUES (?, ?, ?)',
-            ['User Online', `${vendor.business_name || vendor.name} (vendor) is now online`, 'user_online']
-          );
-        } catch (nErr) { console.error('Notification error:', nErr); }
       }
 
       const profile = await VendorModel.getProfile(vendor.id);
@@ -2069,14 +2121,14 @@ class VendorController {
         : null,
       government_patent_document: !patentDocument ? 'Government Patent Document is required.' : null,
       business_types: !hasValidBusinessTypes ? 'Select at least one valid business type.' : null,
-      waafi_merchant_uid: hasAnyWaafiField && !normalizedMerchantUid
-        ? 'Merchant UID is required when adding WaafiPay credentials.'
+      waafi_merchant_uid: !normalizedMerchantUid
+        ? 'Merchant UID is required.'
         : (!hasSafeMerchantUid ? 'Merchant UID must be 120 characters or fewer and use one line.' : null),
-      waafi_api_user_id: hasAnyWaafiField && !normalizedApiUserId
-        ? 'API User ID is required when adding WaafiPay credentials.'
+      waafi_api_user_id: !normalizedApiUserId
+        ? 'API User ID is required.'
         : (!hasSafeApiUserId ? 'API User ID must be 120 characters or fewer and use one line.' : null),
-      waafi_api_key: hasAnyWaafiField && !normalizedApiKey
-        ? 'API Key is required when adding WaafiPay credentials.'
+      waafi_api_key: !normalizedApiKey
+        ? 'API Key is required.'
         : (!hasSafeApiKey ? 'API Key must be 1024 characters or fewer and use one line.' : null),
     });
 
@@ -2113,6 +2165,17 @@ class VendorController {
         waafi_enabled: isWaafiEnabled,
         verification_status: 'pending'
       });
+      const NotificationModel = require('../models/notificationModel');
+      NotificationModel.createAdminNotification({
+        title: 'New Vendor Registration',
+        message: `Vendor ${normalizedName} submitted registration and verification documents for review.`,
+        category: 'vendors',
+        severity: 'info',
+        type: 'vendor_registered',
+        relatedId: vendorId,
+        targetUrl: '/admin/vendors'
+      }).catch(() => {});
+
       res.status(201).json({
         message: 'Vendor registered successfully. Your account is now pending admin verification.',
         vendorId

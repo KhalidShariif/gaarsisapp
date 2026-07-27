@@ -1,4 +1,4 @@
-// Shared status metadata + formatting for the Car Wash Worker app.
+// Shared status metadata + formatting for the Car Services Worker app.
 
 // Solid pill styles that match the blue / white / green theme in the design.
 export const STATUS_META = {

@@ -19,6 +19,7 @@ const STATUS_COLORS = {
   washing: '#0EA5E9', ready: '#14B8A6', completed: '#166534', cancelled: '#EF4444',
   rejected: '#BE123C', payment_failed: '#EA580C',
 };
+
 const STATUS_LABELS = {
   pending: 'Pending', confirmed: 'Confirmed', worker_assigned: 'Worker Assigned',
   washing: 'Washing', ready: 'Vehicle Ready', completed: 'Completed', cancelled: 'Cancelled',
@@ -51,9 +52,9 @@ const CarWashDashboard = () => {
       setError(null);
       const res = await api.get('/vendor/car-wash/dashboard');
       if (res.data?.success) setData(res.data.data);
-      else setError('Failed to load car wash dashboard.');
+      else setError('Failed to load Car Services dashboard.');
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load car wash dashboard.');
+      setError(err.response?.data?.message || 'Failed to load Car Services dashboard.');
     } finally {
       setLoading(false);
     }
@@ -72,7 +73,7 @@ const CarWashDashboard = () => {
     };
   }, [load]);
 
-  if (loading) return <DashboardLoading label="Loading Car Wash dashboard…" />;
+  if (loading) return <DashboardLoading label="Loading Car Services dashboard…" />;
   if (error) return <DashboardError message={error} onRetry={load} />;
 
   const stats = data?.stats || {};
@@ -87,15 +88,12 @@ const CarWashDashboard = () => {
     <section className="space-y-6">
       <ModuleHeader
         icon={Droplets}
-        title="Car Wash Dashboard"
-        subtitle="Bookings, workers, and revenue for your car wash business."
+        title="Car Services Dashboard"
+        subtitle="Bookings, workers, and revenue for your Car Services business."
         onRefresh={load}
         accent="bg-blue-600 shadow-blue-600/20"
       />
 
-      {/* Stat cards — 11 cards laid out so every row fills completely.
-          The last card spans 2 columns, giving 12 units, which divides evenly
-          at 2 / 3 / 4 / 6 columns, so there are no empty cells on any screen. */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         <StatCard icon={ClipboardList} tone="slate" label="Total Bookings" value={num(stats.total_bookings)} />
         <StatCard icon={CalendarClock} tone="blue" label="Today" value={num(stats.today_bookings)} sub="Created today" />

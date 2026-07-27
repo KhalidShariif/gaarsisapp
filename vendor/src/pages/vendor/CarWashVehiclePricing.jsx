@@ -183,9 +183,6 @@ const CarWashVehiclePricing = ({ onToast }) => {
           Base price + this adjustment + add-ons = the total.
         </p>
         <div className="flex items-center gap-2 shrink-0 sm:ml-auto">
-          <button onClick={load} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-outline-variant/20 bg-surface-container-lowest text-on-surface-variant hover:text-on-surface text-xs font-bold">
-            <RefreshCw size={14} /> Refresh
-          </button>
           <button onClick={() => openCreate()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-bold shadow-lg shadow-blue-600/25 hover:bg-blue-700">
             <Plus size={16} /> Add Vehicle Type
           </button>
@@ -251,7 +248,6 @@ const CarWashVehiclePricing = ({ onToast }) => {
                 {Number(t.extra_minutes) > 0 && (
                   <span className="inline-flex items-center gap-1 text-on-surface-variant text-xs"><Clock3 size={13} /> +{t.extra_minutes} min</span>
                 )}
-                <span className="ml-auto text-[10px] text-on-surface-variant/70">order {t.display_order}</span>
               </div>
               <div className="flex flex-wrap gap-1.5 pt-1">
                 <button onClick={() => openEdit(t)} disabled={busyId === t.id} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-outline-variant/25 text-xs font-bold hover:bg-surface-container-high disabled:opacity-50">
@@ -285,16 +281,13 @@ const CarWashVehiclePricing = ({ onToast }) => {
                 {field('extra_price', 'Price adjustment (USD)', { required: true, type: 'number', step: '0.01' })}
                 {field('extra_minutes', 'Extra minutes', { type: 'number' })}
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">Status</label>
-                  <select value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
-                    className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm">
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive</option>
-                  </select>
-                </div>
-                {field('display_order', 'Display order', { type: 'number', placeholder: '0' })}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">Status</label>
+                <select value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))}
+                  className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm font-medium">
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
               </div>
               <p className="text-[11px] text-on-surface-variant">
                 Tip: a negative price adjustment makes a type cheaper (e.g. motorcycle −$2).

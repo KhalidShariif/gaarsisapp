@@ -116,7 +116,7 @@ const WorkerHome = () => {
           <div className="min-w-0 flex-1">
             <p className="text-[13px] text-white/85">{greeting()}</p>
             <p className="truncate text-[17px] font-bold leading-tight">{name}</p>
-            <p className="text-[12px] text-white/80">Car Wash Worker</p>
+            <p className="text-[12px] text-white/80">Car Services Worker</p>
           </div>
           <button
             onClick={() => navigate('/worker/notifications')}
@@ -134,7 +134,7 @@ const WorkerHome = () => {
 
         <div className="mt-3 flex items-center gap-1.5 text-[13px] text-white/90">
           <Store size={14} />
-          <span className="truncate">{profile?.vendor_business_name || profile?.vendor_name || 'Car Wash'}</span>
+          <span className="truncate">{profile?.vendor_business_name || profile?.vendor_name || 'Car Services'}</span>
         </div>
       </div>
 
@@ -198,7 +198,7 @@ const WorkerHome = () => {
                   <Car size={18} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-bold text-slate-900">{currentJob.service_name || 'Car Wash'}</p>
+                  <p className="truncate text-[14px] font-bold text-slate-900">{currentJob.service_name || 'Car Service'}</p>
                   <p className="truncate text-[12.5px] font-semibold text-slate-600">{currentJob.customer_name}</p>
                   <p className="truncate text-[12px] text-slate-400">
                     {vehicleLabel(currentJob)}
@@ -253,7 +253,7 @@ const WorkerHome = () => {
                     {activityTitle(a)}
                   </p>
                   <p className="truncate text-[12px] text-slate-400">
-                    {a.service_name || 'Car wash'}{a.booking_code ? ` • ${a.booking_code}` : ''}
+                    {a.service_name || 'Car Service'}{a.booking_code ? ` • ${a.booking_code}` : ''}
                   </p>
                 </div>
                 <span className="shrink-0 text-[11px] font-medium text-slate-400">{relativeTime(a.created_at)}</span>

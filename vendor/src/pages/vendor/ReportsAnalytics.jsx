@@ -429,7 +429,7 @@ const ErrorState = ({ message, onRetry }) => (
 const ReportsAnalytics = () => {
   const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
   const businessTypes = resolveBusinessTypes(null, user);
-  const isCarWashBusiness = hasBusinessType(businessTypes, 'Car Wash');
+  const isCarWashBusiness = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
   const isCarWashOnly = isCarWashBusiness && !hasBusinessType(businessTypes, 'Petrol Station') && !hasBusinessType(businessTypes, 'Gas Depot') && !hasBusinessType(businessTypes, 'Spare Parts Shop');
   const [period, setPeriod] = useState('monthly');
   const [date, setDate] = useState(todayISO());
@@ -661,22 +661,12 @@ const ReportsAnalytics = () => {
       <div className="max-w-7xl mx-auto py-4 space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h2 className="text-3xl font-extrabold text-gray-900 tracking-tight">Car Wash Reports &amp; Analytics</h2>
+            <h2 className="text-3xl font-extrabold text-gray-900 tracking-tight">Car Services Reports &amp; Analytics</h2>
             <p className="text-sm text-gray-400 mt-1">
-              Booking performance, service revenue, and car wash package insights by period.
+              Booking performance, service revenue, and Car Services package insights by period.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                loadSupportData();
-                loadReport();
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 font-bold text-sm hover:bg-gray-50 transition-colors"
-            >
-              <RefreshCw size={14} />
-              Refresh
-            </button>
             <button
               onClick={handleExport}
               disabled={!report}
@@ -783,12 +773,12 @@ const ReportsAnalytics = () => {
                 </div>
               </CardShell>
 
-              <CardShell title="Top Services" subtitle="Best performing car wash packages">
+              <CardShell title="Top Services" subtitle="Best performing Car Services packages">
                 <TopProductsTable products={topProducts} />
               </CardShell>
             </div>
 
-            <CardShell title="Quick Snapshot" subtitle="Car wash performance summary">
+            <CardShell title="Quick Snapshot" subtitle="Car Services performance summary">
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <MetricCard label="Total Orders" value={fmt(summary.total_orders)} icon={ClipboardList} accent="blue" />
                 <MetricCard label="Completed" value={fmt(summary.completed_orders)} icon={CheckCircle2} accent="green" />
@@ -812,16 +802,6 @@ const ReportsAnalytics = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              loadSupportData();
-              loadReport();
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-gray-200 bg-white text-gray-700 font-bold text-sm hover:bg-gray-50 transition-colors"
-          >
-            <RefreshCw size={14} />
-            Refresh
-          </button>
           <button
             onClick={handleExport}
             disabled={!report}

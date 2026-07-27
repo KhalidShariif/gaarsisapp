@@ -1,30 +1,29 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import api from '../utils/api';
+import SecureDocumentLink from '../components/SecureDocumentLink';
 import {
-  Store,
-  MapPin,
-  Star,
-  ChevronRight,
-  TrendingUp,
-  ShieldCheck,
-  Package,
-  Plus,
-  Download,
-  Search,
-  Trash2,
-  Edit2,
-  CheckCircle,
-  KeyRound,
-  X,
-  Lock
+  Store, MapPin, Star, ChevronRight, TrendingUp, ShieldCheck,
+  Package, Plus, Download, Search, Trash2, Edit2, CheckCircle,
+  KeyRound, Copy, LoaderCircle, X, Lock, Upload, FileText
 } from 'lucide-react';
 import { filterMockData } from '../utils/filterMockData';
 import { useToast, useConfirm, PageLoader, EmptyState, usePagination, Pagination } from '../components/ui';
 
-const getDocumentLink = (value) => {
-  if (!value) return null;
-  const fileName = value.split('/').pop() || 'Document';
-  return { href: value, fileName };
+const FieldError = ({ msg }) => (msg ? <p className="text-xs font-medium text-rose-500 mt-1">{msg}</p> : null);
+
+const getStatusStyle = (status) => {
+  switch (String(status).toLowerCase()) {
+    case 'verified':
+    case 'approved':
+    case 'active':
+      return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20';
+    case 'rejected':
+    case 'suspended':
+      return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20';
+    case 'pending':
+    default:
+      return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20';
+  }
 };
 
 const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) => (
@@ -38,9 +37,9 @@ const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) =>
         {React.createElement(Icon, { size: 20, className: 'text-white' })}
       </div>
     </div>
-    <div className={`flex items-center gap-1 text-[10px] font-bold text-success`}>
+    <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-500">
       <TrendingUp size={12} />
-      {trendValue} 
+      {trendValue}
       <span className="text-slate-500 font-normal ml-1">Live data</span>
     </div>
   </div>
@@ -49,143 +48,55 @@ const VendorStatCard = ({ title, value, icon: Icon, trendValue, colorClass }) =>
 const VendorsPage = () => {
   const toast = useToast();
   const confirm = useConfirm();
-  const [vendors, setVendors] = React.useState([]);
-  const [drivers, setDrivers] = React.useState([]);
-  const [loading, setLoading] = React.useState(true);
-  const [searchTerm, setSearchTerm] = React.useState('');
-  const [activeTab, setActiveTab] = React.useState('All Vendors');
-  const [selectedVendor, setSelectedVendor] = React.useState(null);
-  const [showModal, setShowModal] = React.useState(false);
-  const [showEditModal, setShowEditModal] = React.useState(false);
-  const [editingVendor, setEditingVendor] = React.useState(null);
-  const [previewDocument, setPreviewDocument] = React.useState(null);
-  const [previewLoading, setPreviewLoading] = React.useState(false);
 
-  const filteredVendors = React.useMemo(() => {
-    let filtered = vendors || [];
-    
-    // Search filter
-    if (searchTerm) {
-      filtered = filtered.filter(v => (v.display_name || v.business_name || v.name || '').toLowerCase().includes(searchTerm.toLowerCase()));
-    }
-    
-    // Tab filter
-    if (activeTab === 'Fuel Stations') {
-      filtered = filtered.filter(v => {
-        const typeStr = Array.isArray(v.business_types) ? v.business_types.join(' ') : (v.business_type || '');
-        return typeStr.toLowerCase().includes('petrol') || typeStr.toLowerCase().includes('gas') || typeStr.toLowerCase().includes('fuel');
-      });
-    } else if (activeTab === 'Shops & Retail') {
-      filtered = filtered.filter(v => {
-        const typeStr = Array.isArray(v.business_types) ? v.business_types.join(' ') : (v.business_type || '');
-        return !typeStr.toLowerCase().includes('petrol') && !typeStr.toLowerCase().includes('gas') && !typeStr.toLowerCase().includes('fuel') && typeStr.trim() !== '';
-      });
-    }
-    
-    return filtered;
-  }, [vendors, searchTerm, activeTab]);
+  const [vendors, setVendors] = useState([]);
+  const [drivers, setDrivers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [activeTab, setActiveTab] = useState('All Vendors');
+  const [selectedVendor, setSelectedVendor] = useState(null);
 
-  const selectedVendorDrivers = React.useMemo(() => {
-    if (!selectedVendor) return [];
-    return (drivers || []).filter((driver) => String(driver.vendor_id) === String(selectedVendor.id));
-  }, [drivers, selectedVendor]);
+  // Modals
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editingVendor, setEditingVendor] = useState(null);
+  const [passwordResult, setPasswordResult] = useState(null);
+  const [passwordCopied, setPasswordCopied] = useState(false);
+  const [resettingVendorId, setResettingVendorId] = useState(null);
+  const [submittingOnboard, setSubmittingOnboard] = useState(false);
 
-  const { pageItems, page, setPage, totalPages } = usePagination(filteredVendors, 10);
-
-  const [formData, setFormData] = React.useState({
+  // Full Vendor Onboarding Form State
+  const initialFormState = {
     business_name: '',
     contact_name: '',
+    username: '',
     email: '',
     phone: '',
-    username: '',
+    password: '',
+    auto_password: true,
     address: '',
     city: '',
     district: '',
     latitude: '',
     longitude: '',
-    business_types: [],
-    verification_status: 'pending'
-  });
-
-  const openDocumentPreview = async (value, label) => {
-    if (!value) return;
-    try {
-      setPreviewLoading(true);
-      const response = await api.get('/documents/preview', {
-        params: { path: value, vendorId: selectedVendor?.id },
-        responseType: 'blob',
-      });
-
-      const blobUrl = window.URL.createObjectURL(response.data);
-      const contentType = response.headers['content-type'] || '';
-      const isPdf = contentType.includes('application/pdf');
-      setPreviewDocument({
-        url: blobUrl,
-        fileName: label,
-        contentType,
-        isPdf,
-      });
-    } catch (error) {
-      console.error('Failed to preview document', error);
-      const message = error.response?.data?.message || 'Unable to preview document.';
-      toast.error(message);
-    } finally {
-      setPreviewLoading(false);
-    }
+    identity_document_type: 'nira',
+    nira_id_document: null,
+    passport_document: null,
+    government_patent_document: null,
+    logo_document: null,
+    business_types: ['Petrol Station'],
+    verification_status: 'pending',
+    admin_notes: '',
   };
 
-  const handleExport = () => {
-    if (vendors.length === 0) {
-      toast.info('No data to export.');
-      return;
-    }
-    const esc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const headers = ['ID', 'Business Name', 'Email', 'Address', 'Status', 'Rating'];
-    const csvRows = vendors.map(v => [
-      v.id,
-      v.display_name || v.business_name || v.name,
-      v.email,
-      v.address,
-      v.status,
-      v.rating
-    ].map(esc).join(','));
-    const csvContent = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vendors_export_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success(`Exported ${vendors.length} vendors.`);
-  };
-
-  const handleOnboard = async (e) => {
-    e.preventDefault();
-    if (formData.business_types.length === 0) {
-      toast.error('Please select at least one business type.');
-      return;
-    }
-    try {
-      await api.post('/admin/vendors', formData);
-      setShowModal(false);
-      setFormData({
-        business_name: '', contact_name: '', email: '', phone: '', username: '',
-        address: '', city: '', district: '', latitude: '', longitude: '', business_types: [], verification_status: 'pending'
-      });
-      fetchVendors();
-      toast.success('Vendor onboarded. Credentials sent via email.');
-    } catch (err) {
-      console.error('Failed to onboard vendor', err);
-      toast.error(err.response?.data?.message || 'Failed to onboard vendor.');
-    }
-  };
+  const [formData, setFormData] = useState(initialFormState);
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const fetchVendors = async () => {
     try {
       setLoading(true);
       const response = await api.get('/admin/vendors');
-      setVendors(filterMockData(response.data));
+      setVendors(filterMockData(response.data || []));
     } catch (err) {
       console.error('Failed to fetch vendors', err);
     } finally {
@@ -203,580 +114,303 @@ const VendorsPage = () => {
     }
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     fetchVendors();
     fetchDrivers();
   }, []);
 
-  const handleVerifyVendor = async (vendorId, newStatus) => {
-    const ok = await confirm({
-      title: newStatus === 'verified' ? 'Approve this vendor?' : 'Reject this vendor?',
-      message: newStatus === 'verified'
-        ? 'The vendor will be able to log in and start selling.'
-        : 'The vendor will be blocked from logging in.',
-      confirmLabel: newStatus === 'verified' ? 'Approve' : 'Reject',
-      danger: newStatus !== 'verified',
-    });
-    if (!ok) return;
-    try {
-      const response = await api.patch(`/admin/vendors/${vendorId}/verify`, { status: newStatus });
-      toast.success(response.data.message || 'Vendor status updated.');
-      setSelectedVendor(null);
-      fetchVendors();
-    } catch (err) {
-      console.error('Failed to update vendor status', err);
-      toast.error(err.response?.data?.message || 'Error updating status.');
+  const filteredVendors = useMemo(() => {
+    let filtered = vendors || [];
+    if (searchTerm) {
+      filtered = filtered.filter((v) =>
+        (v.display_name || v.business_name || v.name || '').toLowerCase().includes(searchTerm.toLowerCase())
+      );
     }
-  };
-
-  const handleViewVendor = async (vendorId) => {
-    try {
-      const response = await api.get(`/admin/vendors/${vendorId}`);
-      setSelectedVendor(response.data);
-    } catch (err) {
-      console.error('Failed to fetch vendor details', err);
-      toast.error(err.response?.data?.message || 'Failed to fetch vendor details.');
+    if (activeTab === 'Fuel Stations') {
+      filtered = filtered.filter((v) => {
+        const typeStr = Array.isArray(v.business_types) ? v.business_types.join(' ') : v.business_type || '';
+        return typeStr.toLowerCase().includes('petrol') || typeStr.toLowerCase().includes('gas') || typeStr.toLowerCase().includes('fuel');
+      });
+    } else if (activeTab === 'Shops & Retail') {
+      filtered = filtered.filter((v) => {
+        const typeStr = Array.isArray(v.business_types) ? v.business_types.join(' ') : v.business_type || '';
+        return !typeStr.toLowerCase().includes('petrol') && !typeStr.toLowerCase().includes('gas') && !typeStr.toLowerCase().includes('fuel') && typeStr.trim() !== '';
+      });
     }
+    return filtered;
+  }, [vendors, searchTerm, activeTab]);
+
+  const selectedVendorDrivers = useMemo(() => {
+    if (!selectedVendor) return [];
+    return (drivers || []).filter((driver) => String(driver.vendor_id) === String(selectedVendor.id));
+  }, [drivers, selectedVendor]);
+
+  const { pageItems, page, setPage, totalPages } = usePagination(filteredVendors, 10);
+
+  const handleExport = () => {
+    if (vendors.length === 0) {
+      toast?.info?.('No data to export.');
+      return;
+    }
+    const esc = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = ['ID', 'Business Name', 'Email', 'Address', 'Status', 'Rating'];
+    const csvRows = vendors.map((v) =>
+      [v.id, v.display_name || v.business_name || v.name, v.email, v.address, v.status, v.rating].map(esc).join(',')
+    );
+    const csvContent = [headers.join(','), ...csvRows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vendors_export_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast?.success?.(`Exported ${vendors.length} vendors.`);
   };
 
-  const handleEditVendor = (vendor) => {
-    setEditingVendor(vendor);
-    setFormData({
-      business_name: vendor.business_name || vendor.name || '',
-      contact_name: vendor.contact_name || '',
-      email: vendor.email,
-      phone: vendor.phone,
-      username: vendor.username || '',
-      password: '',
-      address: vendor.address || '',
-      city: vendor.city || '',
-      district: vendor.district || '',
-      latitude: vendor.latitude || '',
-      longitude: vendor.longitude || '',
-      business_types: vendor.business_types || [vendor.business_type].filter(Boolean),
-      verification_status: vendor.status
-    });
-    setShowEditModal(true);
-  };
-
-  const handleUpdateVendor = async (e) => {
+  // Full Vendor Registration Onboard Handler
+  const handleOnboard = async (e) => {
     e.preventDefault();
+    setFieldErrors({});
+
+    if (!formData.business_name.trim()) {
+      setFieldErrors((prev) => ({ ...prev, business_name: 'Business name is required.' }));
+      return;
+    }
+    if (!formData.contact_name.trim()) {
+      setFieldErrors((prev) => ({ ...prev, contact_name: 'Owner name is required.' }));
+      return;
+    }
+    if (!formData.email.trim()) {
+      setFieldErrors((prev) => ({ ...prev, email: 'Email address is required.' }));
+      return;
+    }
+    if (!formData.address.trim()) {
+      setFieldErrors((prev) => ({ ...prev, address: 'Location address is required.' }));
+      return;
+    }
+    if (formData.business_types.length === 0) {
+      toast?.error?.('Please select at least one business type.');
+      return;
+    }
+
+    setSubmittingOnboard(true);
+
     try {
-      await api.put(`/admin/vendors/${editingVendor.id}`, formData);
-      toast.success('Vendor profile updated.');
-      setShowEditModal(false);
+      const payload = new FormData();
+      payload.append('business_name', formData.business_name.trim());
+      payload.append('contact_name', formData.contact_name.trim());
+      payload.append('username', formData.username.trim() || formData.email.trim().split('@')[0]);
+      payload.append('email', formData.email.trim().toLowerCase());
+      payload.append('phone', formData.phone.trim());
+      payload.append('password', formData.password);
+      payload.append('auto_password', formData.auto_password ? 'true' : 'false');
+      payload.append('address', formData.address.trim());
+      payload.append('city', formData.city.trim());
+      payload.append('district', formData.district.trim());
+      payload.append('latitude', formData.latitude);
+      payload.append('longitude', formData.longitude);
+      payload.append('identity_document_type', formData.identity_document_type);
+      payload.append('verification_status', formData.verification_status);
+      payload.append('admin_notes', formData.admin_notes.trim());
+      payload.append('business_types', JSON.stringify(formData.business_types));
+
+      if (formData.nira_id_document) payload.append('nira_id_document', formData.nira_id_document);
+      if (formData.passport_document) payload.append('passport_document', formData.passport_document);
+      if (formData.government_patent_document) payload.append('government_patent_document', formData.government_patent_document);
+      if (formData.logo_document) payload.append('logo_document', formData.logo_document);
+
+      const response = await api.post('/admin/vendors', payload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      setShowModal(false);
+      const initPass = response.data?.initialPassword || formData.password;
+      setPasswordResult({
+        vendorName: formData.business_name,
+        username: formData.username || formData.email.split('@')[0],
+        email: formData.email,
+        password: initPass,
+      });
+
+      setFormData(initialFormState);
       fetchVendors();
+      toast?.success?.('Vendor registered successfully!');
     } catch (err) {
-      console.error('Update vendor error', err);
-      toast.error(err.response?.data?.message || 'Failed to update vendor.');
+      console.error('Failed to onboard vendor', err);
+      if (err.response?.data?.errors) {
+        setFieldErrors(err.response.data.errors);
+      }
+      toast?.error?.(err.response?.data?.message || 'Failed to register vendor.');
+    } finally {
+      setSubmittingOnboard(false);
+    }
+  };
+
+  const handleVerifyVendor = async (id, status) => {
+    try {
+      await api.patch(`/admin/vendors/${id}/verify`, { verification_status: status });
+      toast?.success?.(`Vendor status updated to ${status}.`);
+      fetchVendors();
+      if (selectedVendor && selectedVendor.id === id) {
+        setSelectedVendor((prev) => ({ ...prev, verification_status: status, status }));
+      }
+    } catch (err) {
+      toast?.error?.(err.response?.data?.message || 'Failed to update vendor status.');
+    }
+  };
+
+  const handleResetPassword = async (vendor) => {
+    setResettingVendorId(vendor.id);
+    try {
+      const res = await api.post(`/admin/vendors/${vendor.id}/reset-password`);
+      setPasswordResult({
+        vendorName: vendor.business_name || vendor.name,
+        username: vendor.username || vendor.email,
+        email: vendor.email,
+        password: res.data.temporaryPassword,
+      });
+      toast?.success?.('Temporary password generated.');
+    } catch (err) {
+      toast?.error?.(err.response?.data?.message || 'Failed to reset password.');
+    } finally {
+      setResettingVendorId(null);
+    }
+  };
+
+  const handleViewVendor = async (id) => {
+    try {
+      const res = await api.get(`/admin/vendors/${id}`);
+      setSelectedVendor(res.data);
+    } catch (err) {
+      toast?.error?.('Could not load vendor details.');
     }
   };
 
   const handleDeleteVendor = async (vendor) => {
     const ok = await confirm({
-      title: 'Delete this vendor?',
-      message: `${vendor.display_name || vendor.business_name || vendor.name || 'This vendor'} will be permanently removed. This cannot be undone.`,
-      confirmLabel: 'Delete',
-      danger: true,
+      title: 'Delete Vendor',
+      message: `Are you sure you want to delete "${vendor.business_name || vendor.name}"? This action cannot be undone.`,
     });
     if (!ok) return;
+
     try {
       await api.delete(`/admin/vendors/${vendor.id}`);
-      toast.success('Vendor deleted.');
+      toast?.success?.('Vendor deleted successfully.');
       fetchVendors();
     } catch (err) {
-      console.error('Delete vendor error', err);
-      toast.error(err.response?.data?.message || 'Failed to delete vendor.');
+      toast?.error?.(err.response?.data?.message || 'Failed to delete vendor.');
     }
   };
-
-  const handleResetPassword = async (vendor) => {
-    const ok = await confirm({
-      title: 'Reset vendor password?',
-      message: `A temporary password will be generated for ${vendor.display_name || vendor.business_name || vendor.name || 'this vendor'}.`,
-      confirmLabel: 'Reset Password',
-    });
-    if (!ok) return;
-    try {
-      const response = await api.post(`/admin/vendors/${vendor.id}/reset-password`);
-      const tempPassword = response.data?.temporaryPassword;
-      if (tempPassword) {
-        toast.success(`${response.data.message}\nTemporary password: ${tempPassword}`, 15000);
-      } else {
-        toast.success(response.data.message || 'Password reset email sent.');
-      }
-    } catch (err) {
-      console.error('Reset vendor password error', err);
-      toast.error(err.response?.data?.message || 'Failed to reset vendor password.');
-    }
-  };
-
-  const getStatusStyle = (status) => {
-    switch (status?.toLowerCase()) {
-      case 'verified': return 'text-success bg-success/10';
-      case 'pending': return 'text-warning bg-warning/10';
-      case 'suspended': return 'text-danger bg-danger/10';
-      case 'rejected': return 'text-danger bg-danger/10';
-      default: return 'text-slate-500 bg-slate-500/10';
-    }
-  };
-
-  if (loading) return <PageLoader label="Loading vendors..." />;
 
   return (
-    <div className="space-y-10">
-      {/* Onboard Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Onboard New Vendor</h3>
-              <form onSubmit={handleOnboard} className="space-y-5">
-                 <div className="grid grid-cols-2 gap-4">
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Business Name</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="e.g. SomGas Station"
-                        value={formData.business_name}
-                        onChange={e => setFormData({...formData, business_name: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Owner Name</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="Owner Name"
-                        value={formData.contact_name}
-                        onChange={e => setFormData({...formData, contact_name: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Username</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="vendor_user"
-                        value={formData.username}
-                        onChange={e => setFormData({...formData, username: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2 flex items-end">
-                     <p className="flex items-center gap-1.5 text-xs text-slate-500 pb-1"><Lock size={12} /> A secure password will be auto-generated and emailed.</p>
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Email</label>
-                      <input 
-                        required
-                        type="email"
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="contact@vendor.com"
-                        value={formData.email}
-                        onChange={e => setFormData({...formData, email: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Phone</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="+252..."
-                        value={formData.phone}
-                        onChange={e => setFormData({...formData, phone: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2 col-span-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Address</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="Main St, Mogadishu"
-                        value={formData.address}
-                        onChange={e => setFormData({...formData, address: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">City</label>
-                      <input 
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="City"
-                        value={formData.city}
-                        onChange={e => setFormData({...formData, city: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">District</label>
-                      <input 
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="District"
-                        value={formData.district}
-                        onChange={e => setFormData({...formData, district: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Latitude</label>
-                      <input 
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="Lat"
-                        value={formData.latitude}
-                        onChange={e => setFormData({...formData, latitude: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Longitude</label>
-                      <input 
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        placeholder="Lng"
-                        value={formData.longitude}
-                        onChange={e => setFormData({...formData, longitude: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Business Type</label>
-                      <div className="flex flex-col gap-2 p-3 bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl">
-                         {['Petrol Station', 'Gas Depot', 'Spare Parts Shop', 'Car Wash'].map(type => (
-                           <label key={type} className="flex items-center gap-2 text-sm text-slate-900 dark:text-white cursor-pointer">
-                             <input 
-                               type="checkbox"
-                               checked={formData.business_types.includes(type)}
-                               onChange={(e) => {
-                                 if (e.target.checked) {
-                                   setFormData({...formData, business_types: [...formData.business_types, type]});
-                                 } else {
-                                   setFormData({...formData, business_types: formData.business_types.filter(t => t !== type)});
-                                 }
-                               }}
-                               className="rounded border-slate-300 dark:border-slate-700 text-primary-600 focus:ring-primary-600 focus:ring-offset-slate-900 bg-slate-50 dark:bg-slate-900/50"
-                             />
-                             {type}
-                           </label>
-                         ))}
-                      </div>
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Status</label>
-                      <select
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.verification_status}
-                        onChange={e => setFormData({...formData, verification_status: e.target.value})}
-                      >
-                         <option value="pending">Pending</option>
-                         <option value="verified">Verified</option>
-                         <option value="suspended">Suspended</option>
-                      </select>
-                   </div>
-                 </div>
-                 <div className="flex justify-end gap-4 mt-8">
-                    <button 
-                      type="button"
-                      onClick={() => setShowModal(false)}
-                      className="px-8 py-3 text-slate-600 dark:text-slate-400 font-bold text-sm hover:text-slate-900 dark:text-white transition-colors"
-                    >
-                       Cancel
-                    </button>
-                    <button 
-                      type="submit"
-                      className="px-10 py-3 bg-primary-600 text-white font-bold rounded-2xl shadow-lg shadow-primary-600/20 hover:bg-primary-500 transition-all"
-                    >
-                       Start Onboarding
-                    </button>
-                 </div>
-              </form>
-           </div>
-        </div>
-      )}
-
-      {previewDocument && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[120] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">Document Preview</h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400">{previewDocument.fileName}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (previewDocument.url) window.URL.revokeObjectURL(previewDocument.url);
-                  setPreviewDocument(null);
-                }}
-                aria-label="Close preview"
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="p-4 h-[70vh] bg-slate-50 dark:bg-slate-950/60">
-              {previewDocument.isPdf ? (
-                <iframe src={previewDocument.url} title={previewDocument.fileName} className="w-full h-full rounded-xl" />
-              ) : (
-                <img src={previewDocument.url} alt={previewDocument.fileName} className="w-full h-full object-contain" />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Vendor Details Modal */}
-      {selectedVendor && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-start justify-center p-4 overflow-y-auto">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 lg:p-8 shadow-2xl relative">
-              <button onClick={() => setSelectedVendor(null)} aria-label="Close" className="absolute top-6 right-6 p-2 -m-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={18} /></button>
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Vendor Details</h3>
-              <div className="grid gap-4 md:grid-cols-2 text-sm text-slate-700 dark:text-slate-300">
-                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Business Name:</strong> <span className="text-slate-900 dark:text-white text-base">{selectedVendor.name || selectedVendor.business_name}</span></p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Owner Name:</strong> {selectedVendor.contact_name || selectedVendor.owner_name || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Vendor ID:</strong> {selectedVendor.id || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Email:</strong> {selectedVendor.email || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Phone:</strong> {selectedVendor.phone || 'N/A'}</p>
-                <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Address:</strong> {selectedVendor.address || 'N/A'}</p>
-                {selectedVendor.city ? (
-                  <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">City:</strong> {selectedVendor.city}</p>
-                ) : null}
-                {selectedVendor.district ? (
-                  <p><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">District:</strong> {selectedVendor.district}</p>
-                ) : null}
-                {selectedVendor.latitude != null && selectedVendor.longitude != null && String(selectedVendor.latitude).trim() !== '' && String(selectedVendor.longitude).trim() !== '' ? (
-                  <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Coordinates:</strong> {selectedVendor.latitude}, {selectedVendor.longitude}</p>
-                ) : null}
-                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Type:</strong> {selectedVendor.business_types && selectedVendor.business_types.length > 0 ? selectedVendor.business_types.join(', ') : (selectedVendor.business_type || 'N/A')}</p>
-                <p className="md:col-span-2"><strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Verification Status:</strong> <span className={`inline-flex px-2 py-1 rounded-full text-[10px] font-bold uppercase ${getStatusStyle(selectedVendor.verification_status || selectedVendor.status || 'pending')}`}>{selectedVendor.verification_status || selectedVendor.status || 'pending'}</span></p>
-                <div className="md:col-span-2">
-                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">NIRA ID Document:</strong>
-                  {getDocumentLink(selectedVendor.nira_id) ? (
-                    <button
-                      type="button"
-                      onClick={() => openDocumentPreview(selectedVendor.nira_id, getDocumentLink(selectedVendor.nira_id).fileName)}
-                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
-                    >
-                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.nira_id).fileName}`}
-                    </button>
-                  ) : (
-                    <span>N/A</span>
-                  )}
-                </div>
-                <div className="md:col-span-2">
-                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Government Patent Document:</strong>
-                  {getDocumentLink(selectedVendor.government_patent) ? (
-                    <button
-                      type="button"
-                      onClick={() => openDocumentPreview(selectedVendor.government_patent, getDocumentLink(selectedVendor.government_patent).fileName)}
-                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
-                    >
-                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.government_patent).fileName}`}
-                    </button>
-                  ) : (
-                    <span>N/A</span>
-                  )}
-                </div>
-                <div className="md:col-span-2">
-                  <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest block mb-1">Passport Document:</strong>
-                  {getDocumentLink(selectedVendor.passport_number) ? (
-                    <button
-                      type="button"
-                      onClick={() => openDocumentPreview(selectedVendor.passport_number, getDocumentLink(selectedVendor.passport_number).fileName)}
-                      className="inline-flex items-center gap-2 text-primary font-bold hover:underline"
-                    >
-                      {previewLoading ? 'Loading…' : `View ${getDocumentLink(selectedVendor.passport_number).fileName}`}
-                    </button>
-                  ) : (
-                    <span>N/A</span>
-                  )}
-                </div>
-                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyVendor(selectedVendor.id, 'verified')}
-                      className="w-full flex items-center justify-center gap-2 rounded-2xl bg-green-500/10 border border-green-500/30 px-4 py-3 text-sm font-bold text-green-700 dark:text-green-300 hover:bg-green-500/20 transition-colors"
-                    >
-                      <CheckCircle size={16} />
-                      Approve Vendor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyVendor(selectedVendor.id, 'rejected')}
-                      className="w-full flex items-center justify-center gap-2 rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm font-bold text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors"
-                    >
-                      Reject Vendor
-                    </button>
-                  </div>
-                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    The vendor can only log in after admin verification is set to verified.
-                  </p>
-                </div>
-                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => handleResetPassword(selectedVendor)}
-                    className="w-full flex items-center justify-center gap-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-sm font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors"
-                  >
-                    <KeyRound size={16} />
-                    Reset Vendor Password
-                  </button>
-                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    Admin will receive a temporary password to share with this vendor.
-                  </p>
-                </div>
-                <div className="md:col-span-2 pt-4 mt-4 border-t border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center justify-between mb-3">
-                    <strong className="text-slate-500 dark:text-slate-400 uppercase text-[10px] tracking-widest">Assigned Drivers</strong>
-                    <span className="px-2 py-1 rounded-full bg-primary-600/10 text-primary-600 dark:text-primary-400 text-[10px] font-bold">
-                      {selectedVendorDrivers.length}
-                    </span>
-                  </div>
-                  {selectedVendorDrivers.length === 0 ? (
-                    <p className="text-slate-500 dark:text-slate-400 text-sm">No drivers assigned to this vendor.</p>
-                  ) : (
-                    <div className="space-y-3 max-h-56 overflow-y-auto pr-1">
-                      {selectedVendorDrivers.map((driver) => (
-                        <div key={driver.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className="font-bold text-slate-900 dark:text-white">
-                                {driver.full_name || `${driver.first_name || ''} ${driver.last_name || ''}`.trim() || driver.username || 'Unnamed Driver'}
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400">
-                                {driver.phone || 'No phone'}{driver.email ? ` • ${driver.email}` : ''}
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                                {driver.vehicle_type || 'No vehicle'}{driver.plate_number ? ` • ${driver.plate_number}` : ''}
-                              </p>
-                            </div>
-                            <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase ${
-                              driver.is_online === 1
-                                ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                                : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                            }`}>
-                              {driver.is_online === 1 ? 'Online' : (driver.status || 'Offline')}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-           </div>
-        </div>
-      )}
-
+    <div className="space-y-8 animate-in fade-in duration-500">
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Vendors</h2>
-          <p className="text-slate-500 text-sm">Oversee partner fuel stations and retail shops.</p>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Vendors Management</h2>
+          <p className="text-slate-500 text-sm">Oversee partner fuel stations, gas depots, and retail shops.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={handleExport} className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-lg flex items-center gap-2 text-sm font-medium hover:bg-slate-50 transition-colors">
-            <Download size={16} /> Export
+          <button onClick={handleExport} className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl flex items-center gap-2 text-xs font-bold hover:bg-slate-50 transition-colors cursor-pointer">
+            <Download size={16} /> Export CSV
           </button>
-          <button onClick={() => setShowModal(true)} className="px-4 py-2 bg-primary-600 text-white rounded-lg flex items-center gap-2 text-sm font-bold hover:bg-primary-700 transition-colors">
-            <Plus size={16} /> Add Vendor
+          <button onClick={() => { setFieldErrors({}); setFormData(initialFormState); setShowModal(true); }} className="px-4 py-2 bg-primary-600 text-white rounded-xl flex items-center gap-2 text-xs font-bold hover:bg-primary-700 transition-colors cursor-pointer">
+            <Plus size={16} /> Add New Vendor
           </button>
         </div>
       </div>
 
-      {/* Stats Row */}
+      {/* KPI Stats Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <VendorStatCard title="Total Vendors" value={(vendors?.length || 0).toLocaleString()} icon={Store} trend="up" trendValue="Live" colorClass="bg-blue-600" />
-        <VendorStatCard title="Active Stations" value={(vendors?.filter(v => v.status === 'verified').length || 0).toString()} icon={TrendingUp} trend="up" trendValue="Verified" colorClass="bg-teal-600" />
-        <VendorStatCard title="Pending Verification" value={(vendors?.filter(v => v.status === 'pending').length || 0).toString()} icon={ShieldCheck} trend="up" trendValue="Requires action" colorClass="bg-amber-600" />
-        <VendorStatCard title="Total Orders" value={(vendors || []).reduce((sum, v) => sum + (parseInt(v.total_orders) || 0), 0).toString()} icon={Package} trend="up" trendValue="All vendors" colorClass="bg-indigo-600" />
+        <VendorStatCard title="Total Vendors" value={(vendors?.length || 0).toLocaleString()} icon={Store} trendValue="Live" colorClass="bg-blue-600" />
+        <VendorStatCard title="Active Stations" value={(vendors?.filter((v) => v.status === 'verified' || v.verification_status === 'verified').length || 0).toString()} icon={TrendingUp} trendValue="Verified" colorClass="bg-teal-600" />
+        <VendorStatCard title="Pending Verification" value={(vendors?.filter((v) => v.status === 'pending' || v.verification_status === 'pending').length || 0).toString()} icon={ShieldCheck} trendValue="Requires action" colorClass="bg-amber-600" />
+        <VendorStatCard title="Total Orders" value={(vendors || []).reduce((sum, v) => sum + (parseInt(v.total_orders) || 0), 0).toString()} icon={Package} trendValue="All vendors" colorClass="bg-indigo-600" />
       </div>
 
-      {/* List Container */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
+      {/* Vendors Table Container */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div className="flex gap-4">
             {['All Vendors', 'Fuel Stations', 'Shops & Retail'].map((tab) => (
-              <button 
-                key={tab} 
+              <button
+                key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`pb-2 text-xs font-bold uppercase tracking-wider transition-all relative ${activeTab === tab ? 'text-primary-600 border-b-2 border-primary-600' : 'text-slate-500 hover:text-slate-800'}`}
+                className={`pb-2 text-xs font-bold uppercase tracking-wider transition-all relative ${activeTab === tab ? 'text-primary-600 border-b-2 border-primary-600' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'}`}
               >
                 {tab}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-2">
-             <div className="relative">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input 
-                  type="text"
-                  placeholder="Search..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg py-1.5 pl-9 pr-4 text-xs focus:outline-primary-600 w-48"
-                />
-             </div>
+          <div className="relative w-56">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search vendors..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl py-1.5 pl-9 pr-4 text-xs font-semibold outline-none"
+            />
           </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
+          <table className="w-full text-left text-xs">
             <thead>
-              <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
-                <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Vendor</th>
-                <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Location</th>
-                <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status</th>
-                <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Rating</th>
-                <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Action</th>
+              <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                <th className="px-6 py-3">Vendor Business</th>
+                <th className="px-6 py-3">Location & District</th>
+                <th className="px-6 py-3">Verification Status</th>
+                <th className="px-6 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-semibold text-slate-700 dark:text-slate-300">
               {pageItems.length > 0 ? (
                 pageItems.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center text-primary-600 font-bold text-xs">
+                        <div className="w-9 h-9 rounded-xl bg-primary-600/10 text-primary-600 flex items-center justify-center font-extrabold text-sm">
                           {(v.display_name || v.business_name || v.name || 'V').substring(0, 1).toUpperCase()}
                         </div>
                         <div>
-                          <p className="font-bold text-slate-900 dark:text-white">{v.display_name || v.business_name || v.name || 'Unknown'}</p>
-                          <p className="text-[10px] text-slate-500">ID: {v.id}</p>
+                          <p className="font-extrabold text-slate-900 dark:text-white">{v.display_name || v.business_name || v.name || 'Unknown'}</p>
+                          <p className="text-[10px] text-slate-500">ID: #{v.id} • {v.email}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-slate-600 dark:text-slate-400">
-                      <div className="flex items-center gap-1">
-                        <MapPin size={12} />
-                        <span className="text-xs truncate max-w-[150px]">
-                          {[v.address, v.city, v.district].filter(Boolean).join(', ') || 'N/A'}
-                        </span>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-1.5">
+                        <MapPin size={14} className="text-slate-400" />
+                        <span className="truncate max-w-[200px]">{[v.address, v.city, v.district].filter(Boolean).join(', ') || 'N/A'}</span>
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase ${getStatusStyle(v.status || 'pending')}`}>
-                        {v.status || 'pending'}
+                      <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${getStatusStyle(v.verification_status || v.status || 'pending')}`}>
+                        {v.verification_status || v.status || 'pending'}
                       </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-1">
-                         <Star size={14} className="text-amber-500 fill-amber-500" />
-                         <span className="font-bold text-slate-900 dark:text-white">{v.rating || '0.0'}</span>
-                      </div>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => handleViewVendor(v.id)} className="p-2 text-slate-400 hover:text-primary-600" title="View Details">
-                          <ChevronRight size={14} />
+                        <button onClick={() => handleViewVendor(v.id)} className="p-2 text-slate-400 hover:text-primary-600 transition-colors cursor-pointer" title="View Details">
+                          <ChevronRight size={16} />
                         </button>
                         {v.verification_status !== 'verified' && (
-                          <button onClick={() => handleVerifyVendor(v.id, 'verified')} className="p-2 text-slate-400 hover:text-success" title="Verify Vendor">
-                            <CheckCircle size={14} />
+                          <button onClick={() => handleVerifyVendor(v.id, 'verified')} className="p-2 text-slate-400 hover:text-emerald-500 transition-colors cursor-pointer" title="Verify / Approve Vendor">
+                            <CheckCircle size={16} />
                           </button>
                         )}
-                        <button onClick={() => handleEditVendor(v)} className="p-2 text-slate-400 hover:text-primary-600" title="Edit Profile">
-                          <Edit2 size={14} />
+                        <button
+                          onClick={() => handleResetPassword(v)}
+                          disabled={resettingVendorId !== null}
+                          className="p-2 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer disabled:opacity-40"
+                          title="Reset Password"
+                        >
+                          {String(resettingVendorId) === String(v.id) ? <LoaderCircle size={16} className="animate-spin" /> : <KeyRound size={16} />}
                         </button>
-                        <button onClick={() => handleResetPassword(v)} className="p-2 text-slate-400 hover:text-amber-600" title="Reset Password">
-                          <KeyRound size={14} />
-                        </button>
-                        <button onClick={() => handleDeleteVendor(v)} className="p-2 text-slate-400 hover:text-red-600" title="Delete Vendor">
-                           <Trash2 size={14} />
+                        <button onClick={() => handleDeleteVendor(v)} className="p-2 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer" title="Delete Vendor">
+                          <Trash2 size={16} />
                         </button>
                       </div>
                     </td>
@@ -784,12 +418,8 @@ const VendorsPage = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="5">
-                    <EmptyState
-                      icon={Store}
-                      title="No vendors found"
-                      subtitle={searchTerm ? 'Try adjusting your search or filter.' : 'Onboard your first vendor to get started.'}
-                    />
+                  <td colSpan="4" className="py-12 text-center text-xs font-bold text-slate-400">
+                    No vendors found.
                   </td>
                 </tr>
               )}
@@ -799,91 +429,549 @@ const VendorsPage = () => {
 
         <Pagination page={page} totalPages={totalPages} total={filteredVendors.length} shown={pageItems.length} onChange={setPage} />
       </div>
-      {/* Edit Vendor Modal */}
-      {showEditModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[100] flex items-center justify-center p-4">
-           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-lg rounded-2xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-6">Update Vendor Profile</h3>
-              <form onSubmit={handleUpdateVendor} className="space-y-5">
-                 <div className="grid grid-cols-2 gap-4">
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Business Name</label>
-                      <input 
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.business_name}
-                        onChange={e => setFormData({...formData, business_name: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Email</label>
-                      <input 
-                        required
-                        type="email"
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.email}
-                        onChange={e => setFormData({...formData, email: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Phone</label>
+
+      {/* ── Full Vendor Registration Modal (Admin Onboarding) ── */}
+      {showModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-3xl rounded-3xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto space-y-6">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div>
+                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Store className="text-primary-600" size={22} /> Onboard New Vendor (Full Registration)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Complete official vendor onboarding using the system registration schema.
+                </p>
+              </div>
+              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-white font-bold text-sm">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleOnboard} className="space-y-6">
+              {/* Section 1: Business & Owner Details */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  1. Vendor & Owner Credentials
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Business Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="e.g. Mogadishu Fuel Hub"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.business_name}
+                      onChange={(e) => setFormData({ ...formData, business_name: e.target.value })}
+                    />
+                    <FieldError msg={fieldErrors.business_name} />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Owner Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="e.g. Ali Ahmed"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.contact_name}
+                      onChange={(e) => setFormData({ ...formData, contact_name: e.target.value })}
+                    />
+                    <FieldError msg={fieldErrors.contact_name} />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Email Address <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      required
+                      type="email"
+                      placeholder="owner@station.com"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.email}
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    />
+                    <FieldError msg={fieldErrors.email} />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Phone Number <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="+252613344556"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.phone}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    />
+                    <FieldError msg={fieldErrors.phone} />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Username (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="vendor_user"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.username}
+                      onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Password</label>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-primary-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formData.auto_password}
+                          onChange={(e) => setFormData({ ...formData, auto_password: e.target.checked })}
+                          className="rounded border-slate-300 text-primary-600 focus:ring-primary-600"
+                        />
+                        Auto-generate
+                      </label>
+                    </div>
+                    <input
+                      type="password"
+                      disabled={formData.auto_password}
+                      placeholder={formData.auto_password ? 'Auto-generated temporary password' : 'Type custom password'}
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white disabled:opacity-50"
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Location Details */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  2. Station & Location Address
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      Address / Location <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="Maka Al Mukarama Rd, Mogadishu"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.address}
+                      onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    />
+                    <FieldError msg={fieldErrors.address} />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">City</label>
+                    <input
+                      type="text"
+                      placeholder="Mogadishu"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.city}
+                      onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">District</label>
+                    <input
+                      type="text"
+                      placeholder="Hodan"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                      value={formData.district}
+                      onChange={(e) => setFormData({ ...formData, district: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Latitude</label>
                       <input
-                        required
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.phone}
-                        onChange={e => setFormData({...formData, phone: e.target.value})}
+                        type="text"
+                        placeholder="2.0469"
+                        className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                        value={formData.latitude}
+                        onChange={(e) => setFormData({ ...formData, latitude: e.target.value })}
                       />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Contact Name</label>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Longitude</label>
                       <input
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.contact_name}
-                        onChange={e => setFormData({...formData, contact_name: e.target.value})}
+                        type="text"
+                        placeholder="45.3182"
+                        className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                        value={formData.longitude}
+                        onChange={(e) => setFormData({ ...formData, longitude: e.target.value })}
                       />
-                   </div>
-                   <div className="space-y-2 col-span-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">Address</label>
-                      <input
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.address}
-                        onChange={e => setFormData({...formData, address: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">City</label>
-                      <input
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.city}
-                        onChange={e => setFormData({...formData, city: e.target.value})}
-                      />
-                   </div>
-                   <div className="space-y-2">
-                      <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">District</label>
-                      <input
-                        className="w-full bg-slate-100 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-700 rounded-2xl py-3 px-5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-600/20 focus:border-primary-600 transition-all"
-                        value={formData.district}
-                        onChange={e => setFormData({...formData, district: e.target.value})}
-                      />
-                   </div>
-                 </div>
-                 <div className="flex justify-end gap-4 mt-8">
-                    <button
-                      type="button"
-                      onClick={() => setShowEditModal(false)}
-                      className="px-6 py-2.5 text-slate-600 dark:text-slate-400 font-bold text-sm hover:text-slate-900 dark:hover:text-white transition-colors"
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 3: Document Uploads */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  3. Verification Documents & Logo
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Identity Doc Type</label>
+                    <select
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white mb-2"
+                      value={formData.identity_document_type}
+                      onChange={(e) => setFormData({ ...formData, identity_document_type: e.target.value })}
                     >
-                       Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-8 py-2.5 bg-primary-600 text-white font-bold rounded-xl shadow-sm hover:bg-primary-700 transition-all"
-                    >
-                       Update Vendor
-                    </button>
-                 </div>
-              </form>
-           </div>
+                      <option value="nira">NIRA ID Card</option>
+                      <option value="passport">Owner Passport</option>
+                    </select>
+
+                    <label className="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl cursor-pointer hover:border-primary-600">
+                      <Upload size={16} className="text-primary-600" />
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                        {formData.identity_document_type === 'nira'
+                          ? formData.nira_id_document?.name || 'Upload NIRA ID'
+                          : formData.passport_document?.name || 'Upload Passport'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files[0];
+                          if (formData.identity_document_type === 'nira') setFormData({ ...formData, nira_id_document: file });
+                          else setFormData({ ...formData, passport_document: file });
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Government Patent / License</label>
+                    <label className="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl cursor-pointer hover:border-primary-600 mt-7">
+                      <FileText size={16} className="text-primary-600" />
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                        {formData.government_patent_document?.name || 'Upload Patent / License (PDF/Image)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        className="hidden"
+                        onChange={(e) => setFormData({ ...formData, government_patent_document: e.target.files[0] })}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Vendor Logo (Optional)</label>
+                    <label className="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl cursor-pointer hover:border-primary-600">
+                      <Upload size={16} className="text-primary-600" />
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                        {formData.logo_document?.name || 'Upload Station Logo Image (PNG/JPG)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".png,.jpg,.jpeg"
+                        className="hidden"
+                        onChange={(e) => setFormData({ ...formData, logo_document: e.target.files[0] })}
+                      />
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 4: Business Modules & Admin Status */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  4. Business Modules & Verification Status
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Business Modules</label>
+                    <div className="space-y-2 bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                      {['Petrol Station', 'Gas Depot', 'Spare Parts Shop', 'Car Services'].map((type) => (
+                        <label key={type} className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={formData.business_types.includes(type)}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setFormData({ ...formData, business_types: [...formData.business_types, type] });
+                              } else {
+                                setFormData({ ...formData, business_types: formData.business_types.filter((t) => t !== type) });
+                              }
+                            }}
+                            className="rounded border-slate-300 text-primary-600 focus:ring-primary-600"
+                          />
+                          {type}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Initial Status</label>
+                      <select
+                        className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold outline-none text-slate-900 dark:text-white"
+                        value={formData.verification_status}
+                        onChange={(e) => setFormData({ ...formData, verification_status: e.target.value })}
+                      >
+                        <option value="pending">Pending Admin Review</option>
+                        <option value="verified">Approved & Active Immediately</option>
+                        <option value="rejected">Suspended</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">Admin Notes (Optional)</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Internal notes regarding vendor setup..."
+                        className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold outline-none text-slate-900 dark:text-white"
+                        value={formData.admin_notes}
+                        onChange={(e) => setFormData({ ...formData, admin_notes: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Buttons */}
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-5 py-2.5 text-slate-600 dark:text-slate-400 font-bold text-xs hover:text-slate-900 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingOnboard}
+                  className="px-6 py-2.5 bg-primary-600 text-white font-bold text-xs rounded-xl shadow-md hover:bg-primary-700 transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {submittingOnboard ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle size={16} />}
+                  Complete Vendor Onboarding
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── One-Time Credentials Modal ── */}
+      {passwordResult && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[110] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 bg-emerald-500/10 text-emerald-500 rounded-full flex items-center justify-center mx-auto">
+              <KeyRound size={24} />
+            </div>
+
+            <div>
+              <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">Vendor Credentials Created</h3>
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">
+                Share these temporary credentials with <strong>{passwordResult.vendorName}</strong>.
+              </p>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 text-left space-y-2 text-xs">
+              <p><strong className="text-slate-400">Username:</strong> {passwordResult.username}</p>
+              <p><strong className="text-slate-400">Email:</strong> {passwordResult.email}</p>
+              <p><strong className="text-slate-400">Password:</strong> <code className="bg-emerald-500/10 text-emerald-600 px-2 py-0.5 rounded font-mono font-bold">{passwordResult.password}</code></p>
+            </div>
+
+            <div className="flex justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    `Vendor Login Credentials:\nUsername: ${passwordResult.username}\nEmail: ${passwordResult.email}\nPassword: ${passwordResult.password}`
+                  );
+                  setPasswordCopied(true);
+                  setTimeout(() => setPasswordCopied(false), 2000);
+                }}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy size={14} /> {passwordCopied ? 'Copied to Clipboard!' : 'Copy Credentials'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPasswordResult(null)}
+                className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Vendor Details Modal ── */}
+      {selectedVendor && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto space-y-6">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center font-extrabold text-xl">
+                  {(selectedVendor.display_name || selectedVendor.business_name || selectedVendor.name || 'V').substring(0, 1).toUpperCase()}
+                </div>
+                <div>
+                  <h3 className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    {selectedVendor.display_name || selectedVendor.business_name || selectedVendor.name || 'Unknown Vendor'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Vendor ID: #{selectedVendor.id} • {selectedVendor.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedVendor(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-white font-bold text-sm p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Section 1: Business Profile */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  Business Profile
+                </h4>
+                <div className="space-y-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Owner Name</span>{selectedVendor.contact_name || 'N/A'}</p>
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Username</span>{selectedVendor.username || 'N/A'}</p>
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Phone Number</span>{selectedVendor.phone || 'N/A'}</p>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Verification Status</span>
+                    <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${getStatusStyle(selectedVendor.verification_status || selectedVendor.status || 'pending')}`}>
+                      {selectedVendor.verification_status || selectedVendor.status || 'pending'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Business Modules</span>
+                    <div className="flex flex-wrap gap-1">
+                      {(() => {
+                        const types = Array.isArray(selectedVendor.business_types)
+                          ? selectedVendor.business_types
+                          : typeof selectedVendor.business_types === 'string'
+                          ? (() => {
+                              try {
+                                return JSON.parse(selectedVendor.business_types);
+                              } catch {
+                                return selectedVendor.business_types.split(',').map((s) => s.trim()).filter(Boolean);
+                              }
+                            })()
+                          : selectedVendor.business_type
+                          ? [selectedVendor.business_type]
+                          : [];
+                        return types.length > 0 ? (
+                          types.map((type) => (
+                            <span key={type} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded text-[10px] font-bold">
+                              {type}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-slate-400">None</span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Location */}
+              <div className="space-y-4">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                  Location & Address
+                </h4>
+                <div className="space-y-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Address</span>{selectedVendor.address || 'N/A'}</p>
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">City</span>{selectedVendor.city || 'N/A'}</p>
+                  <p><span className="text-slate-400 block text-[10px] uppercase font-bold">District</span>{selectedVendor.district || 'N/A'}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Latitude</span>{selectedVendor.latitude || 'N/A'}</p>
+                    <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Longitude</span>{selectedVendor.longitude || 'N/A'}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 3: Verification Documents */}
+            <div className="space-y-4">
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                Verification Documents
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-2xl border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold mb-2">
+                    Identity Document ({selectedVendor.identity_document_type || 'NIRA ID'})
+                  </span>
+                  <SecureDocumentLink 
+                    path={selectedVendor.nira_id || selectedVendor.passport_number} 
+                    vendorId={selectedVendor.id}
+                    label="Identity Document"
+                  />
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-2xl border border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold mb-2">Government Patent / License</span>
+                  <SecureDocumentLink 
+                    path={selectedVendor.government_patent} 
+                    vendorId={selectedVendor.id}
+                    label="Government Patent"
+                  />
+                </div>
+                {selectedVendor.logo_url && (
+                  <div className="bg-slate-50 dark:bg-slate-800/40 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 sm:col-span-2">
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold mb-2">Vendor Logo</span>
+                    <SecureDocumentLink 
+                      path={selectedVendor.logo_url} 
+                      vendorId={selectedVendor.id}
+                      label="Logo Link"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section 4: Internal Admin Notes */}
+            <div className="space-y-3">
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-1">
+                Internal Admin Notes
+              </h4>
+              <div className="bg-amber-500/5 dark:bg-amber-500/10 p-4 rounded-2xl border border-amber-500/20 text-xs font-medium text-slate-700 dark:text-slate-300">
+                {selectedVendor.admin_notes || 'No admin notes provided.'}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedVendor(null)}
+                className="px-5 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              >
+                Close Details
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

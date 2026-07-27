@@ -130,7 +130,7 @@ const WorkerJobDetail = () => {
         <div className="rounded-2xl bg-white p-4 shadow-sm shadow-slate-200/70">
           <p className="mb-2 text-[13px] font-bold text-slate-900">Service</p>
           <div className="flex items-center gap-2 text-[14px] font-semibold text-slate-800">
-            <Wrench size={16} className="text-blue-500" /> {job.service_name || 'Car Wash'}
+            <Wrench size={16} className="text-blue-500" /> {job.service_name || 'Car Service'}
           </div>
           {Array.isArray(job.addons) && job.addons.length > 0 ? (
             <div className="mt-3">

@@ -215,13 +215,6 @@ const CustomerReviews = () => {
           </div>
           <div className="flex gap-2">
             <button
-              onClick={fetchReviews}
-              className="flex items-center gap-2 text-sm font-semibold text-on-surface px-4 py-2 border border-outline-variant/20 rounded-lg hover:bg-surface-container-low transition-all bg-white shadow-sm"
-            >
-              <span className="material-symbols-outlined text-lg" data-icon="refresh">refresh</span>
-              Refresh
-            </button>
-            <button
               onClick={handleExport}
               className="flex items-center gap-2 text-sm font-semibold text-primary px-4 py-2 border border-primary/20 rounded-lg hover:bg-primary/5 transition-all bg-white shadow-sm"
             >

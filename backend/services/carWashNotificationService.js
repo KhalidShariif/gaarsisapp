@@ -24,7 +24,7 @@ const STATUS_NOTIFICATIONS = {
   },
   completed: {
     title: 'Car wash completed',
-    message: 'Your Car Wash service has been completed.',
+    message: 'Your Car service has been completed.',
     type: 'car_wash_booking_completed',
   },
   cancelled: {

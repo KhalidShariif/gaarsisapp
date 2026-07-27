@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/customer_notification_service.dart';
 import '../widgets/ai_guide_assistant.dart';
+import '../../../../shared/widgets/customer_bottom_nav.dart';
 
 class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({super.key});
@@ -462,6 +463,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
                       borderColor: borderColor,
+                      unreadNotifications: unreadNotifications,
                     ),
                     _buildPromoBanner(context),
                     _buildOffersSection(
@@ -560,12 +562,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: _buildBottomNav(
-        context,
-        bgColor: bgColor,
-        borderColor: borderColor,
-        textSecondary: textSecondary,
-        unreadCount: unreadNotifications,
+      bottomNavigationBar: const CustomerBottomNav(
+        currentTab: CustomerNavTab.home,
       ),
       floatingActionButton: const AiGuideAssistant(contextPage: 'home'),
     );
@@ -578,6 +576,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     required Color textPrimary,
     required Color textSecondary,
     required Color borderColor,
+    required int unreadNotifications,
   }) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
@@ -651,27 +650,50 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 ),
               ),
               GestureDetector(
-                onTap: () => Navigator.pushNamed(context, AppRoutes.profile),
+                onTap: () => Navigator.pushNamed(context, AppRoutes.notifications),
                 child: Container(
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
                     color: surfaceColor.withOpacity(0.8),
                     shape: BoxShape.circle,
-                    image: _photoUrl != null
-                        ? DecorationImage(
-                            image: NetworkImage(_photoUrl!),
-                            fit: BoxFit.cover,
-                          )
-                        : null,
                   ),
-                  child: _photoUrl == null
-                      ? const Icon(
-                          Icons.person,
-                          color: AppColors.primary,
-                          size: 28,
-                        )
-                      : null,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        Icons.notifications_outlined,
+                        color: textPrimary,
+                        size: 24,
+                      ),
+                      if (unreadNotifications > 0)
+                        Positioned(
+                          right: 2,
+                          top: 2,
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: 18,
+                              minHeight: 18,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.error,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              unreadNotifications > 99 ? '99+' : '$unreadNotifications',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1690,7 +1712,8 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           } else {
             route = AppRoutes.selectStation;
           }
-          return GestureDetector(
+          return _ZoomOutCategoryCard(
+            key: ValueKey('cat_${category['id']}'),
             onTap: () => Navigator.pushNamed(
               context,
               route,
@@ -1701,6 +1724,13 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 color: surfaceColor,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: borderColor),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.04),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1736,7 +1766,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                           category['description']?.toString().trim().isNotEmpty == true
                               ? category['description'].toString()
                               : _isCarWashCategory(name)
-                                  ? 'Book a professional car wash service'
+                                  ? 'Book a professional car service'
                                   : 'Select to view options',
                           style: TextStyle(color: textSecondary, fontSize: 12),
                           maxLines: 2,
@@ -1758,7 +1788,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   /// "carwash"). Used for both routing and card artwork.
   bool _isCarWashCategory(String name) {
     final n = name.toLowerCase();
-    return n.contains('wash') || n.contains('car service') || n.contains('carwash');
+    return n.contains('wash') || n.contains('service') || n.contains('carwash');
   }
 
   /// Card artwork for a service category.
@@ -1794,17 +1824,18 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
 
   Widget _serviceAssetImage(String categoryName, Color borderColor) {
     String? assetPath;
+    final catName = categoryName.toLowerCase();
     if (_isCarWashCategory(categoryName)) {
-      assetPath = 'assets/images/car_wash.png';
-    } else if (categoryName.contains('gas') ||
-        categoryName.contains('cylinder')) {
+      assetPath = 'assets/images/car_service.png';
+    } else if (catName.contains('gas') ||
+        catName.contains('cylinder')) {
       assetPath = 'assets/images/gas.png';
-    } else if (categoryName.contains('spare') ||
-        categoryName.contains('part')) {
+    } else if (catName.contains('spare') ||
+        catName.contains('part')) {
       assetPath = 'assets/images/spare_parts.png';
-    } else if (categoryName.contains('fuel') ||
-        categoryName.contains('petrol') ||
-        categoryName.contains('diesel')) {
+    } else if (catName.contains('fuel') ||
+        catName.contains('petrol') ||
+        catName.contains('diesel')) {
       assetPath = 'assets/images/diesel.png';
     }
 
@@ -2004,12 +2035,11 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           ),
           _buildNavItem(
             context,
-            Icons.notifications,
-            'Alerts',
+            Icons.local_gas_station,
+            'Stations',
             false,
-            badgeCount: unreadCount,
             textSecondary: textSecondary,
-            route: AppRoutes.notifications,
+            route: AppRoutes.selectStation,
           ),
           _buildNavItem(
             context,
@@ -2033,60 +2063,110 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     required Color textSecondary,
     String? route,
   }) {
+    final activeColor = AppColors.primary;
+    final inactiveColor = textSecondary;
+
     return GestureDetector(
       onTap: () {
         if (route != null && !isSelected) {
           Navigator.pushNamed(context, route);
         }
       },
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Icon(
-                icon,
-                color: isSelected ? AppColors.primary : textSecondary,
-                size: 26,
-              ),
-              if (badgeCount > 0)
-                Positioned(
-                  right: -8,
-                  top: -8,
-                  child: Container(
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.red,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      badgeCount > 99 ? '99+' : badgeCount.toString(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutBack,
+        transform: Matrix4.translationValues(0, isSelected ? -5 : 0, 0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                // Circular Blue Background Container with Bounce & Soft Shadow
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutBack,
+                  width: isSelected ? 44 : 32,
+                  height: isSelected ? 44 : 32,
+                  decoration: BoxDecoration(
+                    color: isSelected ? activeColor : Colors.transparent,
+                    shape: BoxShape.circle,
+                    boxShadow: isSelected
+                        ? [
+                            BoxShadow(
+                              color: activeColor.withOpacity(0.35),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ]
+                        : [],
+                  ),
+                ),
+                // Icon
+                AnimatedScale(
+                  scale: isSelected ? 1.05 : 0.95,
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutBack,
+                  child: Icon(
+                    icon,
+                    color: isSelected ? Colors.white : inactiveColor,
+                    size: 24,
+                  ),
+                ),
+                // Badge
+                if (badgeCount > 0)
+                  Positioned(
+                    right: isSelected ? -4 : -6,
+                    top: isSelected ? -4 : -6,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0.5, end: 1.0),
+                      duration: const Duration(milliseconds: 350),
+                      curve: Curves.elasticOut,
+                      builder: (context, scale, child) {
+                        return Transform.scale(
+                          scale: scale,
+                          child: child,
+                        );
+                      },
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minWidth: 18,
+                          minHeight: 18,
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 5),
+                        decoration: BoxDecoration(
+                          color: AppColors.error,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          badgeCount > 99 ? '99+' : badgeCount.toString(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? AppColors.primary : textSecondary,
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: 3),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutBack,
+              style: TextStyle(
+                color: isSelected ? activeColor : inactiveColor,
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+              ),
+              child: Text(label),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2111,6 +2191,96 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       errorBuilder: (context, error, stackTrace) {
         return Icon(fallbackIcon, color: AppColors.primary, size: size * 0.5);
       },
+    );
+  }
+}
+
+bool _hasCategoryEntrancePlayed = false;
+
+class _ZoomOutCategoryCard extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+
+  const _ZoomOutCategoryCard({
+    super.key,
+    required this.child,
+    required this.onTap,
+  });
+
+  @override
+  State<_ZoomOutCategoryCard> createState() => _ZoomOutCategoryCardState();
+}
+
+class _ZoomOutCategoryCardState extends State<_ZoomOutCategoryCard>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _zoomOutAnimation;
+  bool _isPressed = false;
+  bool _isHovered = false;
+  late bool _shouldPlayEntrance;
+
+  @override
+  void initState() {
+    super.initState();
+    _shouldPlayEntrance = !_hasCategoryEntrancePlayed;
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+
+    if (_shouldPlayEntrance) {
+      _zoomOutAnimation = Tween<double>(begin: 1.06, end: 1.0).animate(
+        CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+      );
+      _controller.forward().then((_) {
+        _hasCategoryEntrancePlayed = true;
+      });
+    } else {
+      _zoomOutAnimation = const AlwaysStoppedAnimation(1.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    double userScale = _isPressed
+        ? 0.96
+        : _isHovered
+            ? 1.02
+            : 1.0;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _isPressed = true),
+        onTapUp: (_) => setState(() => _isPressed = false),
+        onTapCancel: () => setState(() => _isPressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: userScale,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          child: _shouldPlayEntrance
+              ? AnimatedBuilder(
+                  animation: _zoomOutAnimation,
+                  builder: (context, child) {
+                    return Transform.scale(
+                      scale: _zoomOutAnimation.value,
+                      child: child,
+                    );
+                  },
+                  child: widget.child,
+                )
+              : widget.child,
+        ),
+      ),
     );
   }
 }

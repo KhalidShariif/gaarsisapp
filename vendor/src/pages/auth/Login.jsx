@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Lock, AtSign, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff, User } from 'lucide-react';
+import { Lock, Mail, ShieldCheck, ArrowRight, AlertTriangle, X, Eye, EyeOff } from 'lucide-react';
 import api from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 import { roleHome } from '../../utils/auth';
 import BrandLogo from '../../components/shared/BrandLogo';
+import CarouselAnimation from '../../components/auth/CarouselAnimation';
 
 const Login = () => {
   const navigate = useNavigate();
@@ -96,141 +97,133 @@ const Login = () => {
   const popupMessage = pendingPopup || error;
 
   return (
-    <div className="min-h-screen bg-surface-container font-body flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-[440px]">
-        <div className="bg-surface-container-lowest rounded-3xl p-8 md:p-12 shadow-2xl shadow-black/5 relative overflow-hidden border border-outline-variant/10">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full -mr-16 -mt-16 blur-3xl"></div>
+    <div className="min-h-screen w-full flex flex-col md:flex-row font-body overflow-hidden" style={{ backgroundColor: '#F8FAFC' }}>
+      {/* Left side (55%) - Vector illustration carousel */}
+      <div className="hidden md:flex md:w-[55%] bg-white h-screen">
+        <CarouselAnimation />
+      </div>
 
-          {/* Brand logo — top centre of the login card */}
-          <BrandLogo size="lg" className="relative z-10 mb-8" />
+      {/* Right side (45%) - Clean login form */}
+      <div className="w-full md:w-[45%] flex items-center justify-center p-6 md:p-12 min-h-screen md:min-h-0 relative" style={{ backgroundColor: '#F8FAFC' }}>
+        <div className="w-full max-w-[440px] relative z-10">
+          <div className="bg-white rounded-3xl p-8 md:p-10 shadow-2xl shadow-black/5 border border-slate-100 relative overflow-hidden">
+            {/* Soft decorative background spot */}
+            <div className="absolute top-0 right-0 w-32 h-32 bg-[#2563EB]/5 rounded-full -mr-16 -mt-16 blur-3xl"></div>
 
-          <header className="mb-8 relative z-10 text-center flex flex-col items-center">
-            
-          
-            <p className="text-on-surface-variant font-medium text-sm">
-              Sign in to your workspace. Vendors and admins use their email.
-              Car wash workers may use their username.
-            </p>
-          </header>
-
-          {/* Role selector — only appears here on the login page */}
-
-          <form onSubmit={handleLogin} className="space-y-6 relative z-10">
-            <div className="space-y-2">
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1" htmlFor="email">
-                Email or Username
-              </label>
-              <div className="relative group">
-                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-on-surface-variant">
-                  <AtSign size={20} aria-hidden="true" />
-                </div>
-                <input
-                  className="block w-full pl-12 pr-4 py-3.5 bg-surface-container-low border border-outline-variant/10 rounded-2xl text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium"
-                  id="email"
-                  autoComplete="username"
-                  placeholder="name@company.com or username"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  type="text"
-                />
-              </div>
+            {/* Title / Greetings */}
+            <div className="text-center mb-6">
+              <h2 className="font-headline text-3xl font-extrabold text-slate-800">Gaarsiis</h2>
+              <p className="text-sm font-medium text-slate-400 mt-1">Sign In to Get Started</p>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between px-1">
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant" htmlFor="password">
-                  Password
+            <form onSubmit={handleLogin} className="space-y-5 relative z-10">
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 px-1" htmlFor="email">
+                  Email Address
                 </label>
-                <button
-                  type="button"
-                  onClick={() => { setResetEmail(email); setResetMessage(''); setShowReset(true); }}
-                  className="text-[10px] font-bold text-primary hover:underline"
-                >
-                  Vendor forgot password?
-                </button>
-              </div>
-              <div className="relative group">
-                <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-on-surface-variant">
-                  <Lock size={20} aria-hidden="true" />
+                <div className="relative group">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400 group-focus-within:text-[#2563EB] transition-colors">
+                    <Mail size={18} aria-hidden="true" />
+                  </div>
+                  <input
+                    className="block w-full pl-11 pr-4 py-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/10 focus:border-[#2563EB] transition-all font-medium text-sm"
+                    id="email"
+                    autoComplete="username"
+                    placeholder="email@address.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    type="text"
+                  />
                 </div>
-                <input
-                  className="block w-full pl-12 pr-12 py-3.5 bg-surface-container-low border border-outline-variant/10 rounded-2xl text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium"
-                  id="password"
-                  placeholder="********"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  type={showPassword ? 'text' : 'password'}
-                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between px-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400" htmlFor="password">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => { setResetEmail(email); setResetMessage(''); setShowReset(true); }}
+                    className="text-[10px] font-bold text-[#2563EB] hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <div className="relative group">
+                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400 group-focus-within:text-[#2563EB] transition-colors">
+                    <Lock size={18} aria-hidden="true" />
+                  </div>
+                  <input
+                    className="block w-full pl-11 pr-11 py-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/10 focus:border-[#2563EB] transition-all font-medium text-sm"
+                    id="password"
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    type={showPassword ? 'text' : 'password'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2">
                 <button
-                  type="button"
-                  onClick={() => setShowPassword((s) => !s)}
-                  className="absolute inset-y-0 right-0 pr-4 flex items-center text-on-surface-variant hover:text-on-surface"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  disabled={loading}
+                  className="w-full flex justify-center items-center gap-2 py-3.5 px-4 rounded-2xl shadow-lg shadow-[#2563EB]/25 text-sm font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-all active:scale-[0.98] disabled:opacity-50"
+                  type="submit"
                 >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  {loading ? 'Signing in...' : 'Login'}
+                  <ArrowRight size={16} aria-hidden="true" />
                 </button>
               </div>
-            </div>
 
-            <div className="pt-2">
-              <button
-                disabled={loading}
-                className="w-full flex justify-center items-center gap-2 py-4 px-4 rounded-2xl shadow-lg shadow-primary/20 text-sm font-bold text-on-primary bg-primary hover:bg-primary-dim transition-all active:scale-[0.98] disabled:opacity-50"
-                type="submit"
-              >
-                {loading ? 'Signing in...' : 'Sign in'}
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-primary/15 bg-primary/5 px-4 py-4 text-center">
-              <p className="text-sm font-medium text-on-surface-variant">
-                New vendor?{' '}
-                <Link to="/register" className="font-bold text-primary hover:underline">
-                  Register now
-                </Link>
-              </p>
-              <p className="mt-1 text-xs font-medium text-on-surface-variant/80">
-                Create your vendor account and wait for admin approval.
-              </p>
-            </div>
-          </form>
-
-          <footer className="mt-8 pt-6 border-t border-outline-variant/10 text-center relative z-10">
-            <p className="text-xs font-bold text-on-surface-variant uppercase tracking-widest">
-              Secured Enterprise Access
-            </p>
-          </footer>
+              <div className="rounded-2xl border border-slate-100 bg-[#F8FAFC] px-4 py-3.5 text-center">
+                <p className="text-xs font-semibold text-slate-500">
+                  New vendor?{' '}
+                  <Link to="/register" className="font-bold text-[#2563EB] hover:underline">
+                    Register now
+                  </Link>
+                </p>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
 
       {(error || pendingPopup) && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-surface-container-lowest shadow-2xl overflow-hidden">
+          <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-white shadow-2xl overflow-hidden">
             <div className="flex items-start gap-4 p-6">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
                 <AlertTriangle size={24} aria-hidden="true" />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-lg font-bold text-on-surface">{popupTitle}</p>
-                <p className="mt-2 text-sm leading-relaxed text-on-surface-variant font-medium">{popupMessage}</p>
+                <p className="text-lg font-bold text-slate-900">{popupTitle}</p>
+                <p className="mt-2 text-sm leading-relaxed text-slate-500 font-medium">{popupMessage}</p>
               </div>
               <button
                 type="button"
                 onClick={() => { setError(''); setPendingPopup(''); }}
-                className="rounded-full p-1 text-on-surface-variant hover:bg-surface-container-high"
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
                 aria-label="Close popup"
               >
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
-            <div className="border-t border-outline-variant/10 bg-surface-container-low px-6 py-4 flex justify-end">
+            <div className="border-t border-slate-100 bg-slate-50 px-6 py-4 flex justify-end">
               <button
                 type="button"
                 onClick={() => { setError(''); setPendingPopup(''); }}
-                className="rounded-2xl bg-primary px-5 py-2.5 text-sm font-bold text-on-primary hover:bg-primary-dim transition-colors"
+                className="rounded-2xl bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1D4ED8] transition-colors"
               >
                 OK
               </button>
@@ -241,20 +234,20 @@ const Login = () => {
 
       {showReset && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-surface-container-lowest border border-outline-variant/20 shadow-2xl p-8">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-100 shadow-2xl p-8">
             <BrandLogo size="md" className="mb-6" />
-            <h2 className="font-headline text-2xl font-bold text-on-surface mb-2 text-center">Reset Vendor Password</h2>
-            <p className="text-sm text-on-surface-variant mb-6 text-center">
+            <h2 className="font-headline text-2xl font-bold text-slate-900 mb-2 text-center">Reset Vendor Password</h2>
+            <p className="text-sm text-slate-500 mb-6 text-center">
               Enter your vendor email. A temporary password will be sent to that email address.
             </p>
             <form onSubmit={handleForgotPassword} className="space-y-4">
               <div className="space-y-2">
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant px-1" htmlFor="reset-email">
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 px-1" htmlFor="reset-email">
                   Vendor Email
                 </label>
                 <input
                   id="reset-email"
-                  className="block w-full px-4 py-3.5 bg-surface-container-low border border-outline-variant/10 rounded-2xl text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all font-medium"
+                  className="block w-full px-4 py-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/10 focus:border-[#2563EB] transition-all font-medium text-sm"
                   type="email"
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
@@ -263,20 +256,20 @@ const Login = () => {
                 />
               </div>
               {resetMessage && (
-                <p className="text-xs font-bold text-primary bg-primary/10 rounded-2xl px-4 py-3">{resetMessage}</p>
+                <p className="text-xs font-bold text-[#2563EB] bg-[#2563EB]/10 rounded-2xl px-4 py-3">{resetMessage}</p>
               )}
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowReset(false)}
-                  className="px-5 py-3 rounded-2xl text-sm font-bold text-on-surface-variant hover:text-on-surface"
+                  className="px-5 py-3 rounded-2xl text-sm font-bold text-slate-500 hover:text-slate-800"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={resetLoading}
-                  className="px-6 py-3 rounded-2xl text-sm font-bold text-on-primary bg-primary hover:bg-primary-dim disabled:opacity-50"
+                  className="px-6 py-3 rounded-2xl text-sm font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50"
                 >
                   {resetLoading ? 'Sending...' : 'Send Reset'}
                 </button>
@@ -290,3 +283,4 @@ const Login = () => {
 };
 
 export default Login;
+

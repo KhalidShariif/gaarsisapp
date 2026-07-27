@@ -1,5 +1,5 @@
 const DEFAULT_API_URL = 'https://api.waafipay.net/asm';
-const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_TIMEOUT_MS = 8000;
 
 function getWaafiApiUrl() {
   return String(process.env.HURMOOD_API_URL || '').trim() || DEFAULT_API_URL;

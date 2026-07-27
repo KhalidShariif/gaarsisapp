@@ -1,117 +1,110 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import {
   FileBarChart, Calendar, Layers, Download, Printer, FileSpreadsheet, FileText,
-  Loader2, Search, ChevronLeft, ChevronRight, ArrowUpDown, Inbox, Building2, PlayCircle,
+  Loader2, Search, ArrowUpDown, Building2, PlayCircle, ShieldCheck, CheckCircle2,
+  TrendingUp, Package, Users, Truck, ShoppingCart, DollarSign, Wrench, AlertTriangle, Star
 } from 'lucide-react';
-import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid,
-} from 'recharts';
 import api from '../../utils/api';
 import { useVendorProfile } from '../../hooks/useVendorProfile';
 import { getVendorDisplayName, getVendorLogoUrl } from '../../utils/vendorIdentity';
-import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
 import { exportCsv, exportExcel, exportPdf, printReport } from '../../utils/reportExport';
 
-// ── Report catalogue (mirrors the backend engine) ────────────────────────────
-const REPORT_GROUPS = [
-  {
-    group: 'Financial',
-    items: [
-      { key: 'revenue', label: 'Revenue Report' },
-      { key: 'expense', label: 'Expense Report' },
-      { key: 'profit_loss', label: 'Profit & Loss Report' },
-      { key: 'commission', label: 'Commission Report' },
-    ],
-  },
-  {
-    group: 'Sales & Orders',
-    items: [
-      { key: 'sales', label: 'Sales Report' },
-      { key: 'orders', label: 'Orders Report' },
-      { key: 'petrol_sales', label: 'Petrol Sales Report', module: 'petrol' },
-      { key: 'gas_sales', label: 'Gas Sales Report', module: 'gas' },
-      { key: 'spare_parts_sales', label: 'Spare Parts Sales Report', module: 'spare_parts' },
-      { key: 'car_wash', label: 'Car Wash Report', module: 'car_wash' },
-    ],
-  },
-  {
-    group: 'Operations',
-    items: [
-      { key: 'inventory', label: 'Inventory Report' },
-      { key: 'purchase', label: 'Purchase Report' },
-      { key: 'delivery', label: 'Delivery Report' },
-      { key: 'driver', label: 'Driver Report' },
-    ],
-  },
-  {
-    group: 'People',
-    items: [
-      { key: 'customer', label: 'Customer Report' },
-      { key: 'supplier', label: 'Supplier Report' },
-      { key: 'employee_performance', label: 'Employee Performance Report' },
-    ],
-  },
+// Business Modules
+const BUSINESS_MODULES = [
+  { key: 'petrol', label: 'Petrol/Diesel' },
+  { key: 'gas', label: 'Gas Cylinder' },
+  { key: 'spare_parts', label: 'Spare Parts' },
+  { key: 'car_services', label: 'Car Services' },
+  { key: 'all', label: 'All Modules' },
 ];
 
-const MODULE_OPTIONS = [
-  { key: 'car_wash', label: 'Car Wash', businessType: 'Car Wash' },
-  { key: 'petrol', label: 'Petrol Station', businessType: 'Petrol Station' },
-  { key: 'gas', label: 'Gas Depot', businessType: 'Gas Depot' },
-  { key: 'spare_parts', label: 'Spare Parts Shop', businessType: 'Spare Parts Shop' },
+// Report Types
+const REPORT_TYPES = [
+  { key: 'sales', label: 'Sales Report' },
+  { key: 'orders', label: 'Orders Report' },
+  { key: 'revenue', label: 'Revenue Report' },
+  { key: 'inventory', label: 'Inventory Report' },
+  { key: 'purchase', label: 'Purchase Report' },
+  { key: 'supplier', label: 'Supplier Report' },
+  { key: 'customer', label: 'Customer Report' },
+  { key: 'driver', label: 'Driver Report' },
+  { key: 'car_services', label: 'Car Services Report' },
+  { key: 'settlement', label: 'Settlement Report' },
+  { key: 'daily', label: 'Daily Report' },
+  { key: 'weekly', label: 'Weekly Report' },
+  { key: 'monthly', label: 'Monthly Report' },
+  { key: 'custom', label: 'Custom Date Report' },
 ];
 
-const FORMATS = [
+// Date Filters
+const DATE_PRESETS = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'last_7_days', label: 'Last 7 Days' },
+  { key: 'this_week', label: 'This Week' },
+  { key: 'this_month', label: 'This Month' },
+  { key: 'last_month', label: 'Last Month' },
+  { key: 'this_year', label: 'This Year' },
+  { key: 'custom', label: 'Custom Date Range' },
+];
+
+const EXPORT_FORMATS = [
   { key: 'pdf', label: 'PDF', icon: FileText },
   { key: 'excel', label: 'Excel', icon: FileSpreadsheet },
   { key: 'csv', label: 'CSV', icon: Download },
   { key: 'print', label: 'Print', icon: Printer },
 ];
 
-// ── Date-range presets ───────────────────────────────────────────────────────
-// Format as YYYY-MM-DD in LOCAL time. Using toISOString() here would convert
-// local midnight to UTC and shift the date back a day in any timezone ahead of UTC.
-const iso = (d) =>
+const isoDate = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const buildRange = (preset) => {
+
+const getPresetDates = (preset) => {
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const start = new Date(today);
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+  const todayStr = isoDate(now);
+
   switch (preset) {
-    case 'today': return { from: iso(today), to: iso(today) };
+    case 'today':
+      return { from: todayStr, to: todayStr };
     case 'yesterday': {
-      start.setDate(start.getDate() - 1);
-      return { from: iso(start), to: iso(start) };
+      const yest = new Date(y, m, d - 1);
+      return { from: isoDate(yest), to: isoDate(yest) };
     }
-    case 'last7': start.setDate(start.getDate() - 6); return { from: iso(start), to: iso(today) };
-    case 'last30': start.setDate(start.getDate() - 29); return { from: iso(start), to: iso(today) };
-    case 'this_month':
-      return { from: iso(new Date(today.getFullYear(), today.getMonth(), 1)), to: iso(today) };
+    case 'last_7_days': {
+      const past = new Date(y, m, d - 6);
+      return { from: isoDate(past), to: todayStr };
+    }
+    case 'this_week': {
+      const dayOfWeek = now.getDay();
+      const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const monday = new Date(y, m, d + diffToMon);
+      return { from: isoDate(monday), to: todayStr };
+    }
+    case 'this_month': {
+      const firstDay = new Date(y, m, 1);
+      return { from: isoDate(firstDay), to: todayStr };
+    }
     case 'last_month': {
-      const first = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      const last = new Date(today.getFullYear(), today.getMonth(), 0);
-      return { from: iso(first), to: iso(last) };
+      const firstDay = new Date(y, m - 1, 1);
+      const lastDay = new Date(y, m, 0);
+      return { from: isoDate(firstDay), to: isoDate(lastDay) };
     }
-    case 'this_year':
-      return { from: iso(new Date(today.getFullYear(), 0, 1)), to: iso(today) };
-    default: return null;
+    case 'this_year': {
+      const firstDay = new Date(y, 0, 1);
+      return { from: isoDate(firstDay), to: todayStr };
+    }
+    default:
+      return null;
   }
 };
 
-const RANGE_PRESETS = [
-  { key: 'today', label: 'Today' },
-  { key: 'yesterday', label: 'Yesterday' },
-  { key: 'last7', label: 'Last 7 Days' },
-  { key: 'last30', label: 'Last 30 Days' },
-  { key: 'this_month', label: 'This Month' },
-  { key: 'last_month', label: 'Last Month' },
-  { key: 'this_year', label: 'This Year' },
-  { key: 'custom', label: 'Custom Range' },
-];
+const formatCurrency = (val) => `$${Number(val || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const money = (n) => `$${Number(n || 0).toFixed(2)}`;
-const fmt = (value, type) => {
+const fmtCellValue = (value, type) => {
   if (value === null || value === undefined || value === '') return '—';
-  if (type === 'money') return money(value);
+  if (type === 'money') return formatCurrency(value);
   if (type === 'number') return Number(value).toLocaleString();
   if (type === 'date') {
     const d = new Date(value);
@@ -120,495 +113,616 @@ const fmt = (value, type) => {
   return String(value);
 };
 
-const SUMMARY_CARDS = [
-  { key: 'total_orders', label: 'Total Orders', type: 'number' },
-  { key: 'completed_orders', label: 'Completed', type: 'number' },
-  { key: 'cancelled_orders', label: 'Cancelled', type: 'number' },
-  { key: 'pending_orders', label: 'Pending', type: 'number' },
-  { key: 'revenue', label: 'Revenue', type: 'money' },
-  { key: 'expenses', label: 'Expenses', type: 'money' },
-  { key: 'net_profit', label: 'Net Profit', type: 'money' },
-  { key: 'commission', label: 'Commission', type: 'money' },
-  { key: 'inventory_value', label: 'Inventory Value', type: 'money' },
-  { key: 'customers', label: 'Customers', type: 'number' },
-];
-
 const PAGE_SIZE = 15;
 
 const ReportGenerator = () => {
   const { vendor } = useVendorProfile();
-  const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
-  const businessTypes = resolveBusinessTypes(vendor, user);
-  const availableModules = MODULE_OPTIONS.filter((m) => hasBusinessType(businessTypes, m.businessType));
 
-  // Filters
+  // Control State
   const [reportType, setReportType] = useState('');
-  const [rangePreset, setRangePreset] = useState('');
+  const [moduleKey, setModuleKey] = useState('');
+  const [datePreset, setDatePreset] = useState('');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
-  const [moduleKey, setModuleKey] = useState('all');
-  const [format, setFormat] = useState('pdf');
+  const [exportFormat, setExportFormat] = useState('pdf');
 
-  // Result
+  // Report Data State
   const [report, setReport] = useState(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
-  // Table state
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState({ key: null, dir: 'asc' });
+  // Table Interaction State
+  const [searchTerm, setSearchTerm] = useState('');
+  const [sortCol, setSortCol] = useState(null);
+  const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
 
-  const selectedReport = useMemo(
-    () => REPORT_GROUPS.flatMap((g) => g.items).find((i) => i.key === reportType) || null,
-    [reportType]
-  );
-
-  const resolvedRange = useMemo(() => {
-    if (!rangePreset) return null;
-    if (rangePreset === 'custom') {
+  // Compute Active Date Range
+  const activeRange = useMemo(() => {
+    if (!datePreset) return null;
+    if (datePreset === 'custom') {
       return customFrom && customTo && customFrom <= customTo ? { from: customFrom, to: customTo } : null;
     }
-    return buildRange(rangePreset);
-  }, [rangePreset, customFrom, customTo]);
+    return getPresetDates(datePreset);
+  }, [datePreset, customFrom, customTo]);
 
-  // Generate stays disabled until every required filter is valid.
-  const canGenerate = Boolean(reportType && resolvedRange && format) && !generating;
+  // Validation: Report Type, Business Module, Date Range MUST all be selected
+  const canGenerate = Boolean(reportType && moduleKey && activeRange) && !generating;
 
-  const handleGenerate = useCallback(async () => {
+  const handleGenerateReport = useCallback(async () => {
     if (!canGenerate) return;
     setGenerating(true);
     setError('');
     setReport(null);
     setPage(1);
-    setSearch('');
-    setSort({ key: null, dir: 'asc' });
+    setSearchTerm('');
+
     try {
-      const effectiveModule = selectedReport?.module || moduleKey;
-      const res = await api.get('/vendor/reports/generate', {
-        params: { type: reportType, from: resolvedRange.from, to: resolvedRange.to, module: effectiveModule },
+      const response = await api.get('/vendor/reports/generate', {
+        params: {
+          type: reportType,
+          module: moduleKey,
+          from: activeRange.from,
+          to: activeRange.to,
+        },
       });
-      if (res.data?.success) setReport(res.data.data);
-      else setError(res.data?.message || 'Failed to generate the report.');
+
+      if (response.data?.success) {
+        setReport(response.data.data);
+      } else {
+        setError(response.data?.message || 'Failed to generate report.');
+      }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to generate the report.');
+      console.error('Report Generation Error:', err);
+      setError(err.response?.data?.message || 'Failed to generate report. Please try again.');
     } finally {
       setGenerating(false);
     }
-  }, [canGenerate, reportType, resolvedRange, moduleKey, selectedReport]);
+  }, [canGenerate, reportType, moduleKey, activeRange]);
 
-  // ── Table derivation: search → sort → paginate ─────────────────────────────
-  const filteredRows = useMemo(() => {
-    if (!report) return [];
-    const q = search.trim().toLowerCase();
-    if (!q) return report.rows;
-    return report.rows.filter((r) =>
-      report.columns.some((c) => String(r[c.key] ?? '').toLowerCase().includes(q))
-    );
-  }, [report, search]);
-
-  const sortedRows = useMemo(() => {
-    if (!sort.key) return filteredRows;
-    const col = report?.columns.find((c) => c.key === sort.key);
-    const numeric = col && (col.type === 'money' || col.type === 'number');
-    return [...filteredRows].sort((a, b) => {
-      const av = a[sort.key], bv = b[sort.key];
-      const cmp = numeric
-        ? (Number(av || 0) - Number(bv || 0))
-        : String(av ?? '').localeCompare(String(bv ?? ''));
-      return sort.dir === 'asc' ? cmp : -cmp;
-    });
-  }, [filteredRows, sort, report]);
-
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = sortedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-
-  // Subtotal for the currently visible (filtered) set
-  const visibleTotals = useMemo(() => {
-    if (!report) return {};
-    const out = {};
-    report.columns.forEach((c) => {
-      if (c.type === 'money' || c.type === 'number') {
-        out[c.key] = sortedRows.reduce((s, r) => s + (Number(r[c.key]) || 0), 0);
-      }
-    });
-    return out;
-  }, [report, sortedRows]);
-
-  const toggleSort = (key) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
-
-  const companyName = getVendorDisplayName(vendor) || 'My Business';
-  const generatedBy = user?.name || user?.business_name || companyName;
-  const logoUrl = getVendorLogoUrl?.(vendor) || '';
-
-  const handleExport = async () => {
+  const handleExport = useCallback(() => {
     if (!report) return;
-    if (format === 'csv') return exportCsv(report);
-    if (format === 'excel') return exportExcel(report);
-    if (format === 'print') return printReport();
-    return exportPdf(report, {
-      companyName,
-      vendorInfo: [vendor?.email, vendor?.phone].filter(Boolean).join('  •  '),
-      generatedBy,
-    });
+    switch (exportFormat) {
+      case 'excel': exportExcel(report); break;
+      case 'csv': exportCsv(report); break;
+      case 'print': printReport(report); break;
+      case 'pdf': default: exportPdf(report); break;
+    }
+  }, [report, exportFormat]);
+
+  // Data Table Filtering & Sorting
+  const filteredRows = useMemo(() => {
+    if (!report?.rows) return [];
+    let rows = [...report.rows];
+
+    if (searchTerm.trim()) {
+      const q = searchTerm.toLowerCase();
+      rows = rows.filter((r) =>
+        Object.values(r).some((val) => String(val || '').toLowerCase().includes(q))
+      );
+    }
+
+    if (sortCol) {
+      rows.sort((a, b) => {
+        const valA = a[sortCol];
+        const valB = b[sortCol];
+        if (valA < valB) return sortDir === 'asc' ? -1 : 1;
+        if (valA > valB) return sortDir === 'asc' ? 1 : -1;
+        return 0;
+      });
+    }
+
+    return rows;
+  }, [report, searchTerm, sortCol, sortDir]);
+
+  const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE) || 1;
+  const paginatedRows = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredRows.slice(start, start + PAGE_SIZE);
+  }, [filteredRows, page]);
+
+  const toggleSort = (key) => {
+    if (sortCol === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortCol(key);
+      setSortDir('asc');
+    }
+  };
+
+  // Render Module-Tailored KPI Cards
+  const renderModuleKPIs = (summary) => {
+    if (!summary) return null;
+    const currentModule = summary.module || moduleKey;
+
+    switch (currentModule) {
+      case 'petrol':
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Liters Sold</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.liters_sold.toLocaleString()} L</h3>
+              <p className="text-[10px] font-semibold text-emerald-600 mt-1">Petrol / Diesel</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Revenue</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{formatCurrency(summary.revenue)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Gross Earnings</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Orders</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.total_orders.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Total Placed</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Products</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.active_products}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Fuel Grades</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Remaining Stock</p>
+              <h3 className="text-2xl font-extrabold text-blue-600 mt-1">{summary.remaining_stock.toLocaleString()} L</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Tank Capacity</p>
+            </div>
+          </div>
+        );
+
+      case 'gas':
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cylinders Sold</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.cylinders_sold.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-orange-600 mt-1">Gas Cylinders</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Revenue</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{formatCurrency(summary.revenue)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Gross Earnings</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Orders</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.total_orders.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Total Deliveries</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Inventory</p>
+              <h3 className="text-2xl font-extrabold text-blue-600 mt-1">{summary.inventory_count.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Stocked Units</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Low Stock</p>
+              <h3 className="text-2xl font-extrabold text-rose-600 mt-1">{summary.low_stock_count}</h3>
+              <p className="text-[10px] font-semibold text-rose-500 mt-1">Alert Threshold</p>
+            </div>
+          </div>
+        );
+
+      case 'spare_parts':
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Parts Sold</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.parts_sold.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-blue-600 mt-1">Auto Parts</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Revenue</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{formatCurrency(summary.revenue)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Parts Sales</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Inventory</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.inventory_count.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">In-Stock Items</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Purchases</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.purchases_count}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Restock Invoices</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Top Selling Part</p>
+              <h3 className="text-lg font-extrabold text-slate-800 mt-1 truncate">{summary.top_selling_part}</h3>
+              <p className="text-[10px] font-semibold text-emerald-600 mt-1">Best Seller</p>
+            </div>
+          </div>
+        );
+
+      case 'car_services':
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Bookings</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.total_bookings.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Service Requests</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Completed Services</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{summary.completed_services.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-emerald-600 mt-1">Finished Jobs</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cancelled Services</p>
+              <h3 className="text-2xl font-extrabold text-rose-600 mt-1">{summary.cancelled_services.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-rose-500 mt-1">Cancelled</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Active Workers</p>
+              <h3 className="text-2xl font-extrabold text-blue-600 mt-1">{summary.active_workers}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Service Crew</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Avg Service Time</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.avg_service_time}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Turnaround</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Customer Ratings</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">
+                {summary.customer_ratings}
+              </h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Avg Score</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm md:col-span-2">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Service Revenue</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{formatCurrency(summary.revenue)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Gross Earnings from Services</p>
+            </div>
+          </div>
+        );
+
+      case 'all':
+      default:
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Revenue</p>
+              <h3 className="text-2xl font-extrabold text-emerald-600 mt-1">{formatCurrency(summary.revenue)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">All Business Modules</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Orders</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.total_orders.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Orders & Bookings</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Customers</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.customers.toLocaleString()}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Active Accounts</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Drivers</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.drivers}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Delivery Network</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Suppliers</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.suppliers}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Restock Suppliers</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Inventory Value</p>
+              <h3 className="text-2xl font-extrabold text-blue-600 mt-1">{formatCurrency(summary.inventory_value)}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Current Stock Value</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Purchases</p>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{summary.purchases_count}</h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Supplier Invoices</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Net Profit</p>
+              <h3 className={`text-2xl font-extrabold mt-1 ${summary.net_profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                {formatCurrency(summary.net_profit)}
+              </h3>
+              <p className="text-[10px] font-semibold text-slate-500 mt-1">Revenue - Costs - Commission</p>
+            </div>
+          </div>
+        );
+    }
   };
 
   return (
-    <div className="font-body max-w-[1500px] mx-auto pb-12 space-y-6">
-      {/* ── Page header ─────────────────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 no-print">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-lg shadow-blue-600/20">
-            <FileBarChart size={22} />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold font-headline text-on-surface">Report Generator</h1>
-            <p className="text-sm text-on-surface-variant">
-              Build custom business reports from your live data.
-            </p>
-          </div>
+    <div className="max-w-7xl mx-auto py-4 space-y-8">
+      {/* Page Header */}
+      <section className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-3xl font-bold font-headline tracking-tight text-on-surface">Vendor Report Generator</h2>
+          <p className="text-on-surface-variant mt-1 font-medium text-sm">
+            Generate analytical reports directly from your live delivery & sales database.
+          </p>
         </div>
-      </div>
+      </section>
 
-      {/* ── Filter panel ────────────────────────────────────────────── */}
-      <div className="no-print bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm p-5 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-          {/* Report type */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-              <FileBarChart size={13} /> Report Type <span className="text-red-500">*</span>
+      {/* Control Panel Filter Board */}
+      <section className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {/* 1. Report Type */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+              Report Type <span className="text-red-500">*</span>
             </label>
             <select
+              className="w-full p-3.5 bg-slate-50 rounded-xl border border-slate-200 font-bold text-sm text-slate-800 outline-none focus:ring-2 focus:ring-primary/20"
               value={reportType}
               onChange={(e) => setReportType(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
             >
-              <option value="">Select a report…</option>
-              {REPORT_GROUPS.map((g) => (
-                <optgroup key={g.group} label={g.group}>
-                  {g.items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
-                </optgroup>
+              <option value="">Select Report Type...</option>
+              {REPORT_TYPES.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
               ))}
             </select>
           </div>
 
-          {/* Date range */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-              <Calendar size={13} /> Date Range <span className="text-red-500">*</span>
+          {/* 2. Business Module */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+              Business Module <span className="text-red-500">*</span>
             </label>
             <select
-              value={rangePreset}
-              onChange={(e) => setRangePreset(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
-            >
-              <option value="">Select a period…</option>
-              {RANGE_PRESETS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
-            </select>
-          </div>
-
-          {/* Module */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-              <Layers size={13} /> Business Module
-            </label>
-            <select
-              value={selectedReport?.module || moduleKey}
-              disabled={Boolean(selectedReport?.module)}
+              className="w-full p-3.5 bg-slate-50 rounded-xl border border-slate-200 font-bold text-sm text-slate-800 outline-none focus:ring-2 focus:ring-primary/20"
+              value={moduleKey}
               onChange={(e) => setModuleKey(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 disabled:opacity-60"
             >
-              <option value="all">All modules combined</option>
-              {availableModules.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+              <option value="">Select Business Module...</option>
+              {BUSINESS_MODULES.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.label}
+                </option>
+              ))}
             </select>
-            {selectedReport?.module && (
-              <p className="text-[10px] text-on-surface-variant">This report is fixed to its own module.</p>
-            )}
           </div>
 
-          {/* Format */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-              <Download size={13} /> Export Format
+          {/* 3. Date Range */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+              Date Filter <span className="text-red-500">*</span>
             </label>
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-surface-container-low border border-outline-variant/20">
-              {FORMATS.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => setFormat(f.key)}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-bold transition-all ${
-                    format === f.key ? 'bg-blue-600 text-white shadow' : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  <f.icon size={13} /> {f.label}
-                </button>
+            <select
+              className="w-full p-3.5 bg-slate-50 rounded-xl border border-slate-200 font-bold text-sm text-slate-800 outline-none focus:ring-2 focus:ring-primary/20"
+              value={datePreset}
+              onChange={(e) => setDatePreset(e.target.value)}
+            >
+              <option value="">Select Date Range...</option>
+              {DATE_PRESETS.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
         </div>
 
-        {/* Custom range inputs */}
-        {rangePreset === 'custom' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-lg">
-            <div className="space-y-2">
-              <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">From</label>
-              <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
+        {/* Custom Date Pickers */}
+        {datePreset === 'custom' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                From Date
+              </label>
+              <input
+                type="date"
+                className="w-full p-3 bg-slate-50 rounded-xl border border-slate-200 font-bold text-sm text-slate-800 outline-none"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+              />
             </div>
-            <div className="space-y-2">
-              <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">To</label>
-              <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-blue-500/30" />
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                To Date
+              </label>
+              <input
+                type="date"
+                className="w-full p-3 bg-slate-50 rounded-xl border border-slate-200 font-bold text-sm text-slate-800 outline-none"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+              />
             </div>
-            {customFrom && customTo && customFrom > customTo && (
-              <p className="text-xs font-bold text-red-600 sm:col-span-2">The start date must be before the end date.</p>
-            )}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button
-            onClick={handleGenerate}
-            disabled={!canGenerate}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 text-white font-bold text-sm shadow-lg shadow-blue-600/25 hover:bg-blue-700 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
-          >
-            {generating ? <Loader2 size={16} className="animate-spin" /> : <PlayCircle size={16} />}
-            {generating ? 'Generating…' : 'Generate Report'}
-          </button>
+        {/* Action Toolbar */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-100">
+          <div className="flex items-center gap-3 w-full sm:w-auto">
+            {/* Format Selector */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+              {EXPORT_FORMATS.map((fmt) => {
+                const Icon = fmt.icon;
+                const active = exportFormat === fmt.key;
+                return (
+                  <button
+                    key={fmt.key}
+                    type="button"
+                    onClick={() => setExportFormat(fmt.key)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold text-xs transition-all ${
+                      active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Icon size={14} />
+                    <span>{fmt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-          {report && (
+          <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+            <button
+              type="button"
+              disabled={!canGenerate}
+              onClick={handleGenerateReport}
+              className={`px-8 py-3.5 rounded-xl font-bold text-sm shadow-md transition-all active:scale-95 flex items-center gap-2 ${
+                canGenerate
+                  ? 'bg-primary text-on-primary hover:bg-primary-dim cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+              }`}
+            >
+              {generating ? <Loader2 size={16} className="animate-spin" /> : <PlayCircle size={16} />}
+              <span>{generating ? 'Generating...' : 'Generate Report'}</span>
+            </button>
+          </div>
+        </div>
+
+        {!canGenerate && (
+          <p className="text-[11px] font-bold text-slate-400 text-center pt-1">
+            * Please select a Report Type, Business Module, and Date Filter to generate.
+          </p>
+        )}
+      </section>
+
+      {/* Error View */}
+      {error && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-700 font-bold text-sm flex items-center gap-2">
+          <AlertTriangle size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Report Display Area */}
+      {report && (
+        <div className="space-y-8 animate-fade-in">
+          {/* Header Banner */}
+          <div className="bg-primary text-on-primary p-6 rounded-3xl shadow-md flex flex-col md:flex-row items-center justify-between gap-6">
+            <div className="flex items-center gap-4">
+              <img
+                src={getVendorLogoUrl(vendor)}
+                alt="Logo"
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-white/20 shadow-inner"
+              />
+              <div>
+                <h3 className="text-xl font-extrabold font-headline">{report.meta.title}</h3>
+                <p className="text-xs text-on-primary/80 font-semibold mt-0.5">
+                  Business: {getVendorDisplayName(vendor)} • Module: {BUSINESS_MODULES.find(m => m.key === report.meta.module)?.label || report.meta.module}
+                </p>
+                <p className="text-[10px] text-on-primary/70 font-semibold mt-1">
+                  Period: {report.meta.from} to {report.meta.to} • Generated: {new Date(report.meta.generated_at).toLocaleString()}
+                </p>
+              </div>
+            </div>
+
             <button
               onClick={handleExport}
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-outline-variant/30 bg-surface-container-lowest text-on-surface font-bold text-sm hover:bg-surface-container-high transition-colors"
+              className="px-6 py-2.5 bg-white text-primary font-bold text-xs rounded-xl shadow-sm hover:bg-slate-50 transition-all flex items-center gap-2"
             >
-              <Download size={16} /> Export as {FORMATS.find((f) => f.key === format)?.label}
+              <Download size={14} />
+              <span>Export as {exportFormat.toUpperCase()}</span>
             </button>
-          )}
-
-          {!canGenerate && !generating && (
-            <span className="text-xs text-on-surface-variant">
-              Select a report type and date range to continue.
-            </span>
-          )}
-        </div>
-
-        {generating && (
-          <div className="h-1.5 w-full rounded-full bg-blue-100 overflow-hidden">
-            <div className="h-full w-1/3 bg-blue-600 rounded-full animate-[loading_1.2s_ease-in-out_infinite]"
-                 style={{ animation: 'reportLoading 1.1s ease-in-out infinite' }} />
           </div>
-        )}
 
-        {error && (
-          <div className="px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm font-bold text-red-700">
-            {error}
-          </div>
-        )}
-      </div>
+          {/* Module-Tailored KPI Bento Cards */}
+          {renderModuleKPIs(report.summary)}
 
-      {/* ── Report output ───────────────────────────────────────────── */}
-      {report && (
-        <div id="report-output" className="space-y-5">
-          {/* Report header */}
-          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm overflow-hidden">
-            <div className="bg-blue-600 text-white px-6 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div className="flex items-center gap-4">
-                {logoUrl ? (
-                  <img src={logoUrl} alt="" className="w-12 h-12 rounded-xl object-cover bg-white/10" />
-                ) : (
-                  <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center">
-                    <Building2 size={24} />
-                  </div>
-                )}
-                <div>
-                  <p className="text-lg font-bold font-headline leading-tight">{companyName}</p>
-                  <p className="text-xs opacity-90">
-                    {[vendor?.email, vendor?.phone].filter(Boolean).join('  •  ') || 'Vendor account'}
-                  </p>
-                </div>
-              </div>
-              <div className="md:text-right">
-                <p className="text-lg font-bold font-headline">{report.meta.title}</p>
-                <p className="text-xs opacity-90">
-                  {report.meta.from} &nbsp;to&nbsp; {report.meta.to}
+          {/* Report Data Table */}
+          <section className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden space-y-4">
+            <div className="p-6 flex flex-col md:flex-row items-center justify-between gap-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-lg font-bold font-headline text-slate-900">Detailed Report Records</h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  Showing {filteredRows.length} matching rows for {report.meta.title}
                 </p>
               </div>
-            </div>
-            <div className="px-6 py-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px] text-on-surface-variant border-b border-outline-variant/20">
-              <div><span className="font-bold uppercase tracking-wider">Module:</span> {report.meta.module}</div>
-              <div><span className="font-bold uppercase tracking-wider">Generated by:</span> {generatedBy}</div>
-              <div><span className="font-bold uppercase tracking-wider">Generated:</span> {new Date(report.meta.generated_at).toLocaleString()}</div>
-              <div><span className="font-bold uppercase tracking-wider">Records:</span> {report.meta.row_count}</div>
-            </div>
-          </div>
 
-          {/* Summary */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            {SUMMARY_CARDS.map((c) => (
-              <div key={c.key} className="bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/20 shadow-sm">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">{c.label}</p>
-                <p className={`text-lg font-bold font-headline mt-1 ${
-                  c.key === 'net_profit'
-                    ? (Number(report.summary[c.key]) < 0 ? 'text-red-600' : 'text-green-600')
-                    : 'text-on-surface'
-                }`}>
-                  {fmt(report.summary[c.key], c.type)}
-                </p>
+              {/* Table Search */}
+              <div className="relative w-full md:w-64">
+                <Search size={16} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search report records..."
+                  className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:ring-2 focus:ring-primary/20"
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setPage(1);
+                  }}
+                />
               </div>
-            ))}
-          </div>
-
-          {/* Charts */}
-          {(report.charts?.revenue?.length > 0 || report.charts?.profit?.length > 0) && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {report.charts.revenue?.length > 0 && (
-                <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm p-5">
-                  <h3 className="text-sm font-bold font-headline text-on-surface mb-4">Revenue Trend</h3>
-                  <div className="h-[240px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={report.charts.revenue}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                        <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                        <Tooltip formatter={(v) => money(v)} />
-                        <Line type="monotone" dataKey="value" stroke="#16A34A" strokeWidth={3} dot={{ r: 3 }} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
-              {report.charts.profit?.length > 0 && (
-                <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm p-5">
-                  <h3 className="text-sm font-bold font-headline text-on-surface mb-4">Profit Breakdown</h3>
-                  <div className="h-[240px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={report.charts.profit}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" vertical={false} />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                        <YAxis tick={{ fontSize: 11 }} stroke="#94a3b8" />
-                        <Tooltip formatter={(v) => money(v)} />
-                        <Bar dataKey="value" fill="#2563EB" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
             </div>
-          )}
 
-          {/* Detail table or empty state */}
-          {report.rows.length === 0 ? (
-            <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm py-16 text-center">
-              <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-4">
-                <Inbox size={26} />
-              </div>
-              <p className="text-base font-bold text-on-surface">No records found for the selected criteria.</p>
-              <p className="text-sm text-on-surface-variant mt-1">
-                Try a different date range or business module.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/20 shadow-sm overflow-hidden">
-              <div className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-outline-variant/20">
-                <h3 className="text-sm font-bold font-headline text-on-surface">Detailed Records</h3>
-                <div className="relative no-print">
-                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
-                  <input
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                    placeholder="Search records…"
-                    className="pl-9 pr-3 py-2 w-full sm:w-64 rounded-xl bg-surface-container-low border border-outline-variant/20 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-                  />
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-surface-container-low/60 text-xs font-bold text-on-surface-variant uppercase tracking-wider border-b border-outline-variant/20">
-                      {report.columns.map((c) => (
-                        <th key={c.key} className="py-3 px-4 whitespace-nowrap">
-                          <button onClick={() => toggleSort(c.key)} className="inline-flex items-center gap-1 hover:text-on-surface">
-                            {c.label}
-                            <ArrowUpDown size={12} className={sort.key === c.key ? 'text-blue-600' : 'opacity-40'} />
-                          </button>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="text-sm text-on-surface divide-y divide-outline-variant/10">
-                    {pageRows.map((row, i) => (
-                      <tr key={i} className="hover:bg-surface-container-low/30 transition-colors">
-                        {report.columns.map((c) => (
-                          <td key={c.key} className={`py-3 px-4 whitespace-nowrap ${
-                            c.type === 'money' || c.type === 'number' ? 'font-medium' : ''
-                          }`}>
-                            {fmt(row[c.key], c.type)}
-                          </td>
-                        ))}
-                      </tr>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-100">
+                    {report.columns.map((col) => (
+                      <th
+                        key={col.key}
+                        onClick={() => toggleSort(col.key)}
+                        className="px-6 py-4 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 cursor-pointer hover:text-slate-800 transition-colors"
+                      >
+                        <div className="flex items-center gap-1">
+                          <span>{col.label}</span>
+                          <ArrowUpDown size={12} className="opacity-40" />
+                        </div>
+                      </th>
                     ))}
-                  </tbody>
-                  <tfoot>
-                    {/* Subtotal reflects the current search/filter */}
-                    {search && (
-                      <tr className="bg-blue-50/60 text-sm font-bold text-blue-900 border-t border-outline-variant/20">
-                        {report.columns.map((c, i) => (
-                          <td key={c.key} className="py-3 px-4 whitespace-nowrap">
-                            {i === 0 ? `SUBTOTAL (${sortedRows.length})` : (visibleTotals[c.key] !== undefined ? fmt(visibleTotals[c.key], c.type) : '')}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-700">
+                  {paginatedRows.length > 0 ? (
+                    paginatedRows.map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
+                        {report.columns.map((col) => (
+                          <td key={col.key} className="px-6 py-4">
+                            {fmtCellValue(row[col.key], col.type)}
                           </td>
                         ))}
                       </tr>
-                    )}
-                    <tr className="bg-surface-container-high text-sm font-bold text-on-surface border-t-2 border-outline-variant/30">
-                      {report.columns.map((c, i) => (
-                        <td key={c.key} className="py-3 px-4 whitespace-nowrap">
-                          {i === 0 ? 'TOTAL' : (report.totals[c.key] !== undefined ? fmt(report.totals[c.key], c.type) : '')}
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={report.columns.length} className="py-12 text-center text-slate-400 font-bold uppercase tracking-wider text-xs">
+                        No records found for this date range and business module.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+
+                {/* Table Totals Row */}
+                {report.totals && Object.keys(report.totals).length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-100/80 font-extrabold text-slate-900 border-t-2 border-slate-200">
+                      {report.columns.map((col, idx) => (
+                        <td key={col.key} className="px-6 py-4 text-xs">
+                          {idx === 0
+                            ? 'TOTAL'
+                            : report.totals[col.key] !== undefined
+                            ? fmtCellValue(report.totals[col.key], col.type)
+                            : ''}
                         </td>
                       ))}
                     </tr>
                   </tfoot>
-                </table>
-              </div>
+                )}
+              </table>
+            </div>
 
-              {/* Pagination */}
-              <div className="no-print p-4 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-outline-variant/20">
-                <p className="text-xs text-on-surface-variant">
-                  Showing <strong>{(safePage - 1) * PAGE_SIZE + 1}</strong>–
-                  <strong>{Math.min(safePage * PAGE_SIZE, sortedRows.length)}</strong> of{' '}
-                  <strong>{sortedRows.length}</strong> records
-                </p>
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-600">
+                <span>
+                  Page {page} of {totalPages}
+                </span>
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={safePage <= 1}
-                    className="p-2 rounded-lg border border-outline-variant/20 disabled:opacity-40 hover:bg-surface-container-high"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(p - 1, 1))}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl disabled:opacity-40 transition-colors"
                   >
-                    <ChevronLeft size={16} />
+                    Previous
                   </button>
-                  <span className="text-xs font-bold text-on-surface-variant px-2">
-                    Page {safePage} / {totalPages}
-                  </span>
                   <button
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={safePage >= totalPages}
-                    className="p-2 rounded-lg border border-outline-variant/20 disabled:opacity-40 hover:bg-surface-container-high"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl disabled:opacity-40 transition-colors"
                   >
-                    <ChevronRight size={16} />
+                    Next
                   </button>
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* Footer */}
-          <div className="text-center text-[11px] text-on-surface-variant py-4 border-t border-outline-variant/20">
-            {companyName} — {report.meta.title} &nbsp;|&nbsp; Generated{' '}
-            {new Date(report.meta.generated_at).toLocaleString()} by {generatedBy}
-          </div>
+            )}
+          </section>
         </div>
       )}
     </div>

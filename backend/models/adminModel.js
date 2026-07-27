@@ -3,146 +3,239 @@ const DriverModel = require('./driverModel');
 const { ensureVendorSchema } = require('../utils/vendorSchema');
 
 class AdminModel {
-  static async findByEmail(email) {
+  static async findByEmail(identifier) {
+    const normalized = String(identifier || '').trim().toLowerCase();
     const [rows] = await db.query(`
       SELECT u.*, r.name as role 
       FROM users u 
       JOIN roles r ON u.role_id = r.id 
-      WHERE u.email = ? AND r.name = 'admin'
-    `, [email]);
+      WHERE (LOWER(u.email) = ? OR LOWER(u.username) = ? OR u.phone = ?) AND r.name = 'admin'
+    `, [normalized, normalized, normalized]);
     return rows[0];
   }
 
   static async getDashboardStats(period = 'month') {
     let interval;
-    switch(period) {
+    switch (period) {
       case 'today': interval = '1 DAY'; break;
-      case 'week': interval = '7 DAY'; break;
-      case 'year': interval = '1 YEAR'; break;
-      default: interval = '1 MONTH';
+      case 'week':  interval = '7 DAY'; break;
+      case 'year':  interval = '1 YEAR'; break;
+      default:      interval = '1 MONTH';
     }
-
-    // Revenue
-    const [revenue] = await db.query(`SELECT SUM(total_amount) as total FROM orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL ${interval})`);
-    
-    // MariaDB doesn't like INTERVAL 1 MONTH * 2, so we calculate it
     const prevInterval = period === 'today' ? '2 DAY' : period === 'week' ? '14 DAY' : period === 'year' ? '2 YEAR' : '2 MONTH';
-    
-    const [prevRevenue] = await db.query(`SELECT SUM(total_amount) as total FROM orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL ${prevInterval}) AND created_at < DATE_SUB(NOW(), INTERVAL ${interval})`);
-    
-    // Orders
-    const [activeOrders] = await db.query(`SELECT COUNT(*) as count FROM orders WHERE status NOT IN ("delivered", "cancelled", "Delivered", "Cancelled")`);
-    const [totalOrders] = await db.query(`SELECT COUNT(*) as count FROM orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL ${interval})`);
-    const [prevTotalOrders] = await db.query(`SELECT COUNT(*) as count FROM orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL ${prevInterval}) AND created_at < DATE_SUB(NOW(), INTERVAL ${interval})`);
 
-    // Users & Drivers
-    const [customerCount] = await db.query(`SELECT COUNT(*) as count FROM users u JOIN roles r ON u.role_id = r.id WHERE r.name = "customer" AND u.created_at >= DATE_SUB(NOW(), INTERVAL ${interval})`);
-    const [driverCount] = await db.query('SELECT COUNT(*) as count FROM users u JOIN roles r ON u.role_id = r.id WHERE r.name = "driver" AND u.status = "active"');
-    await DriverModel.ensurePresenceSchema();
-    await db.query(`UPDATE drivers SET is_online = 0, status = 'offline' WHERE is_online = 1 AND (last_seen IS NULL OR last_seen < DATE_SUB(NOW(), INTERVAL 30 SECOND))`);
-    const [onlineDrivers] = await db.query('SELECT COUNT(*) as count FROM drivers WHERE is_online = 1 AND last_seen >= DATE_SUB(NOW(), INTERVAL 30 SECOND)');
-    const [vendorCount] = await db.query('SELECT COUNT(*) as count FROM vendors WHERE verification_status = "verified"');
-    const [pendingVendors] = await db.query('SELECT COUNT(*) as count FROM vendors WHERE verification_status = "pending"');
-    
-    const [recentOrders] = await db.query(`
-      SELECT o.id, o.total_amount, o.status, o.created_at, COALESCE(u.username, "Guest") as customer_name
-      FROM orders o
-      LEFT JOIN customers c ON o.customer_id = c.id
-      LEFT JOIN users u ON c.user_id = u.id
-      ORDER BY o.created_at DESC LIMIT 10
-    `);
-    
-    const [revenueTrends] = await db.query(`
-      SELECT 
-        ${period === 'year' ? "DATE_FORMAT(created_at, '%b')" : "DATE_FORMAT(created_at, '%b %d')"} as name, 
-        SUM(total_amount) as value
-      FROM orders
-      WHERE created_at >= DATE_SUB(NOW(), INTERVAL ${interval})
-      GROUP BY name, ${period === 'year' ? "MONTH(created_at)" : "DATE(created_at)"}
-      ORDER BY ${period === 'year' ? "MONTH(created_at)" : "DATE(created_at)"}
-    `);
-
-    const [fuelDistribution] = await db.query(`
-      SELECT COALESCE(c.name, "Other") as name, COUNT(oi.id) as value
-      FROM order_items oi
-      JOIN products p ON oi.product_id = p.id
-      LEFT JOIN categories c ON p.category_id = c.id
-      JOIN orders o ON oi.order_id = o.id
-      WHERE o.created_at >= DATE_SUB(NOW(), INTERVAL ${interval})
-      GROUP BY c.name
-    `);
-
-    const fuelColors = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
-    const formattedFuel = fuelDistribution.map((item, index) => ({
-      ...item,
-      color: fuelColors[index % fuelColors.length]
-    }));
-    
-    const [totalCommission] = await db.query('SELECT SUM(admin_commission) as total FROM orders WHERE LOWER(status) = "delivered"');
-
-    // ── All-time platform metrics (real data) ──
-    const norm = "REPLACE(LOWER(status), ' ', '_')";
     const scalar = async (sql, field = 'c') => {
       const [rows] = await db.query(sql);
-      return Number(rows[0]?.[field] || 0);
+      return Number(rows[0]?.[field] ?? 0);
     };
-    const totalUsers = await scalar("SELECT COUNT(*) AS c FROM users WHERE status IS NULL OR status <> 'deleted'");
-    const totalVendorsAll = await scalar('SELECT COUNT(*) AS c FROM vendors');
-    const [vendorByStatus] = await db.query(
-      "SELECT verification_status AS s, COUNT(*) AS c FROM vendors GROUP BY verification_status"
+
+    // Admin income = approved vendor subscription payments only
+    const subscriptionRevenue = await scalar(
+      `SELECT COALESCE(SUM(amount),0) AS c FROM vendor_subscription_payments WHERE status = 'approved' AND created_at >= DATE_SUB(NOW(), INTERVAL ${interval})`
     );
-    const vs = vendorByStatus.reduce((acc, r) => { acc[r.s] = r.c; return acc; }, {});
-    const totalOrdersAll = await scalar('SELECT COUNT(*) AS c FROM orders');
-    const pendingOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('pending','processing','pending_driver_assignment')`);
+    const prevSubscriptionRevenue = await scalar(
+      `SELECT COALESCE(SUM(amount),0) AS c FROM vendor_subscription_payments WHERE status = 'approved' AND created_at >= DATE_SUB(NOW(), INTERVAL ${prevInterval}) AND created_at < DATE_SUB(NOW(), INTERVAL ${interval})`
+    );
+    const pendingSubscriptions = await scalar(`SELECT COUNT(*) AS c FROM vendor_subscription_payments WHERE status = 'pending'`);
+    const approvedSubscriptions = await scalar(`SELECT COUNT(*) AS c FROM vendor_subscription_payments WHERE status = 'approved'`);
+    const totalSubscriptionRevenueAllTime = await scalar(`SELECT COALESCE(SUM(amount),0) AS c FROM vendor_subscription_payments WHERE status = 'approved'`);
+
+    // Subscription revenue chart
+    let revenueTrends = [];
+    try {
+      const groupExpr = period === 'year' ? "DATE_FORMAT(created_at, '%b')" : "DATE_FORMAT(created_at, '%b %d')";
+      const orderExpr = period === 'year' ? 'MONTH(created_at)' : 'DATE(created_at)';
+      const [trendRows] = await db.query(
+        `SELECT ${groupExpr} AS name, COALESCE(SUM(amount),0) AS value FROM vendor_subscription_payments WHERE status = 'approved' AND created_at >= DATE_SUB(NOW(), INTERVAL ${interval}) GROUP BY name, ${orderExpr} ORDER BY ${orderExpr}`
+      );
+      revenueTrends = trendRows;
+    } catch { revenueTrends = []; }
+
+    // Orders
+    await DriverModel.ensurePresenceSchema();
+    await db.query(`UPDATE drivers SET is_online = 0, status = 'offline' WHERE is_online = 1 AND (last_seen IS NULL OR last_seen < DATE_SUB(NOW(), INTERVAL 30 SECOND))`);
+    const norm = "REPLACE(LOWER(status), ' ', '_')";
+    const activeOrders    = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} NOT IN ('delivered','completed','cancelled','failed')`);
+    const totalOrdersAll  = await scalar('SELECT COUNT(*) AS c FROM orders');
+    const pendingOrders   = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('pending','processing','pending_driver_assignment')`);
     const activeDeliveries = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('accepted','preparing','driver_assigned','assigned','on_the_way','arrived')`);
     const completedOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('delivered','completed')`);
     const cancelledOrders = await scalar(`SELECT COUNT(*) AS c FROM orders WHERE ${norm} IN ('cancelled','failed')`);
-    const totalSales = await scalar(`SELECT COALESCE(SUM(total_amount),0) AS t FROM orders WHERE ${norm} IN ('delivered','completed')`, 't');
-    let totalPayments = 0;
-    try {
-      totalPayments = await scalar("SELECT COALESCE(SUM(amount),0) AS t FROM payments WHERE LOWER(status) = 'paid'", 't');
-    } catch { totalPayments = 0; }
 
-    // Trend calculation helper
-    const calculateTrend = (curr, prev) => {
+    // Drivers
+    const onlineDrivers = await scalar('SELECT COUNT(*) AS c FROM drivers WHERE is_online = 1 AND last_seen >= DATE_SUB(NOW(), INTERVAL 30 SECOND)');
+    const totalDrivers  = await scalar('SELECT COUNT(*) AS c FROM drivers');
+
+    // Users & vendors
+    const totalUsers   = await scalar("SELECT COUNT(*) AS c FROM users WHERE status IS NULL OR status <> 'deleted'");
+    const totalVendors = await scalar('SELECT COUNT(*) AS c FROM vendors');
+    const [vendorByStatus] = await db.query("SELECT verification_status AS s, COUNT(*) AS c FROM vendors GROUP BY verification_status");
+    const vs = vendorByStatus.reduce((acc, r) => { acc[r.s] = Number(r.c); return acc; }, {});
+
+    // Vendor business type distribution (real modules only, no "Other")
+    let vendorsByType = [];
+    try {
+      const [bTypes] = await db.query('SELECT id, name FROM business_types');
+      const [vendors] = await db.query('SELECT id, business_type FROM vendors');
+      const [vbt] = await db.query('SELECT vendor_id, business_type_id FROM vendor_business_types');
+
+      const moduleColors = {
+        'Gas Depot': '#10B981',
+        'Petrol/Diesel': '#3B82F6',
+        'Car Services': '#8B5CF6',
+        'Spare Parts': '#F59E0B',
+      };
+
+      const moduleDisplayNames = {
+        'Gas Depot': 'Gas Depot',
+        'Petrol Station': 'Petrol/Diesel',
+        'Spare Parts Shop': 'Spare Parts',
+        'Car Wash': 'Car Services',
+      };
+
+      const counts = {
+        'Gas Depot': new Set(),
+        'Petrol/Diesel': new Set(),
+        'Car Services': new Set(),
+        'Spare Parts': new Set(),
+      };
+
+      vbt.forEach(row => {
+        const bt = bTypes.find(t => t.id === row.business_type_id);
+        if (bt) {
+          const displayName = moduleDisplayNames[bt.name] || bt.name;
+          if (counts[displayName]) {
+            counts[displayName].add(row.vendor_id);
+          }
+        }
+      });
+
+      vendors.forEach(v => {
+        const str = (v.business_type || '').toLowerCase();
+        if (str.includes('gas') || str.includes('cylinder') || str.includes('lpg')) {
+          counts['Gas Depot'].add(v.id);
+        }
+        if (str.includes('petrol') || str.includes('fuel') || str.includes('diesel') || str.includes('station')) {
+          counts['Petrol/Diesel'].add(v.id);
+        }
+        if (str.includes('spare') || str.includes('part')) {
+          counts['Spare Parts'].add(v.id);
+        }
+        if (str.includes('car') || str.includes('wash') || str.includes('service')) {
+          counts['Car Services'].add(v.id);
+        }
+      });
+
+      vendorsByType = Object.entries(counts)
+        .map(([name, set]) => ({
+          name,
+          value: set.size,
+          color: moduleColors[name] || '#3B82F6',
+        }))
+        .filter(item => item.value >= 0)
+        .sort((a, b) => b.value - a.value);
+    } catch (typeErr) {
+      console.error('[ADMIN DASHBOARD] vendorsByType calculation error:', typeErr);
+      vendorsByType = [];
+    }
+
+    // Car Services overview
+    let carServicesStats = { pending: 0, awaitingWorker: 0, inProgress: 0, completed: 0, cancelled: 0, totalBookings: 0 };
+    let activeCarWorkers = 0;
+    try {
+      const [cwbRows] = await db.query(`SELECT LOWER(REPLACE(COALESCE(status,'pending'),' ','_')) AS s, COUNT(*) AS c FROM car_wash_bookings GROUP BY s`);
+      cwbRows.forEach(r => {
+        const s = r.s;
+        if (s === 'pending' || s === 'confirmed') carServicesStats.pending += Number(r.c);
+        else if (s === 'awaiting_worker' || s === 'worker_assigned') carServicesStats.awaitingWorker += Number(r.c);
+        else if (s === 'in_progress' || s === 'started') carServicesStats.inProgress += Number(r.c);
+        else if (s === 'completed') carServicesStats.completed += Number(r.c);
+        else if (s === 'cancelled') carServicesStats.cancelled += Number(r.c);
+        carServicesStats.totalBookings += Number(r.c);
+      });
+      activeCarWorkers = await scalar('SELECT COUNT(*) AS c FROM car_wash_workers WHERE is_active = 1');
+    } catch { /* car_wash tables may not exist yet */ }
+
+    // Recent subscription payments
+    let recentSubscriptions = [];
+    try {
+      const [subRows] = await db.query(`
+        SELECT sp.id, sp.plan_name, sp.amount, sp.payment_method, sp.status, sp.created_at,
+               COALESCE(v.business_name, v.name, 'Unknown Vendor') AS vendor_name
+        FROM vendor_subscription_payments sp
+        LEFT JOIN vendors v ON sp.vendor_id = v.id
+        ORDER BY sp.created_at DESC LIMIT 8
+      `);
+      recentSubscriptions = subRows;
+    } catch { recentSubscriptions = []; }
+
+    // Vendors awaiting approval
+    let pendingVendorsList = [];
+    try {
+      const [pvRows] = await db.query(`
+        SELECT id, COALESCE(business_name, name) AS business_name, email, created_at, business_type
+        FROM vendors WHERE verification_status = 'pending'
+        ORDER BY created_at DESC LIMIT 6
+      `);
+      pendingVendorsList = pvRows;
+    } catch { pendingVendorsList = []; }
+
+    // Recent orders
+    let recentOrders = [];
+    try {
+      const [orderRows] = await db.query(`
+        SELECT o.id, o.status, o.created_at,
+               COALESCE(u.username,'Guest') AS customer_name,
+               COALESCE(v.business_name, v.name,'') AS vendor_name
+        FROM orders o
+        LEFT JOIN customers c ON o.customer_id = c.id
+        LEFT JOIN users u ON c.user_id = u.id
+        LEFT JOIN vendors v ON o.vendor_id = v.id
+        ORDER BY o.created_at DESC LIMIT 8
+      `);
+      recentOrders = orderRows;
+    } catch { recentOrders = []; }
+
+    const trend = (curr, prev) => {
       if (!prev || prev === 0) return curr > 0 ? '+100%' : '0%';
-      const diff = ((curr - prev) / prev) * 100;
-      return (diff >= 0 ? '+' : '') + diff.toFixed(1) + '%';
+      const d = ((curr - prev) / prev) * 100;
+      return (d >= 0 ? '+' : '') + d.toFixed(1) + '%';
     };
 
-    const revenueTrendValue = calculateTrend(revenue[0].total || 0, prevRevenue[0].total || 0);
-    const ordersTrendValue = calculateTrend(totalOrders[0].count, prevTotalOrders[0].count);
-
     return {
-      revenue: revenue[0].total || 0,
-      revenueTrend: revenueTrendValue,
-      revenueTrendDir: (parseFloat(revenueTrendValue) >= 0 ? 'up' : 'down'),
-      totalCommission: totalCommission[0].total || 0,
-      activeOrders: activeOrders[0].count,
-      ordersTrend: ordersTrendValue,
-      ordersTrendDir: (parseFloat(ordersTrendValue) >= 0 ? 'up' : 'down'),
-      newCustomers: customerCount[0].count,
-      activeDrivers: driverCount[0].count,
-      onlineDrivers: onlineDrivers[0].count,
-      totalVendors: vendorCount[0].count,
-      pendingVendors: pendingVendors[0].count,
-      recentOrders: recentOrders,
-      revenueTrends: revenueTrends,
-      fuelDistribution: formattedFuel,
-
-      // All-time platform metrics
+      // Top cards
+      subscriptionRevenue,
+      subscriptionRevenueTrend: trend(subscriptionRevenue, prevSubscriptionRevenue),
+      subscriptionRevenueTrendDir: subscriptionRevenue >= prevSubscriptionRevenue ? 'up' : 'down',
+      pendingSubscriptions,
+      approvedSubscriptions,
+      totalSubscriptionRevenueAllTime,
+      activeOrders,
+      onlineDrivers,
+      totalDrivers,
+      // Platform overview
       totalUsers,
-      totalVendorsAll,
-      approvedVendors: vs.verified || 0,
-      rejectedVendors: vs.rejected || 0,
+      totalVendors,
+      approvedVendors:  vs.verified  || 0,
+      pendingVendors:   vs.pending   || 0,
+      rejectedVendors:  vs.rejected  || 0,
       suspendedVendors: vs.suspended || 0,
       totalOrders: totalOrdersAll,
       pendingOrders,
       activeDeliveries,
       completedOrders,
       cancelledOrders,
-      totalSales: Number(totalSales || 0),
-      totalPayments,
+      carServicesBookings: carServicesStats.totalBookings,
+      // Car services
+      carServices: carServicesStats,
+      activeCarWorkers,
+      // Charts
+      revenueTrends,
+      vendorsByType,
+      // Lists
+      recentSubscriptions,
+      pendingVendorsList,
+      recentOrders,
     };
   }
 
@@ -330,18 +423,7 @@ class AdminModel {
     if (isOnline) {
       await db.query('UPDATE users SET is_online = 1, last_seen = NOW(), last_login = NOW() WHERE id = ?', [userId]);
       
-      try {
-        const [users] = await db.query('SELECT u.username, r.name as role FROM users u JOIN roles r ON u.role_id = r.id WHERE u.id = ?', [userId]);
-        if (users.length > 0) {
-          const user = users[0];
-          await db.query(
-            'INSERT INTO admin_notifications (title, message, type) VALUES (?, ?, ?)',
-            ['User Online', `${user.username || 'User'} (${user.role}) is now online`, 'user_online']
-          );
-        }
-      } catch (err) {
-        console.error('Failed to create online notification', err);
-      }
+      // Update online status in users table without firing noisy notifications
     } else {
       await db.query('UPDATE users SET is_online = 0, last_seen = NOW() WHERE id = ?', [userId]);
     }
@@ -438,60 +520,71 @@ class AdminModel {
   }
 
   static async createVendor(vendorData) {
-    const { 
-      business_name, contact_name, email, phone, username, password, 
-      address, city, district, latitude, longitude, business_types, 
-      verification_status, logo_url, nira_id, government_patent, passport_number 
+    const {
+      business_name, contact_name, email, phone, username, password,
+      address, city, district, latitude, longitude, business_types,
+      verification_status, logo_url, nira_id, government_patent, passport_number, admin_notes
     } = vendorData;
     await ensureVendorSchema();
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    
-    // Find vendor role
-    const [roleRows] = await db.query('SELECT id FROM roles WHERE name = "vendor"');
-    const roleId = roleRows[0]?.id || 4; // vendor role is usually 4 based on deliveryapp.sql
-    
-    if (!password) throw new Error('A generated initial password is required.');
-    const password_hash = await require('bcryptjs').hash(password, 12);
-    
-    const [userResult] = await db.query(
-      'INSERT INTO users (username, email, password_hash, role_id, phone, status, must_change_password) VALUES (?, ?, ?, ?, ?, "active", 1)',
-      [username || business_name, normalizedEmail, password_hash, roleId, phone || null]
-    );
-    const userId = userResult.insertId;
 
-    let primary_type = null;
-    if (business_types && business_types.length > 0) {
-       // Only standard enums might be allowed in old column. Let's try to set to first if valid, or just null if DB allows.
-       // It's safer to pass the first one, the DB might accept it if we updated it, or we ignore if it errors.
-       primary_type = business_types[0];
-    }
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
 
-    console.log('DEBUG: SQL INSERT values:', [userId, business_name, business_name, contact_name || business_name, primary_type, address, city, district, latitude || null, longitude || null, verification_status || 'pending', logo_url || null]);
+      const [roleRows] = await connection.query('SELECT id FROM roles WHERE name = "vendor"');
+      const roleId = roleRows[0]?.id || 4;
 
-    const [vendorResult] = await db.query(
-      `INSERT INTO vendors 
-      (user_id, business_name, name, contact_name, email, password, phone, business_type,
-       address, city, district, latitude, longitude, verification_status, logo_url, nira_id, government_patent, passport_number)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        userId, business_name, business_name, contact_name || business_name,
-        normalizedEmail, password_hash, phone || null, primary_type,
-        address, city, district, latitude || null, longitude || null, 
-        verification_status || 'pending', logo_url || null, nira_id || null, government_patent || null, passport_number || null
-      ]
-    );
-    const vendorId = vendorResult.insertId;
+      if (!password) throw new Error('A generated initial password is required.');
+      const password_hash = await require('bcryptjs').hash(password, 12);
 
-    if (business_types && Array.isArray(business_types)) {
-      for (const type of business_types) {
-        // Find business_type_id
-        const [btRows] = await db.query('SELECT id FROM business_types WHERE name = ?', [type]);
-        if (btRows.length > 0) {
-          await db.query('INSERT IGNORE INTO vendor_business_types (vendor_id, business_type_id) VALUES (?, ?)', [vendorId, btRows[0].id]);
+      const userStatus = verification_status === 'rejected' || verification_status === 'suspended'
+        ? 'suspended'
+        : 'active';
+
+      const [userResult] = await connection.query(
+        'INSERT INTO users (username, email, password_hash, role_id, phone, status, must_change_password) VALUES (?, ?, ?, ?, ?, ?, 1)',
+        [username || business_name, normalizedEmail, password_hash, roleId, phone || null, userStatus]
+      );
+      const userId = userResult.insertId;
+
+      let primary_type = null;
+      if (business_types && business_types.length > 0) {
+        primary_type = business_types[0];
+      }
+
+      const [vendorResult] = await connection.query(
+        `INSERT INTO vendors
+        (user_id, business_name, name, contact_name, email, password, phone, business_type,
+         address, city, district, latitude, longitude, verification_status, logo_url, nira_id, government_patent, passport_number, admin_notes, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          userId, business_name, business_name, contact_name || business_name,
+          normalizedEmail, password_hash, phone || null, primary_type,
+          address, city, district, latitude || null, longitude || null,
+          verification_status || 'pending', logo_url || null, nira_id || null, government_patent || null, passport_number || null,
+          admin_notes || null, userStatus
+        ]
+      );
+      const vendorId = vendorResult.insertId;
+
+      if (business_types && Array.isArray(business_types)) {
+        for (const type of business_types) {
+          const [btRows] = await connection.query('SELECT id FROM business_types WHERE name = ?', [type]);
+          if (btRows.length > 0) {
+            await connection.query('INSERT IGNORE INTO vendor_business_types (vendor_id, business_type_id) VALUES (?, ?)', [vendorId, btRows[0].id]);
+          }
         }
       }
+
+      await connection.commit();
+      return vendorId;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
-    return vendorId;
   }
 
   static async updateVendor(id, vendorData) {
@@ -788,12 +881,27 @@ class AdminModel {
   }
   static async getAllOrders() {
     const [rows] = await db.query(`
-      SELECT o.*, u.username as customer_name, v.business_name as vendor_name
+      SELECT o.*,
+             u.username as customer_name,
+             u.phone as customer_phone,
+             u.email as customer_email,
+             v.business_name as vendor_name,
+             v.phone as vendor_phone,
+             v.address as pickup_address,
+             d.id as driver_id,
+             d.name as driver_name,
+             d.phone as driver_phone,
+             d.vehicle_type,
+             d.plate_number,
+             d.is_online as driver_is_online,
+             d.current_lat as driver_lat,
+             d.current_lng as driver_lng
       FROM orders o
       JOIN customers c ON o.customer_id = c.id
       JOIN users u ON c.user_id = u.id
       JOIN vendors v ON o.vendor_id = v.id
-      WHERE o.status NOT IN ('delivered', 'cancelled')
+      LEFT JOIN drivers d ON o.driver_id = d.id
+      WHERE o.status NOT IN ('completed', 'cancelled')
       ORDER BY o.created_at DESC
     `);
     return rows;

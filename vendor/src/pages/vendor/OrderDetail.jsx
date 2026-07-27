@@ -273,14 +273,6 @@ const OrderDetail = () => {
               Cancel
             </button>
           )}
-
-          <button
-            onClick={loadOrder}
-            className="p-2.5 border border-outline-variant/10 hover:bg-surface-container-high rounded-xl transition-colors"
-            title="Refresh order"
-          >
-            <span className="material-symbols-outlined text-on-surface-variant text-lg">refresh</span>
-          </button>
         </div>
       </div>
 

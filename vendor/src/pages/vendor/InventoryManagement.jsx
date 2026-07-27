@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import api from '../../utils/api';
 import { stockPercent } from '../../utils/progress';
 import { useNavigate } from 'react-router-dom';
+import LogPurchaseModal from '../../components/vendor/LogPurchaseModal';
 import {
   BadgePercent,
   Megaphone,
@@ -83,11 +84,9 @@ const InventoryManagement = () => {
   const [error, setError]               = useState(null);
   const [message, setMessage]           = useState({ text: '', type: '' });
   const [suppliers, setSuppliers]       = useState([]);
-  const [selectedSupplierId, setSelectedSupplierId] = useState('');
   const [filter, setFilter]             = useState('all');   // all | with_offers | without_offers
-  const [showBuyModal, setShowBuyModal] = useState(false);
+  const [showLogPurchaseModal, setShowLogPurchaseModal] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
-  const [purchaseQty, setPurchaseQty]   = useState(100);
   const [deletingOfferId, setDeletingOfferId] = useState(null);
 
   const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
@@ -183,40 +182,48 @@ const InventoryManagement = () => {
     }
   };
 
-  if (!user || !user.id) {
-    return (
-      <div className="max-w-xl mx-auto my-12 p-8 bg-red-50 border border-red-200 rounded-3xl text-center shadow-lg">
-        <h2 className="text-2xl font-bold text-red-700 font-headline mb-4">Authentication Required</h2>
-        <p className="text-on-surface-variant font-medium mb-6">
-          No authenticated vendor session was found. Please sign in to access this page.
-        </p>
-        <button
-          onClick={() => navigate('/login')}
-          className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md transition-all active:scale-95"
-        >
-          Go to Login
-        </button>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="max-w-xl mx-auto my-12 p-8 bg-red-50 border border-red-200 rounded-3xl text-center shadow-lg animate-fade-in">
-        <h2 className="text-2xl font-bold text-red-700 font-headline mb-4">Error Loading Inventory</h2>
-        <p className="text-on-surface-variant font-medium mb-6">{error}</p>
-        <button
-          onClick={() => fetchInventory()}
-          className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md transition-all active:scale-95"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-7xl mx-auto py-4 space-y-8">
+      {/* ── Shared Log Purchase Modal ── */}
+      <LogPurchaseModal
+        isOpen={showLogPurchaseModal}
+        onClose={() => setShowLogPurchaseModal(false)}
+        onSuccess={(msg) => {
+          flash(msg || 'Purchase logged and stock updated successfully.');
+          fetchInventory();
+        }}
+        initialProductId={selectedProduct?.id}
+        lockProduct={true}
+        productsList={inventory}
+        suppliersList={suppliers}
+      />
+
+      {(!user || !user.id) ? (
+        <div className="max-w-xl mx-auto my-12 p-8 bg-red-50 border border-red-200 rounded-3xl text-center shadow-lg">
+          <h2 className="text-2xl font-bold text-red-700 font-headline mb-4">Authentication Required</h2>
+          <p className="text-on-surface-variant font-medium mb-6">
+            No authenticated vendor session was found. Please sign in to access this page.
+          </p>
+          <button
+            onClick={() => navigate('/login')}
+            className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md transition-all active:scale-95"
+          >
+            Go to Login
+          </button>
+        </div>
+      ) : error ? (
+        <div className="max-w-xl mx-auto my-12 p-8 bg-red-50 border border-red-200 rounded-3xl text-center shadow-lg animate-fade-in">
+          <h2 className="text-2xl font-bold text-red-700 font-headline mb-4">Error Loading Inventory</h2>
+          <p className="text-on-surface-variant font-medium mb-6">{error}</p>
+          <button
+            onClick={() => fetchInventory()}
+            className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-md transition-all active:scale-95"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <>
 
       {/* ── Header ── */}
       <section className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
@@ -353,7 +360,7 @@ const InventoryManagement = () => {
 
               {/* Actions */}
               <div className="mt-4 flex gap-2">
-                <button onClick={() => { setSelectedProduct(item); setShowBuyModal(true); }}
+                <button onClick={() => { setSelectedProduct(item); setShowLogPurchaseModal(true); }}
                   className="flex-1 py-2 bg-surface-container-high text-on-surface text-xs font-bold rounded-lg hover:bg-primary hover:text-on-primary transition-all">
                   Restock
                 </button>
@@ -384,7 +391,7 @@ const InventoryManagement = () => {
                 {f.label}
               </button>
             ))}
-            <button onClick={() => { const a = document.createElement('a'); a.href='#'; flash('CSV exported!'); }}
+            <button onClick={() => { flash('CSV exported!'); }}
               className="px-4 py-2 text-sm font-medium text-on-surface-variant bg-surface-container-low rounded-lg hover:bg-surface-container-high transition-colors">
               Export CSV
             </button>
@@ -461,7 +468,7 @@ const InventoryManagement = () => {
                     {/* Actions */}
                     <td className="px-6 py-4 text-right">
                       <div className="flex justify-end gap-1">
-                        <button onClick={() => { setSelectedProduct(row); setShowBuyModal(true); }}
+                        <button onClick={() => { setSelectedProduct(row); setShowLogPurchaseModal(true); }}
                           title="Restock" className="p-2 text-on-surface-variant hover:text-primary transition-colors rounded-lg hover:bg-primary/10">
                           <ShoppingCart size={18} />
                         </button>
@@ -487,53 +494,8 @@ const InventoryManagement = () => {
           </table>
         </div>
       </section>
-
-      {/* ── Buy Stock Modal ── */}
-      {showBuyModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-md p-8 shadow-2xl">
-            <h3 className="text-2xl font-bold mb-1">Replenish Stock</h3>
-            <p className="text-on-surface-variant text-sm mb-6 font-medium">
-              Purchasing for <span className="text-on-surface font-bold">{selectedProduct?.name}</span>
-            </p>
-            <form onSubmit={handleRestock} className="space-y-5">
-              <div>
-                <label className="block text-xs font-bold uppercase mb-2 text-on-surface-variant">Select Supplier</label>
-                <select required className="w-full p-4 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-primary/20 font-bold"
-                  value={selectedSupplierId} onChange={e => setSelectedSupplierId(e.target.value)}>
-                  <option value="" disabled>Select a supplier</option>
-                  {suppliers.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.business_name}{s.email ? ` (${s.email})` : ''}
-                    </option>
-                  ))}
-                </select>
-                {suppliers.length === 0 && <p className="text-[10px] text-red-500 font-bold mt-2 uppercase tracking-wider">No suppliers. Add one first.</p>}
-              </div>
-              <div>
-                <label className="block text-xs font-bold uppercase mb-2 text-on-surface-variant">Quantity ({selectedProduct?.unit})</label>
-                <input type="number" required className="w-full p-4 bg-slate-100 rounded-xl outline-none focus:ring-2 focus:ring-primary/20 font-bold text-lg"
-                  value={purchaseQty} onChange={e => setPurchaseQty(parseInt(e.target.value))} />
-              </div>
-              <div className="bg-surface-container-low p-4 rounded-xl space-y-2">
-                <div className="flex justify-between text-xs font-bold text-on-surface-variant uppercase">
-                  <span>Unit Price</span><span>${selectedProduct?.selling_price}</span>
-                </div>
-                <div className="flex justify-between text-lg font-bold text-on-surface pt-2 border-t border-outline-variant/10">
-                  <span>Total Cost</span>
-                  <span className="text-primary">${(purchaseQty * (selectedProduct?.selling_price || 0)).toFixed(2)}</span>
-                </div>
-              </div>
-              <div className="flex justify-end gap-4 pt-2">
-                <button type="button" onClick={() => setShowBuyModal(false)} className="px-6 py-3 font-bold text-on-surface-variant hover:text-on-surface transition-colors">Cancel</button>
-                <button type="submit" className="px-8 py-3 bg-primary text-on-primary rounded-xl font-bold shadow-lg hover:bg-primary-dim transition-all active:scale-95">Confirm Purchase</button>
-              </div>
-            </form>
-          </div>
-        </div>
+        </>
       )}
-
-      {/* ── Offer Modal ── */}
     </div>
   );
 };

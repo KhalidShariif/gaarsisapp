@@ -364,39 +364,112 @@ class AdminController {
 
   static async createVendor(req, res) {
     try {
-      const { business_name, email, phone } = req.body;
-      const errors = collect({
+      const {
+        business_name,
+        contact_name,
+        email,
+        phone,
+        username,
+        password,
+        auto_password,
+        address,
+        city,
+        district,
+        latitude,
+        longitude,
+        business_types,
+        identity_document_type,
+        verification_status,
+        admin_notes,
+      } = req.body;
+
+      const files = req.files || {};
+      const niraDocument = files.nira_id_document?.[0];
+      const patentDocument = files.government_patent_document?.[0];
+      const passportDocument = files.passport_document?.[0];
+      const logoDocument = files.logo_document?.[0];
+
+      const getDocPath = (file) => (file?.filename ? `uploads/vendor-documents/${file.filename}` : null);
+
+      const normalizedIdentityType = String(identity_document_type || '').trim().toLowerCase();
+      const nira_id = normalizedIdentityType === 'nira' ? getDocPath(niraDocument) : null;
+      const passport_number = normalizedIdentityType === 'passport' ? getDocPath(passportDocument) : null;
+      const government_patent = getDocPath(patentDocument);
+      const logo_url = getDocPath(logoDocument);
+
+      const normalizedEmail = String(email || '').trim().toLowerCase();
+      const normalizedPhone = String(phone || '').trim();
+      const normalizedUsername = String(username || normalizedEmail.split('@')[0] || '').trim();
+
+      const validationErrors = collect({
         business_name: !isName(business_name) ? 'Business name is required (2–80 characters).' : null,
-        email: !isEmail(email) ? 'A valid email address is required.' : null,
-        phone: phone && !isPhone(phone) ? 'Enter a valid phone number.' : null,
+        contact_name: !isName(contact_name) ? 'Owner name is required (2–80 characters).' : null,
+        email: !isEmail(normalizedEmail) ? 'A valid email address is required.' : null,
+        phone: normalizedPhone && !isPhone(normalizedPhone) ? 'Enter a valid phone number.' : null,
+        address: !lenBetween(address, 5, 255) ? 'Location must be 5–255 characters.' : null,
       });
-      if (errors) return res.status(400).json({ message: 'Validation failed.', errors });
-      if (await emailInUse(email)) {
-        return res.status(409).json({ message: 'This email is already registered.', errors: { email: 'Email already in use.' } });
+
+      if (validationErrors) {
+        return res.status(400).json({ message: 'Validation failed.', errors: validationErrors });
       }
 
-      // Email delivery is best-effort — account creation must not fail if SMTP is unconfigured.
-      const initialPassword = crypto.randomBytes(18).toString('base64url');
-      const vendorId = await AdminModel.createVendor({ ...req.body, password: initialPassword });
-      // Try to send email; fall back gracefully if SMTP not configured
+      if (await emailInUse(normalizedEmail)) {
+        return res.status(409).json({ message: 'This email is already registered.', errors: { email: 'Email address already in use.' } });
+      }
+
+      let rawPassword = String(password || '').trim();
+      if (!rawPassword || auto_password === 'true' || auto_password === true) {
+        rawPassword = crypto.randomBytes(6).toString('hex') + 'A1!';
+      }
+
+      let parsedBusinessTypes = business_types;
+      if (typeof business_types === 'string') {
+        try {
+          parsedBusinessTypes = JSON.parse(business_types);
+        } catch {
+          parsedBusinessTypes = business_types.split(',').map((s) => s.trim()).filter(Boolean);
+        }
+      }
+
+      const vendorId = await AdminModel.createVendor({
+        business_name: String(business_name || '').trim(),
+        contact_name: String(contact_name || '').trim(),
+        email: normalizedEmail,
+        phone: normalizedPhone || null,
+        username: normalizedUsername,
+        password: rawPassword,
+        address: String(address || '').trim(),
+        city: String(city || '').trim(),
+        district: String(district || '').trim(),
+        latitude: latitude || null,
+        longitude: longitude || null,
+        business_types: Array.isArray(parsedBusinessTypes) ? parsedBusinessTypes : [],
+        verification_status: verification_status || 'pending',
+        admin_notes: String(admin_notes || '').trim() || null,
+        nira_id,
+        government_patent,
+        passport_number,
+        logo_url,
+      });
+
       let emailSent = false;
       try {
         assertEmailConfigured();
-        await sendInitialPassword({ email: req.body.email, name: req.body.business_name, password: initialPassword });
+        await sendInitialPassword({ email: normalizedEmail, name: business_name, password: rawPassword });
         emailSent = true;
       } catch (emailErr) {
-        console.warn('[WARN] SMTP not configured — initial password logged below:');
-        console.warn(`[VENDOR EMAIL] Initial-password delivery failed for vendor ${vendorId}.`);
+        console.warn(`[VENDOR EMAIL] Initial-password delivery omitted for vendor ${vendorId}.`);
       }
-      res.status(201).json({
-        message: 'Vendor created successfully',
+
+      return res.status(201).json({
+        message: 'Vendor registered successfully by Admin.',
         vendorId,
-        initialPassword: undefined,
-        emailSent
+        initialPassword: rawPassword,
+        emailSent,
       });
     } catch (error) {
       console.error('Create Vendor Error:', error);
-      res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to create vendor.' });
+      return res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to create vendor.' });
     }
   }
 
@@ -1112,11 +1185,18 @@ class AdminController {
   static async getNotifications(req, res) {
     try {
       const limit = parseInt(req.query.limit) || 50;
-      const notifications = await NotificationModel.getAdminNotifications(limit);
-      res.json(notifications);
+      const category = req.query.category || 'all';
+      const unread = req.query.unread;
+      const result = await NotificationModel.getAdminNotifications({ limit, category, unread });
+      res.json({
+        success: true,
+        data: result.notifications,
+        notifications: result.notifications,
+        unread_count: result.unread_count
+      });
     } catch (error) {
       console.error('Error fetching notifications:', error);
-      res.status(500).json({ message: 'Failed to fetch notifications' });
+      res.status(500).json({ success: false, message: 'Failed to fetch notifications' });
     }
   }
 
@@ -1153,6 +1233,189 @@ class AdminController {
     } catch (error) {
       console.error('Error fetching notification logs:', error);
       res.status(500).json({ message: 'Failed to fetch notification logs' });
+    }
+  }
+
+  // ─── ADMIN SECURITY & PROFILE ───────────────────────────────────────────────
+
+  static async getProfile(req, res) {
+    try {
+      const userId = req.user.id;
+      const [rows] = await db.query(
+        `SELECT u.id, u.username, u.email, u.phone, u.status, u.last_login, u.created_at, r.name AS role_name
+         FROM users u
+         JOIN roles r ON u.role_id = r.id
+         WHERE u.id = ?`,
+        [userId]
+      );
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Admin profile not found.' });
+      }
+      const user = rows[0];
+      res.json({
+        success: true,
+        profile: {
+          id: user.id,
+          fullName: user.username || 'System Admin',
+          username: user.username || 'admin',
+          email: user.email,
+          role: user.role_name ? user.role_name.toUpperCase() : 'SUPER ADMIN',
+          lastLogin: user.last_login || user.created_at,
+          phone: user.phone || ''
+        }
+      });
+    } catch (error) {
+      console.error('Error fetching admin profile:', error);
+      res.status(500).json({ success: false, message: 'Failed to fetch admin profile.' });
+    }
+  }
+
+  static async updateSecurityEmail(req, res) {
+    try {
+      const userId = req.user.id;
+      const { newEmail, confirmNewEmail, currentPassword } = req.body;
+
+      if (!currentPassword) {
+        return res.status(400).json({ success: false, message: 'Current password is required to change email.' });
+      }
+      if (!newEmail || !confirmNewEmail) {
+        return res.status(400).json({ success: false, message: 'New email and confirm email are required.' });
+      }
+      if (newEmail.trim().toLowerCase() !== confirmNewEmail.trim().toLowerCase()) {
+        return res.status(400).json({ success: false, message: 'New email and confirmation email do not match.' });
+      }
+
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(newEmail.trim())) {
+        return res.status(400).json({ success: false, message: 'Invalid email address format.' });
+      }
+
+      const [rows] = await db.query('SELECT password_hash, email FROM users WHERE id = ?', [userId]);
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'User not found.' });
+      }
+      const user = rows[0];
+
+      const isPasswordValid = await bcrypt.compare(currentPassword, user.password_hash);
+      if (!isPasswordValid) {
+        return res.status(401).json({ success: false, message: 'Incorrect current password.' });
+      }
+
+      const targetEmail = newEmail.trim().toLowerCase();
+
+      const [existing] = await db.query('SELECT id FROM users WHERE email = ? AND id <> ?', [targetEmail, userId]);
+      if (existing.length > 0) {
+        return res.status(409).json({ success: false, message: 'This email address is already in use by another account.' });
+      }
+
+      await db.query('UPDATE users SET email = ? WHERE id = ?', [targetEmail, userId]);
+
+      NotificationModel.createAdminNotification({
+        title: 'Admin Email Changed',
+        message: `Admin email updated to ${targetEmail}.`,
+        category: 'security',
+        severity: 'warning',
+        type: 'email_changed',
+        relatedId: userId,
+        targetUrl: '/admin/settings'
+      }).catch(() => {});
+
+      res.json({ success: true, message: 'Email address updated successfully!', email: targetEmail });
+    } catch (error) {
+      console.error('Error updating admin email:', error);
+      res.status(500).json({ success: false, message: 'Failed to update email address.' });
+    }
+  }
+
+  static async updateSecurityPassword(req, res) {
+    try {
+      const userId = req.user.id;
+      const { currentPassword, newPassword, confirmPassword } = req.body;
+
+      if (!currentPassword) {
+        return res.status(400).json({ success: false, message: 'Current password is required.' });
+      }
+      if (!newPassword || !confirmPassword) {
+        return res.status(400).json({ success: false, message: 'New password and confirmation password are required.' });
+      }
+      if (newPassword !== confirmPassword) {
+        return res.status(400).json({ success: false, message: 'New password and confirm password do not match.' });
+      }
+
+      if (newPassword.length < 8) {
+        return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+      }
+      if (!/[A-Z]/.test(newPassword)) {
+        return res.status(400).json({ success: false, message: 'Password must include at least one uppercase letter (A-Z).' });
+      }
+      if (!/[a-z]/.test(newPassword)) {
+        return res.status(400).json({ success: false, message: 'Password must include at least one lowercase letter (a-z).' });
+      }
+      if (!/[0-9]/.test(newPassword)) {
+        return res.status(400).json({ success: false, message: 'Password must include at least one number (0-9).' });
+      }
+      if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(newPassword)) {
+        return res.status(400).json({ success: false, message: 'Password must include at least one special character (!@#$%^&* etc).' });
+      }
+
+      const [rows] = await db.query('SELECT password_hash FROM users WHERE id = ?', [userId]);
+      if (rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'User not found.' });
+      }
+      const user = rows[0];
+
+      const isPasswordValid = await bcrypt.compare(currentPassword, user.password_hash);
+      if (!isPasswordValid) {
+        return res.status(401).json({ success: false, message: 'Incorrect current password.' });
+      }
+
+      const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+      await db.query(
+        'UPDATE users SET password_hash = ?, password_changed_at = NOW(), must_change_password = 0 WHERE id = ?',
+        [hashedPassword, userId]
+      );
+
+      NotificationModel.createAdminNotification({
+        title: 'Admin Password Changed',
+        message: 'Admin account password was updated. Re-authentication required.',
+        category: 'security',
+        severity: 'critical',
+        type: 'password_changed',
+        relatedId: userId,
+        targetUrl: '/admin/settings'
+      }).catch(() => {});
+
+      res.json({
+        success: true,
+        message: 'Password updated successfully! For security reasons, you will now be logged out.',
+        forceLogout: true
+      });
+    } catch (error) {
+      console.error('Error updating admin password:', error);
+      res.status(500).json({ success: false, message: 'Failed to update password.' });
+    }
+  }
+
+  static async logoutOtherSessions(req, res) {
+    try {
+      const userId = req.user.id;
+      await db.query('UPDATE users SET password_changed_at = NOW() WHERE id = ?', [userId]);
+
+      NotificationModel.createAdminNotification({
+        title: 'Sessions Terminated',
+        message: 'All other active admin sessions were forcibly logged out.',
+        category: 'security',
+        severity: 'warning',
+        type: 'sessions_invalidated',
+        relatedId: userId,
+        targetUrl: '/admin/settings'
+      }).catch(() => {});
+
+      res.json({ success: true, message: 'All other active sessions have been terminated successfully.' });
+    } catch (error) {
+      console.error('Error terminating sessions:', error);
+      res.status(500).json({ success: false, message: 'Failed to terminate sessions.' });
     }
   }
 

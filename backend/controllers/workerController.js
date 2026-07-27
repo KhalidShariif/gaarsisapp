@@ -174,17 +174,17 @@ class WorkerController {
         // queue both reflect the worker's action in real time. Best-effort — a
         // notification failure must never fail the status change itself.
         const io = req.app.get('io');
-        if (action !== 'accept') {
-          try {
-            await notifyCustomerStatus(io, result.booking);
-            await notifyVendor(io, result.booking, {
-              title: 'Car wash job updated',
-              message: `${result.booking.booking_code} is now "${result.booking.status}".`,
-              type: 'car_wash_worker_update',
-            });
-          } catch (notifyError) {
-            console.warn('[WORKER] notification failed:', notifyError.message);
-          }
+        try {
+          await notifyCustomerStatus(io, result.booking);
+          await notifyVendor(io, result.booking, {
+            title: action === 'decline' ? 'Worker Declined Job' : 'Car wash job updated',
+            message: action === 'decline'
+              ? `Booking ${result.booking.booking_code} was declined by worker. Please reassign.`
+              : `${result.booking.booking_code} is now "${result.booking.status}".`,
+            type: 'car_wash_worker_update',
+          });
+        } catch (notifyError) {
+          console.warn('[WORKER] notification failed:', notifyError.message);
         }
         res.json({ success: true, data: result.booking });
       } catch (error) {
@@ -272,6 +272,7 @@ class WorkerController {
 
 // Bind the pipeline actions to concrete handlers.
 WorkerController.acceptJob = WorkerController._transition('accept');
+WorkerController.declineJob = WorkerController._transition('decline');
 WorkerController.startJob = WorkerController._transition('start');
 WorkerController.readyJob = WorkerController._transition('ready');
 WorkerController.completeJob = WorkerController._transition('complete');

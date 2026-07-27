@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2, RefreshCw, Inbox, AlertTriangle } from 'lucide-react';
 import { statusMeta, workerInitials } from '../../pages/worker/workerStatus';
 
-// ─── Car Wash Worker design system ────────────────────────────────────────────
+// ─── Car Services Worker design system ────────────────────────────────────────────
 // A clean, mobile-first kit shared by every worker screen. Blue / white / green,
 // rounded cards, soft shadows — matching the provided design.
 

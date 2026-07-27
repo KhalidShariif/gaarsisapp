@@ -8,7 +8,6 @@ const serviceTypeOptions = [
   { name: 'Petrol/Diesel', unit: 'Liters' },
   { name: 'Gas Cylinder', unit: 'KG' },
   { name: 'Spare Parts', unit: 'Units' },
-  { name: 'Car Wash', unit: 'Session' },
 ];
 
 const normalizeLabel = (value) => String(value || '').trim().toLowerCase();
@@ -53,7 +52,7 @@ const ProductsManagement = () => {
     return Object.keys(errors).length === 0;
   };
   const pageTitle = 'Business Catalog';
-  const pageSubtitle = 'Manage Petrol/Diesel, Gas Cylinder, Spare Parts, and Car Wash offerings in one place.';
+  const pageSubtitle = 'Manage Petrol/Diesel, Gas Cylinder, and Spare Parts inventory.';
   const addButtonLabel = 'Add New Item';
   const modalTitle = editMode ? 'Edit Item' : 'Add New Item';
   const getDefaultCategoryId = () => {
@@ -70,7 +69,6 @@ const ProductsManagement = () => {
   const getDefaultUnitForCategoryName = (categoryName) => {
     const normalized = normalizeLabel(categoryName);
     if (normalized === normalizeLabel('Gas Cylinder')) return 'KG';
-    if (normalized === normalizeLabel('Car Wash')) return 'Session';
     if (normalized === normalizeLabel('Petrol/Diesel')) return 'Liters';
     return 'Units';
   };
@@ -123,9 +121,28 @@ const ProductsManagement = () => {
     }
   };
 
+  // Deduplicate physical product categories for filter bar
+  const physicalCategories = categories.filter((cat) => {
+    const norm = normalizeLabel(cat.name);
+    return !['car wash', 'car service', 'car services'].includes(norm);
+  }).reduce((acc, cat) => {
+    const norm = normalizeLabel(cat.name);
+    if (!acc.some(c => normalizeLabel(c.name) === norm)) {
+      acc.push(cat);
+    }
+    return acc;
+  }, []);
+
+  // Filter out any service items from physical products
+  const physicalProducts = products.filter(p => {
+    const cat = categories.find(c => String(c.id) === String(p.category_id));
+    const normName = cat ? normalizeLabel(cat.name) : '';
+    return !['car wash', 'car service', 'car services'].includes(normName);
+  });
+
   const filteredProducts = selectedCategory === 'All' 
-    ? products 
-    : products.filter(p => p.category_id === selectedCategory);
+    ? physicalProducts 
+    : physicalProducts.filter(p => String(p.category_id) === String(selectedCategory));
 
   const handleDeleteProduct = async (id) => {
     if (!window.confirm('Are you sure you want to delete this product?')) return;
@@ -512,8 +529,8 @@ const ProductsManagement = () => {
                 <label className="block text-xs font-bold uppercase mb-2">
                   {normalizeLabel(selectedCategoryName) === normalizeLabel('Gas Cylinder')
                     ? 'Unit (KG)'
-                    : normalizeLabel(selectedCategoryName) === normalizeLabel('Car Wash')
-                      ? 'Package / Session'
+                    : normalizeLabel(selectedCategoryName) === normalizeLabel('Petrol/Diesel')
+                      ? 'Unit (Liters)'
                       : 'Unit / Size'}
                 </label>
                 <input 
@@ -523,34 +540,12 @@ const ProductsManagement = () => {
                   placeholder={
                     normalizeLabel(selectedCategoryName) === normalizeLabel('Gas Cylinder')
                       ? 'KG'
-                      : normalizeLabel(selectedCategoryName) === normalizeLabel('Car Wash')
-                        ? 'Session'
-                        : normalizeLabel(selectedCategoryName) === normalizeLabel('Petrol/Diesel')
-                          ? 'Liters'
-                          : 'Units'
+                      : normalizeLabel(selectedCategoryName) === normalizeLabel('Petrol/Diesel')
+                        ? 'Liters'
+                        : 'Units'
                   }
                   onChange={e => setFormData({...formData, unit: e.target.value})}
                 />
-              </div>
-              {/* Real maximum capacity — drives the stock/tank fill bars. Left
-                  blank, no percentage is shown rather than a made-up one. */}
-              <div>
-                <label className="block text-xs font-bold uppercase mb-2">
-                  Maximum Capacity <span className="text-on-surface-variant normal-case font-medium">(optional)</span>
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className="w-full p-3 bg-slate-100 rounded-xl outline-none font-bold"
-                  value={formData.max_stock_level ?? ''}
-                  placeholder={`Full capacity in ${formData.unit || 'units'} — e.g. 100`}
-                  onChange={e => setFormData({ ...formData, max_stock_level: e.target.value })}
-                />
-                <p className="text-[11px] text-on-surface-variant mt-1">
-                  Used to calculate the stock fill percentage (current ÷ capacity). Leave blank if this item has no fixed capacity.
-                </p>
-                <FieldErr msg={fieldErrors.max_stock_level} />
               </div>
               <div className="flex items-center gap-3 mt-2">
                 <input
@@ -593,7 +588,7 @@ const ProductsManagement = () => {
         >
           All
         </button>
-        {categories.map((cat) => (
+        {physicalCategories.map((cat) => (
           <button 
             key={cat.id} 
             onClick={() => setSelectedCategory(cat.id)}

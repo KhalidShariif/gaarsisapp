@@ -6,21 +6,26 @@ const { validateScheduling } = require('../utils/serverTime');
 const STATUS_TRANSITIONS = {
   pending: ['confirmed', 'rejected', 'payment_failed'],
   confirmed: ['worker_assigned', 'cancelled'],
-  worker_assigned: ['washing', 'cancelled'],
-  washing: ['ready'],
+  worker_assigned: ['worker_accepted', 'worker_declined', 'washing', 'cancelled', 'confirmed'],
+  worker_accepted: ['washing', 'cancelled', 'worker_declined'],
+  worker_declined: ['confirmed'],
+  washing: ['ready', 'completed'],
   ready: ['completed'],
-  completed: [],
+  completed: ['customer_rated'],
+  customer_rated: [],
   cancelled: [],
   rejected: [],
   payment_failed: ['pending', 'cancelled'],
 };
 
-const ACTIVE_STATUSES = ['pending', 'confirmed', 'worker_assigned', 'washing', 'ready'];
+const ACTIVE_STATUSES = ['pending', 'confirmed', 'worker_assigned', 'worker_accepted', 'washing', 'ready'];
 const CUSTOMER_CANCELLABLE_STATUSES = ['pending', 'confirmed', 'worker_assigned', 'payment_failed'];
 const STATUS_TIMESTAMP_COLUMNS = {
   pending: 'submitted_at',
   confirmed: 'confirmed_at',
   worker_assigned: 'worker_assigned_at',
+  worker_accepted: 'worker_accepted_at',
+  worker_declined: 'worker_declined_at',
   washing: 'started_at',
   ready: 'ready_at',
   completed: 'completed_at',
@@ -30,7 +35,7 @@ const STATUS_TIMESTAMP_COLUMNS = {
 };
 
 // A worker is "occupied" while attached to any of these booking statuses.
-const OCCUPYING_STATUSES = ['worker_assigned', 'washing', 'ready'];
+const OCCUPYING_STATUSES = ['worker_assigned', 'worker_accepted', 'washing', 'ready'];
 
 const toNum = (v) => Number.parseFloat(v || 0) || 0;
 const modelError = (code, message, extra = {}) => ({ error: code, message, ...extra });
@@ -134,7 +139,7 @@ const validateWorkerInput = (data, { partial = false } = {}) => {
       try { skillArr = JSON.parse(data.skills); } catch { skillArr = []; }
     }
     if (!Array.isArray(skillArr) || skillArr.length === 0) {
-      errors.skills = 'At least one Car Wash service/skill must be selected.';
+      errors.skills = 'At least one Car service/skill must be selected.';
     }
   }
   if (given('worker_status') && !['active', 'inactive'].includes(String(data.worker_status))) {
@@ -544,19 +549,20 @@ const CarWashModel = {
     const profile_image = data.profile_image || null;
     const worker_status = data.worker_status === 'inactive' ? 'inactive' : 'active';
     const is_active = worker_status === 'inactive' ? 0 : 1;
-    const availability_status = ['available', 'busy', 'offline'].includes(data.availability_status) ? data.availability_status : 'available';
+    const availability_status = ['available', 'busy', 'offline'].includes(data.availability_status) ? data.availability_status : 'offline';
+    const is_online = availability_status === 'available' ? 1 : 0;
     const skills = Array.isArray(data.skills) ? JSON.stringify(data.skills) : (data.skills || null);
     const notes = data.notes || null;
 
     const [res] = await db.query(
       `INSERT INTO car_wash_workers (
         vendor_id, personnel_type, name, first_name, last_name, phone, email, username, password_hash,
-        date_of_birth, address, profile_image, photo, worker_status, is_active, availability_status, status,
+        date_of_birth, address, profile_image, photo, worker_status, is_active, availability_status, status, is_online,
         skills, notes
-      ) VALUES (?, 'car_wash_worker', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, 'car_wash_worker', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         vendorId, name, first_name, last_name, phone, email, username, password_hash,
-        dob, address, profile_image, profile_image, worker_status, is_active, availability_status, availability_status,
+        dob, address, profile_image, profile_image, worker_status, is_active, availability_status, availability_status, is_online,
         skills, notes
       ]
     );
@@ -835,7 +841,18 @@ const CarWashModel = {
         break;
     }
     const [rows] = await db.query(
-      `SELECT b.* FROM car_wash_bookings b
+      `SELECT b.*,
+              CASE
+                WHEN b.customer_name IS NOT NULL AND LOWER(TRIM(b.customer_name)) != 'customer' AND TRIM(b.customer_name) != '' THEN b.customer_name
+                WHEN c.first_name IS NOT NULL OR c.last_name IS NOT NULL THEN TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, '')))
+                WHEN u.username IS NOT NULL THEN u.username
+                ELSE 'Customer'
+              END AS customer_name,
+              COALESCE(NULLIF(TRIM(b.customer_phone), ''), u.phone) AS customer_phone,
+              COALESCE(NULLIF(TRIM(b.service_address), ''), 'Mogadishu') AS service_address
+       FROM car_wash_bookings b
+       LEFT JOIN customers c ON b.customer_id = c.id
+       LEFT JOIN users u ON c.user_id = u.id
        WHERE ${clauses.join(' AND ')}
        ORDER BY b.scheduled_date ASC, b.scheduled_time ASC, b.id DESC`,
       params
@@ -847,7 +864,19 @@ const CarWashModel = {
   async workerJobDetail(workerId, bookingId) {
     await ensureCarWashSchema();
     const [rows] = await db.query(
-      'SELECT b.* FROM car_wash_bookings b WHERE b.id = ? AND b.worker_id = ?',
+      `SELECT b.*,
+              CASE
+                WHEN b.customer_name IS NOT NULL AND LOWER(TRIM(b.customer_name)) != 'customer' AND TRIM(b.customer_name) != '' THEN b.customer_name
+                WHEN c.first_name IS NOT NULL OR c.last_name IS NOT NULL THEN TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, '')))
+                WHEN u.username IS NOT NULL THEN u.username
+                ELSE 'Customer'
+              END AS customer_name,
+              COALESCE(NULLIF(TRIM(b.customer_phone), ''), u.phone) AS customer_phone,
+              COALESCE(NULLIF(TRIM(b.service_address), ''), 'Mogadishu') AS service_address
+       FROM car_wash_bookings b
+       LEFT JOIN customers c ON b.customer_id = c.id
+       LEFT JOIN users u ON c.user_id = u.id
+       WHERE b.id = ? AND b.worker_id = ?`,
       [bookingId, workerId]
     );
     const booking = rows[0];
@@ -906,23 +935,32 @@ const CarWashModel = {
       const params = [];
 
       if (action === 'accept') {
-        if (booking.status !== 'worker_assigned') {
+        if (!['worker_assigned', 'confirmed'].includes(booking.status)) {
           await conn.rollback();
           return modelError('illegal_transition', 'This job can no longer be accepted.');
         }
-        if (booking.worker_accepted_at) {
+        nextStatus = 'worker_accepted';
+        fields.push('status = ?', 'worker_accepted_at = NOW()');
+        params.push('worker_accepted');
+      } else if (action === 'decline') {
+        if (!['worker_assigned', 'worker_accepted'].includes(booking.status)) {
           await conn.rollback();
-          return modelError('already_accepted', 'You have already accepted this job.');
+          return modelError('illegal_transition', 'This job cannot be declined.');
         }
-        fields.push('worker_accepted_at = NOW()');
+        nextStatus = 'confirmed';
+        fields.push('status = ?', 'worker_id = NULL', 'worker_declined_at = NOW()');
+        params.push('confirmed');
+
+        // Free the worker back to available
+        await conn.query(
+          `UPDATE car_wash_workers SET status = 'available', availability_status = 'available'
+           WHERE id = ? AND vendor_id = ?`,
+          [workerId, vendorId]
+        );
       } else if (action === 'start') {
-        if (booking.status !== 'worker_assigned') {
+        if (!['worker_assigned', 'worker_accepted'].includes(booking.status)) {
           await conn.rollback();
-          return modelError('illegal_transition', 'Only an assigned job can be started.');
-        }
-        if (!booking.worker_accepted_at) {
-          await conn.rollback();
-          return modelError('not_accepted', 'Accept the job before starting the wash.');
+          return modelError('illegal_transition', 'Only an assigned or accepted job can be started.');
         }
         nextStatus = 'washing';
         fields.push('status = ?', 'started_at = NOW()');
@@ -936,9 +974,9 @@ const CarWashModel = {
         fields.push('status = ?', 'ready_at = NOW()');
         params.push('ready');
       } else if (action === 'complete') {
-        if (booking.status !== 'ready') {
+        if (!['washing', 'ready'].includes(booking.status)) {
           await conn.rollback();
-          return modelError('illegal_transition', 'Only a ready job can be completed.');
+          return modelError('illegal_transition', 'Only a job in progress or ready can be completed.');
         }
         nextStatus = 'completed';
         fields.push('status = ?', 'completed_at = NOW()');
@@ -955,7 +993,7 @@ const CarWashModel = {
         throw new Error('Job changed concurrently. Please retry.');
       }
 
-      // Free the worker once the job is done.
+      // Free the worker once the job is done & update completed_jobs count
       if (nextStatus === 'completed') {
         await conn.query(
           `UPDATE car_wash_workers SET status = 'available', availability_status = 'available'
@@ -1044,12 +1082,105 @@ const CarWashModel = {
     return { login_enabled: enabled ? 1 : 0 };
   },
 
+  async checkWorkerSlotAvailability({ vendor_id, service_id, scheduled_date, scheduled_time, excludeBookingId = null }) {
+    await ensureCarWashSchema();
+
+    // 1. Get vendor's active & online/available workers
+    const [workers] = await db.query(
+      `SELECT id, name, skills, is_active, is_online, availability_status
+       FROM car_wash_workers
+       WHERE vendor_id = ? AND is_active = 1 AND (is_online = 1 OR availability_status <> 'offline')`,
+      [vendor_id]
+    );
+
+    // Resolve service name if service_id provided to check skill match
+    let serviceName = null;
+    if (service_id) {
+      const [[svc]] = await db.query('SELECT name FROM car_wash_services WHERE id = ?', [service_id]);
+      if (svc) serviceName = svc.name;
+    }
+
+    const skilledWorkers = workers.filter(w => {
+      if (!serviceName || !w.skills) return true;
+      try {
+        const parsed = typeof w.skills === 'string' ? JSON.parse(w.skills) : w.skills;
+        if (!Array.isArray(parsed) || parsed.length === 0) return true;
+        return parsed.some(s => String(s).toLowerCase().includes(serviceName.toLowerCase()) || serviceName.toLowerCase().includes(String(s).toLowerCase()));
+      } catch (_) {
+        return true;
+      }
+    });
+
+    const totalWorkers = skilledWorkers.length;
+
+    // 2. Count active paid/confirmed bookings for this vendor at the scheduled date & time
+    const params = [vendor_id, scheduled_date, scheduled_time];
+    let excludeSql = '';
+    if (excludeBookingId) {
+      excludeSql = ' AND id <> ?';
+      params.push(excludeBookingId);
+    }
+
+    const [[existingCountRow]] = await db.query(
+      `SELECT COUNT(*) AS count FROM car_wash_bookings
+       WHERE vendor_id = ? AND scheduled_date = ? AND scheduled_time = ?
+         AND status IN ('confirmed', 'worker_assigned', 'worker_accepted', 'washing', 'ready', 'completed')
+         AND payment_status = 'paid'` + excludeSql,
+      params
+    );
+
+    const activeBookingsCount = Number(existingCountRow.count || 0);
+    const availableSlots = Math.max(0, totalWorkers - activeBookingsCount);
+    const isAvailable = availableSlots > 0 && totalWorkers > 0;
+
+    let suggestedSlots = [];
+    if (!isAvailable) {
+      const timeCandidates = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'];
+      const currentHr = parseInt(String(scheduled_time).split(':')[0], 10) || 0;
+
+      for (const t of timeCandidates) {
+        const hr = parseInt(t.split(':')[0], 10);
+        if (hr === currentHr) continue;
+
+        const [[sCount]] = await db.query(
+          `SELECT COUNT(*) AS count FROM car_wash_bookings
+           WHERE vendor_id = ? AND scheduled_date = ? AND scheduled_time = ?
+             AND status IN ('confirmed', 'worker_assigned', 'worker_accepted', 'washing', 'ready', 'completed')
+             AND payment_status = 'paid'`,
+          [vendor_id, scheduled_date, t]
+        );
+        if (Number(sCount.count || 0) < totalWorkers) {
+          const ampm = hr >= 12 ? 'PM' : 'AM';
+          const hr12 = hr % 12 || 12;
+          suggestedSlots.push(`${hr12}:00 ${ampm}`);
+          if (suggestedSlots.length >= 3) break;
+        }
+      }
+    }
+
+    return {
+      available: isAvailable,
+      availableSlots,
+      totalWorkers,
+      activeBookingsCount,
+      suggestedSlots,
+    };
+  },
+
   // ─── Bookings ───────────────────────────────────────────────────────────────
   async listBookings(vendorId, { status, date, search } = {}) {
     await ensureCarWashSchema();
     const clauses = ['b.vendor_id = ?'];
     const params = [vendorId];
-    if (status && status !== 'all') { clauses.push('b.status = ?'); params.push(status); }
+
+    if (status && status !== 'all') {
+      if (status === 'pending') {
+        clauses.push("b.status IN ('pending', 'payment_failed')");
+      } else {
+        clauses.push('b.status = ?');
+        params.push(status);
+      }
+    }
     if (date) { clauses.push('b.scheduled_date = ?'); params.push(date); }
     if (search) {
       clauses.push('(b.customer_name LIKE ? OR b.vehicle_plate LIKE ? OR b.booking_reference LIKE ? OR b.booking_code LIKE ?)');
@@ -1255,7 +1386,7 @@ const CarWashModel = {
       );
       const service = serviceRows[0] || null;
       if (!service) {
-        const error = new Error('Select an active and available car wash service.');
+        const error = new Error('Select an active and available car service.');
         error.statusCode = 400;
         throw error;
       }
@@ -1768,6 +1899,53 @@ const CarWashModel = {
       [vendorId, limit]
     );
     return rows;
+  },
+
+  async rateBooking(bookingId, customerId, rating, comment) {
+    await ensureCarWashSchema();
+    const parsedRating = parseInt(rating, 10);
+    if (!parsedRating || parsedRating < 1 || parsedRating > 5) {
+      throw validationError({ rating: 'Rating must be between 1 and 5 stars.' });
+    }
+
+    const [rows] = await db.query(
+      'SELECT * FROM car_wash_bookings WHERE id = ? AND customer_id = ?',
+      [bookingId, customerId]
+    );
+    const booking = rows[0];
+    if (!booking) throw modelError('not_found', 'Booking not found or does not belong to you.');
+    if (booking.status !== 'completed') {
+      throw modelError('invalid_status', 'Only completed bookings can be rated.');
+    }
+
+    // Insert or update review
+    await db.query(
+      `INSERT INTO car_wash_reviews (booking_id, vendor_id, customer_id, rating, comment)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE rating = VALUES(rating), comment = VALUES(comment), updated_at = NOW()`,
+      [bookingId, booking.vendor_id, customerId, parsedRating, comment || null]
+    );
+
+    // Update booking rating
+    await db.query('UPDATE car_wash_bookings SET rating = ? WHERE id = ?', [parsedRating, bookingId]);
+
+    // Recalculate worker rating if assigned
+    if (booking.worker_id) {
+      const [[wStats]] = await db.query(
+        `SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM car_wash_reviews
+         WHERE booking_id IN (SELECT id FROM car_wash_bookings WHERE worker_id = ?)`,
+        [booking.worker_id]
+      );
+      const avgRating = Number(wStats.avg_rating || 0).toFixed(2);
+      const totalRatings = parseInt(wStats.count || 0, 10);
+      await db.query(
+        'UPDATE car_wash_workers SET rating = ?, total_ratings = ? WHERE id = ?',
+        [avgRating, totalRatings, booking.worker_id]
+      );
+    }
+
+    const [updated] = await db.query('SELECT * FROM car_wash_bookings WHERE id = ?', [bookingId]);
+    return updated[0];
   },
 };
 

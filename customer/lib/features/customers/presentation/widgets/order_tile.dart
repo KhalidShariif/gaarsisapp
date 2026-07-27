@@ -102,7 +102,7 @@ class OrderTile extends StatelessWidget {
                             order.title,
                             style: AppTypography.bodyMain.copyWith(
                               fontWeight: FontWeight.bold,
-                              color: AppColors.textMainDark,
+                              color: Theme.of(context).colorScheme.onSurface,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -123,7 +123,7 @@ class OrderTile extends StatelessWidget {
                     Text(
                       '${order.station} • ${order.date}',
                       style: AppTypography.bodySmall.copyWith(
-                        color: AppColors.textSecondaryDark,
+                        color: Theme.of(context).colorScheme.onSurface.withOpacity(0.7),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -140,9 +140,9 @@ class OrderTile extends StatelessWidget {
                         Text(
                           'ID: ${order.id}',
                           style: AppTypography.label.copyWith(
-                            fontSize: 10,
-                            color: AppColors.textSecondaryDark.withOpacity(0.6),
-                            fontWeight: FontWeight.normal,
+                            fontSize: 11,
+                            color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
