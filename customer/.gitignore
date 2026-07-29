@@ -43,3 +43,18 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Android release signing — secrets, never commit.
+# Losing the keystore means never being able to update the Play listing again,
+# so back it up privately instead of adding it to the repo.
+/android/key.properties
+**/*.jks
+**/*.keystore
+
+# Firebase / Google service configuration (contains project API keys)
+/android/app/google-services.json
+/ios/Runner/GoogleService-Info.plist
+
+# Local environment
+.env
+.env.local

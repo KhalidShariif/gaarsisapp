@@ -521,7 +521,11 @@ class VendorController {
       res.json(purchases);
     } catch (error) {
       console.error('Vendor Get Purchases Error:', error);
-      res.status(500).json({ message: 'Failed to fetch purchases' });
+      res.status(500).json({ 
+        message: 'Failed to fetch purchases',
+        error: error.message,
+        stack: error.stack
+      });
     }
   }
 
@@ -695,7 +699,11 @@ class VendorController {
       res.json(trackingData);
     } catch (error) {
       console.error('Vendor Get Deliveries Tracking Error:', error);
-      res.status(500).json({ message: 'Failed to fetch deliveries tracking' });
+      res.status(500).json({ 
+        message: 'Failed to fetch deliveries tracking',
+        error: error.message,
+        stack: error.stack
+      });
     }
   }
 
@@ -741,7 +749,11 @@ class VendorController {
       res.json(drivers);
     } catch (error) {
       console.error('Vendor Get Drivers Error:', error);
-      res.status(500).json({ message: 'Failed to fetch drivers' });
+      res.status(500).json({ 
+        message: 'Failed to fetch drivers',
+        error: error.message,
+        stack: error.stack
+      });
     }
   }
 
@@ -1207,16 +1219,22 @@ class VendorController {
 
   static async updateProfile(req, res) {
     try {
+      // The vendor is always taken from the token, never from the URL. The
+      // :vendorId segment is optional and kept only for older clients that
+      // still send it; when present it must agree with the token.
       const vendorId = await VendorController.resolveVendorId(req);
-      const requestedVendorId = Number(req.params.vendorId);
-      if (!Number.isInteger(requestedVendorId) || requestedVendorId <= 0) {
-        return res.status(400).json({ success: false, message: 'Invalid vendor id.' });
-      }
-      if (Number(vendorId) !== requestedVendorId) {
-        return res.status(403).json({
-          success: false,
-          message: 'You can only update your own vendor profile.',
-        });
+
+      if (req.params.vendorId !== undefined) {
+        const requestedVendorId = Number(req.params.vendorId);
+        if (!Number.isInteger(requestedVendorId) || requestedVendorId <= 0) {
+          return res.status(400).json({ success: false, message: 'Invalid vendor id.' });
+        }
+        if (Number(vendorId) !== requestedVendorId) {
+          return res.status(403).json({
+            success: false,
+            message: 'You can only update your own vendor profile.',
+          });
+        }
       }
 
       const success = await VendorModel.updateProfile(vendorId, req.body);
@@ -1345,75 +1363,336 @@ class VendorController {
   static async forgotPassword(req, res) {
     const { email } = req.body || {};
     const normalizedEmail = String(email || '').trim().toLowerCase();
-    const adminSupportPhone = process.env.ADMIN_SUPPORT_PHONE || '0613345902';
-    const contactAdminMessage = `Password reset email is not configured. Please contact the admin: ${adminSupportPhone}.`;
 
     if (!normalizedEmail) {
-      return res.status(400).json({ success: false, message: 'Email is required.' });
+      return res.status(400).json({ success: false, message: 'Email address is required.' });
     }
 
-    try {
-      const { assertEmailConfigured, sendPasswordReset } = require('../utils/emailService');
-      assertEmailConfigured();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email format.' });
+    }
 
-      const [vendors] = await db.query(
-        `SELECT v.id, v.user_id, v.email, v.business_name, v.name
-         FROM vendors v
-         WHERE LOWER(v.email) = ?
+    const genericResponse = {
+      success: true,
+      message: 'If an account exists for this email, password reset instructions have been sent.',
+    };
+
+    try {
+      const { ensurePasswordResetTokensTable } = require('../utils/vendorSchema');
+      await ensurePasswordResetTokensTable();
+
+      // Account lookup in central users table + vendor relationship
+      const [userRows] = await db.query(
+        `SELECT u.id AS user_id, u.email, u.name, u.status AS user_status,
+                v.id AS vendor_id, v.business_name, v.name AS vendor_name
+         FROM users u
+         LEFT JOIN roles r ON u.role_id = r.id
+         LEFT JOIN vendors v ON (v.user_id = u.id OR LOWER(v.email) = LOWER(u.email))
+         WHERE LOWER(u.email) = ?
+           AND (r.name = 'vendor' OR u.role = 'vendor')
+           AND (u.status IS NULL OR u.status = 'active')
          LIMIT 1`,
         [normalizedEmail]
       );
 
-      if (vendors.length === 0) {
-        return res.json({
-          success: true,
-          message: 'If this vendor email exists, a temporary password will be sent.',
-        });
+      let targetUser = userRows[0] || null;
+
+      if (!targetUser) {
+        const [vendorRows] = await db.query(
+          `SELECT v.id AS vendor_id, v.user_id, v.email, v.business_name, v.name AS vendor_name
+           FROM vendors v
+           WHERE LOWER(v.email) = ?
+             AND (v.status IS NULL OR v.status <> 'deleted')
+           LIMIT 1`,
+          [normalizedEmail]
+        );
+        if (vendorRows.length > 0) {
+          const vRow = vendorRows[0];
+          const [uRows] = await db.query('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1', [normalizedEmail]);
+          if (uRows.length > 0) {
+            targetUser = {
+              user_id: uRows[0].id,
+              email: normalizedEmail,
+              vendor_id: vRow.vendor_id,
+              business_name: vRow.business_name || vRow.vendor_name,
+            };
+          }
+        }
       }
 
-      const vendor = vendors[0];
-      const temporaryPassword = crypto.randomBytes(9).toString('base64url');
-      const passwordHash = await bcrypt.hash(temporaryPassword, 12);
-
-      await db.query('UPDATE vendors SET password = ? WHERE id = ?', [passwordHash, vendor.id]);
-      if (vendor.user_id) {
-        await db.query(
-          'UPDATE users SET password_hash = ?, must_change_password = 1, password_changed_at = NULL WHERE id = ?',
-          [passwordHash, vendor.user_id]
-        ).catch(() => {});
-      } else {
-        await db.query(
-          'UPDATE users SET password_hash = ?, must_change_password = 1, password_changed_at = NULL WHERE LOWER(email) = ?',
-          [passwordHash, normalizedEmail]
-        ).catch(() => {});
+      // Requirement 3 & 12: Generic response for unknown emails to prevent account enumeration
+      if (!targetUser) {
+        return res.json(genericResponse);
       }
 
+      // Generate secure 32-byte raw token and SHA-256 hash
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      // Expires in 15 minutes
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+      // Invalidate existing unused tokens for this user
+      await db.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+        [targetUser.user_id]
+      ).catch(() => {});
+
+      await db.query(
+        'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
+        [targetUser.user_id, tokenHash, expiresAt]
+      );
+
+      const origin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null);
+      const frontendUrl = process.env.VENDOR_FRONTEND_URL || process.env.VENDOR_APP_URL || process.env.FRONTEND_URL || origin || 'http://localhost:5173';
+      const resetUrl = `${frontendUrl.replace(/\/$/, '')}/vendor/reset-password?token=${rawToken}`;
+
+      // Log Admin Security Notification
       try {
-        await sendPasswordReset({
-          email: normalizedEmail,
-          name: vendor.business_name || vendor.name || 'Vendor',
-          password: temporaryPassword,
+        const NotificationModel = require('../models/notificationModel');
+        await NotificationModel.createAdminNotification({
+          title: 'Vendor Password Reset Requested',
+          message: `Vendor ${targetUser.business_name || targetUser.email} requested a password reset link.`,
+          category: 'security',
+          severity: 'info',
+          type: 'vendor_password_reset',
+          relatedId: targetUser.user_id,
+          targetUrl: '/admin/vendors',
         });
+      } catch (_) {}
+
+      console.log(`[VENDOR FORGOT PASSWORD] Generated reset link for ${normalizedEmail}: ${resetUrl}`);
+
+      // Send email via Nodemailer SMTP with graceful fallback
+      let emailSent = false;
+      try {
+        const { isEmailConfigured, sendVendorPasswordResetToken } = require('../utils/emailService');
+        if (isEmailConfigured()) {
+          await sendVendorPasswordResetToken({
+            email: normalizedEmail,
+            name: targetUser.business_name || targetUser.name || 'Vendor',
+            resetUrl,
+            expirationMinutes: 15,
+          });
+          emailSent = true;
+          console.log(`[VENDOR FORGOT PASSWORD SMTP SUCCESS] Email sent to ${normalizedEmail}`);
+        } else {
+          console.warn(`[VENDOR FORGOT PASSWORD SMTP NOTICE] SMTP is not configured in .env. Reset link for ${normalizedEmail}: ${resetUrl}`);
+        }
       } catch (emailError) {
-        console.warn('[VENDOR PASSWORD RESET] Email delivery failed:', emailError.message);
-        return res.status(emailError.statusCode || 503).json({
-          success: false,
-          message: `Password was reset, but email delivery is not configured. Please contact the admin: ${adminSupportPhone}.`,
-          adminPhone: adminSupportPhone,
-        });
+        console.error('[VENDOR FORGOT PASSWORD SMTP ERROR]', emailError.message);
+        console.warn(`[VENDOR FORGOT PASSWORD FALLBACK RESET LINK] ${resetUrl}`);
       }
 
-      res.json({
-        success: true,
-        message: 'A temporary password has been sent to your email.',
+      return res.json({
+        ...genericResponse,
+        emailSent,
+        devResetUrl: (process.env.NODE_ENV !== 'production' || !emailSent) ? resetUrl : undefined,
       });
     } catch (error) {
-      console.error('Vendor Forgot Password Error:', error);
-      res.status(error.statusCode || 500).json({
+      console.error('Vendor Forgot Password Exception:', error);
+      return res.status(500).json({
         success: false,
-        message: error.statusCode ? contactAdminMessage : 'Failed to reset vendor password.',
-        adminPhone: error.statusCode ? adminSupportPhone : undefined,
+        message: 'An unexpected error occurred. Please try again later.',
       });
+    }
+  }
+
+  static async verifyResetToken(req, res) {
+    const token = String(req.query.token || '').trim();
+
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        message: 'This password reset link is invalid or has expired.',
+      });
+    }
+
+    try {
+      const { ensurePasswordResetTokensTable } = require('../utils/vendorSchema');
+      await ensurePasswordResetTokensTable();
+
+      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+      const [rows] = await db.query(
+        `SELECT t.id, t.user_id, t.expires_at, t.used_at, u.email, u.role, r.name AS role_name
+         FROM password_reset_tokens t
+         JOIN users u ON t.user_id = u.id
+         LEFT JOIN roles r ON u.role_id = r.id
+         WHERE t.token_hash = ?
+         ORDER BY t.id DESC
+         LIMIT 1`,
+        [tokenHash]
+      );
+
+      if (rows.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'This password reset link is invalid or has expired.',
+        });
+      }
+
+      const resetRecord = rows[0];
+
+      if (resetRecord.used_at) {
+        return res.status(400).json({
+          success: false,
+          message: 'This password reset link is invalid or has expired.',
+        });
+      }
+
+      if (new Date(resetRecord.expires_at) < new Date()) {
+        return res.status(400).json({
+          success: false,
+          message: 'This password reset link is invalid or has expired.',
+        });
+      }
+
+      const roleName = String(resetRecord.role_name || resetRecord.role || '').toLowerCase();
+      if (roleName !== 'vendor') {
+        return res.status(400).json({
+          success: false,
+          message: 'This password reset link is invalid or has expired.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: 'Reset token is valid.',
+      });
+    } catch (error) {
+      console.error('Verify Reset Token Error:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'This password reset link is invalid or has expired.',
+      });
+    }
+  }
+
+  static async resetPassword(req, res) {
+    const { token, newPassword, confirmPassword } = req.body || {};
+    const rawToken = String(token || '').trim();
+    const pwd = String(newPassword || '');
+    const confirmPwd = String(confirmPassword || '');
+
+    if (!rawToken) {
+      return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired.' });
+    }
+
+    if (!pwd || !confirmPwd) {
+      return res.status(400).json({ success: false, message: 'New password and confirm password are required.' });
+    }
+
+    if (pwd !== confirmPwd) {
+      return res.status(400).json({ success: false, message: 'New Password and Confirm Password must match.' });
+    }
+
+    if (pwd.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long.' });
+    }
+    if (!/[A-Z]/.test(pwd)) {
+      return res.status(400).json({ success: false, message: 'Password must contain at least one uppercase letter.' });
+    }
+    if (!/[a-z]/.test(pwd)) {
+      return res.status(400).json({ success: false, message: 'Password must contain at least one lowercase letter.' });
+    }
+    if (!/[0-9]/.test(pwd)) {
+      return res.status(400).json({ success: false, message: 'Password must contain at least one number.' });
+    }
+    if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pwd)) {
+      return res.status(400).json({ success: false, message: 'Password must contain at least one special character.' });
+    }
+
+    const connection = await db.getConnection();
+
+    try {
+      await connection.beginTransaction();
+
+      const { ensurePasswordResetTokensTable } = require('../utils/vendorSchema');
+      await ensurePasswordResetTokensTable();
+
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+      const [rows] = await connection.query(
+        `SELECT t.id, t.user_id, t.expires_at, t.used_at, u.email, u.role, r.name AS role_name
+         FROM password_reset_tokens t
+         JOIN users u ON t.user_id = u.id
+         LEFT JOIN roles r ON u.role_id = r.id
+         WHERE t.token_hash = ?
+         ORDER BY t.id DESC
+         FOR UPDATE`,
+        [tokenHash]
+      );
+
+      if (rows.length === 0) {
+        await connection.rollback();
+        return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired.' });
+      }
+
+      const resetRecord = rows[0];
+
+      if (resetRecord.used_at || new Date(resetRecord.expires_at) < new Date()) {
+        await connection.rollback();
+        return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired.' });
+      }
+
+      const roleName = String(resetRecord.role_name || resetRecord.role || '').toLowerCase();
+      if (roleName !== 'vendor') {
+        await connection.rollback();
+        return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired.' });
+      }
+
+      const bcryptHash = await bcrypt.hash(pwd, 12);
+
+      await connection.query(
+        `UPDATE users
+         SET password = ?, password_hash = ?, password_changed_at = NOW(), must_change_password = 0
+         WHERE id = ?`,
+        [bcryptHash, bcryptHash, resetRecord.user_id]
+      );
+
+      await connection.query(
+        `UPDATE vendors
+         SET password = ?
+         WHERE user_id = ? OR LOWER(email) = LOWER(?)`,
+        [bcryptHash, resetRecord.user_id, resetRecord.email]
+      );
+
+      await connection.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = ?', [resetRecord.id]);
+      await connection.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+        [resetRecord.user_id]
+      );
+
+      await connection.commit();
+
+      try {
+        const NotificationModel = require('../models/notificationModel');
+        await NotificationModel.createAdminNotification({
+          title: 'Vendor Password Successfully Reset',
+          message: `Vendor account (${resetRecord.email}) successfully reset password. Active sessions invalidated.`,
+          category: 'security',
+          severity: 'info',
+          type: 'vendor_password_changed',
+          relatedId: resetRecord.user_id,
+          targetUrl: '/admin/vendors',
+        });
+      } catch (_) {}
+
+      return res.json({
+        success: true,
+        message: 'Password reset successfully. Your password has been changed. You can now sign in using your new password.',
+      });
+    } catch (error) {
+      await connection.rollback();
+      console.error('[RESET PASSWORD TRANSACTION ERROR]', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to reset password. Please try again.',
+      });
+    } finally {
+      connection.release();
     }
   }
 

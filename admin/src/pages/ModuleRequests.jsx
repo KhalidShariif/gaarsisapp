@@ -276,7 +276,7 @@ const ModuleRequests = () => {
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
               <div>
                 <h3 className="font-extrabold text-lg text-slate-900 dark:text-white">Module Request Details</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Reference ID: #{selectedItem.id}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Reference ID: #{selectedItem.id}</p>
               </div>
               <button onClick={() => setSelectedItem(null)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
                 <X size={20} />
@@ -285,49 +285,74 @@ const ModuleRequests = () => {
 
             <div className="space-y-4 text-xs font-semibold">
               <div className="grid grid-cols-2 gap-4">
-                <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl space-y-2 col-span-2">
-                  <p className="text-[10px] text-slate-400 uppercase">Vendor Profile</p>
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 p-4 rounded-xl space-y-2 col-span-2">
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400 uppercase font-bold">Vendor Profile</p>
                   <p className="text-sm font-extrabold text-slate-800 dark:text-white flex items-center gap-1.5"><User size={14}/> {selectedItem.business_name}</p>
-                  <p className="text-slate-500 flex items-center gap-1.5"><Phone size={14}/> {selectedItem.phone}</p>
-                  <p className="text-slate-500 flex items-center gap-1.5"><Mail size={14}/> {selectedItem.email}</p>
+                  <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5"><Phone size={14}/> {selectedItem.phone}</p>
+                  <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1.5"><Mail size={14}/> {selectedItem.email}</p>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl space-y-1">
-                  <p className="text-[10px] text-slate-400 uppercase">Current Subscription</p>
-                  <p className="text-sm font-extrabold text-slate-800 dark:text-white">{selectedItem.old_plan_name || 'Basic'}</p>
-                  <p className="text-slate-500">{money(selectedItem.old_monthly_fee)}/mo</p>
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 p-4 rounded-xl space-y-1 col-span-2">
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400 uppercase font-bold">Current Business Modules</p>
+                  <p className="text-slate-800 dark:text-slate-200 font-extrabold">{selectedItem.current_business_types || 'None'}</p>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl space-y-1">
-                  <p className="text-[10px] text-slate-400 uppercase">Requested Expansion</p>
-                  <p className="text-sm font-extrabold text-blue-600">{selectedItem.requested_module_name}</p>
-                  <p className="text-slate-500">+{money(selectedItem.upgrade_amount_due)}/mo</p>
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 p-4 rounded-xl space-y-1">
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400 uppercase font-bold">Requested Expansion</p>
+                  <p className="text-sm font-extrabold text-blue-600 dark:text-blue-400">{selectedItem.requested_module_name}</p>
+                  <p className="text-slate-600 dark:text-slate-300">{money(selectedItem.upgrade_amount_due)} (Due Now)</p>
                 </div>
 
-                <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl space-y-1 col-span-2">
-                  <p className="text-[10px] text-slate-400 uppercase">New Pricing Rate</p>
-                  <p className="text-sm font-extrabold text-emerald-600">{money(selectedItem.new_monthly_fee)}/mo</p>
-                  <p className="text-[10px] text-slate-400 mt-1">To apply starting from next billing cycle.</p>
+                <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 p-4 rounded-xl space-y-1">
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400 uppercase font-bold">New Subscription Rate</p>
+                  <p className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">{money(selectedItem.new_monthly_fee)}/mo</p>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400 mt-1">Starting from next invoice.</p>
                 </div>
 
                 {selectedItem.notes && (
-                  <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl col-span-2 space-y-1">
-                    <p className="text-[10px] text-slate-400 uppercase">Vendor Notes</p>
-                    <p className="text-slate-700 dark:text-slate-350">{selectedItem.notes}</p>
+                  <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 p-4 rounded-xl col-span-2 space-y-1">
+                    <p className="text-[10px] text-slate-400 dark:text-slate-400 uppercase font-bold">Vendor Notes</p>
+                    <p className="text-slate-700 dark:text-slate-200">{selectedItem.notes}</p>
                   </div>
                 )}
 
                 {selectedItem.admin_notes && (
-                  <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200/50 p-4 rounded-xl col-span-2 space-y-1">
-                    <p className="text-[10px] text-amber-700 dark:text-amber-400 uppercase">Admin Comments / Rejection Reason</p>
-                    <p className="text-amber-900 dark:text-amber-300">{selectedItem.admin_notes}</p>
+                  <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 p-4 rounded-xl col-span-2 space-y-1">
+                    <p className="text-[10px] text-amber-700 dark:text-amber-400 uppercase font-bold">Admin Comments / Rejection Reason</p>
+                    <p className="text-amber-900 dark:text-amber-200">{selectedItem.admin_notes}</p>
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button onClick={() => setSelectedItem(null)} className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition-all">
+            <div className="flex justify-between items-center pt-3 border-t border-slate-100 dark:border-slate-800">
+              {selectedItem.status === 'pending' ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const item = selectedItem;
+                      setSelectedItem(null);
+                      setApproveModalItem(item);
+                    }}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-colors"
+                  >
+                    <Check size={14} /> Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const item = selectedItem;
+                      setSelectedItem(null);
+                      setRejectModalItem(item);
+                    }}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer transition-colors"
+                  >
+                    <X size={14} /> Reject
+                  </button>
+                </div>
+              ) : <div />}
+              <button onClick={() => setSelectedItem(null)} className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-xl text-xs transition-all cursor-pointer">
                 Close
               </button>
             </div>

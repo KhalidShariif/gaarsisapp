@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../../utils/api';
+import api, { getUploadUrl } from '../../utils/api';
 import { vRequired, vName, vPositive, vNonNegative, buildErrors } from '../../utils/formValidation';
 
 const FieldErr = ({ msg }) => (msg ? <p className="text-xs font-medium text-red-500 mt-1">{msg}</p> : null);
@@ -275,7 +275,7 @@ const ProductsManagement = () => {
       is_active: product.is_active !== undefined ? Boolean(product.is_active) : true,
     });
     setSelectedFile(null);
-    setImagePreview(product.image_url ? `http://localhost:5001${product.image_url}` : null);
+    setImagePreview(product.image_url ? getUploadUrl(product.image_url) : null);
     setShowModal(true);
   };
 
@@ -633,7 +633,7 @@ const ProductsManagement = () => {
                       <div className="flex items-center gap-4">
                         {p.image_url ? (
                           <div className="w-12 h-12 rounded-xl border border-outline-variant/10 overflow-hidden shadow-sm">
-                            <img src={`http://localhost:5001${p.image_url}`} className="w-full h-full object-cover" alt={name} />
+                            <img src={getUploadUrl(p.image_url)} className="w-full h-full object-cover" alt={name} />
                           </div>
                         ) : (
                           <div className="w-12 h-12 rounded-xl bg-primary-container flex items-center justify-center text-primary font-bold">

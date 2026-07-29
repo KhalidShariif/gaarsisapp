@@ -9,7 +9,7 @@ const SecureDocumentLink = ({ path, vendorId, label, className = '' }) => {
   const fileName = String(path).split('/').pop() || 'Document';
   const token = getToken();
 
-  const baseUrl = (API_URL || 'http://localhost:5001/api').replace(/\/+$/, '');
+  const baseUrl = API_URL.replace(/\/+$/, '');
   const params = new URLSearchParams({ path });
   if (vendorId) params.append('vendorId', vendorId);
   if (token) params.append('token', token);

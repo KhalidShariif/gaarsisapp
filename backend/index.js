@@ -24,47 +24,93 @@ const { authenticateToken, authorizeRole } = require('./middlewares/authMiddlewa
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+// Railway terminates TLS at its edge and forwards over HTTP. Without this, every
+// request looks like it came from the proxy: req.ip collapses to a single value
+// and the login rate limiter below would throttle all users as one client.
+app.set('trust proxy', 1);
 
 // ─── CORS ────────────────────────────────────────────────────────────────────
-const configuredOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174')
-  .split(',').map((origin) => origin.trim()).filter(Boolean);
+// Browser clients are allow-listed by exact origin. Native mobile clients send
+// no Origin header at all and are unaffected by CORS — the Flutter apps are
+// authorised by their JWT, not by this list.
+const configuredOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',').map((origin) => origin.trim().replace(/\/+$/, '')).filter(Boolean);
+
+// Local development origins stay allowed off-production so `npm run dev` needs
+// no extra configuration. In production only CORS_ORIGINS counts.
+const DEV_ORIGINS = [
+  'http://localhost:5173', 'http://localhost:5174',
+  'http://127.0.0.1:5173', 'http://127.0.0.1:5174',
+];
+
 const isPrivateNetworkHostname = (hostname = '') => (
   /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
   || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)
   || /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(hostname)
 );
+
+// Vercel gives every branch/preview build its own *.vercel.app hostname, so the
+// production allow-list cannot enumerate them. Opt in with
+// CORS_ALLOW_VERCEL_PREVIEWS=true only while previews are actually being tested.
+const allowVercelPreviews = String(process.env.CORS_ALLOW_VERCEL_PREVIEWS || '').toLowerCase() === 'true';
+
 const isAllowedOrigin = (origin) => {
-  if (configuredOrigins.includes(origin)) return true;
+  const normalized = String(origin).replace(/\/+$/, '');
+  if (configuredOrigins.includes(normalized)) return true;
+
+  let parsed;
   try {
-    const parsed = new URL(origin);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      ? (
-        parsed.hostname === 'localhost'
-        || parsed.hostname === '127.0.0.1'
-        || isPrivateNetworkHostname(parsed.hostname)
-      )
-      : false;
+    parsed = new URL(normalized);
   } catch (error) {
     return false;
   }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+
+  if (allowVercelPreviews && parsed.protocol === 'https:' && /\.vercel\.app$/.test(parsed.hostname)) {
+    return true;
+  }
+
+  if (IS_PRODUCTION) return false;
+
+  return DEV_ORIGINS.includes(normalized)
+    || parsed.hostname === 'localhost'
+    || parsed.hostname === '127.0.0.1'
+    || isPrivateNetworkHostname(parsed.hostname);
 };
+
 const corsOptions = {
   origin(origin, callback) {
-    // Native mobile clients do not send an Origin header.
+    // Native mobile clients and server-to-server callers send no Origin header.
     if (!origin || isAllowedOrigin(origin)) return callback(null, true);
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('Origin is not allowed by CORS'));
+    console.warn(`[CORS] Blocked origin: ${origin}`);
+    // A rejected origin is a client configuration problem, not a server fault.
+    // Without an explicit status the global handler would report it as a 500 and
+    // send whoever is debugging the deployment looking in the wrong place.
+    const error = new Error(`Origin ${origin} is not allowed by CORS`);
+    error.statusCode = 403;
+    return callback(error);
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  exposedHeaders: ['Content-Disposition'],
   credentials: true,
+  maxAge: 86400,
 };
+
+if (IS_PRODUCTION && configuredOrigins.length === 0) {
+  console.warn(
+    '[CORS] CORS_ORIGINS is empty in production — every browser request will be ' +
+    'rejected. Set it to your Vercel domain, e.g. https://your-app.vercel.app'
+  );
+}
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.disable('x-powered-by');
 app.use(cors(corsOptions));
+// Answer preflight for every route with the same policy.
+app.options(/.*/, cors(corsOptions));
 
 // ─── Rate Limiter Middleware ──────────────────────────────────────────────────
 const rateLimits = new Map();
@@ -212,7 +258,57 @@ app.use('/api/payment', paymentRoutes);
 
 // ─── Root / Health Checks ─────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
-  res.json({ success: true, message: 'Backend running', status: 'SwiftFuel Backend is running', port: PORT });
+  res.json({
+    success: true,
+    message: 'Backend running',
+    status: 'SwiftFuel Backend is running',
+    environment: process.env.NODE_ENV || 'development',
+    uptimeSeconds: Math.round(process.uptime()),
+    port: PORT,
+  });
+});
+
+
+// Tables the app cannot function without. Reported individually so a partial
+// database import shows up here instead of as a 500 on the first login.
+const REQUIRED_TABLES = [
+  'users', 'roles', 'admins', 'vendors', 'customers', 'drivers',
+  'car_wash_workers', 'products', 'orders', 'deliveries',
+  'car_wash_services', 'car_wash_bookings', 'payments', 'notifications', 'settings',
+];
+
+app.get('/api/health/database', async (req, res) => {
+  try {
+    const [versionRows] = await db.query('SELECT VERSION() AS mysqlVersion, DATABASE() AS dbName');
+
+    const [tableRows] = await db.query(`
+      SELECT TABLE_NAME AS tableName
+      FROM information_schema.tables
+      WHERE table_schema = DATABASE()
+    `);
+
+    const present = new Set(tableRows.map((row) => String(row.tableName).toLowerCase()));
+    const missingTables = REQUIRED_TABLES.filter((table) => !present.has(table));
+
+    res.status(missingTables.length ? 503 : 200).json({
+      success: missingTables.length === 0,
+      message: missingTables.length
+        ? 'Connected, but the schema is incomplete — import the database dump.'
+        : 'Backend is connected to MySQL and the schema is complete',
+      database: versionRows[0].dbName,
+      mysqlVersion: versionRows[0].mysqlVersion,
+      tableCount: tableRows.length,
+      missingTables,
+    });
+  } catch (error) {
+    console.error('[DB health check]', error);
+
+    res.status(500).json({
+      success: false,
+      message: 'Backend could not connect to MySQL',
+      error: error.message,
+    });
+  }
 });
 
 app.get('/', (req, res) => {

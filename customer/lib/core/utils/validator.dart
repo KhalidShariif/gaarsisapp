@@ -1,8 +1,10 @@
 /// Shared Validator class for Flutter Mobile Applications
 /// Provides static validation methods returning error strings or null.
 class Validator {
+  // Double-quoted raw string: the character class contains an apostrophe, which
+  // would terminate a r'…' literal and leave the rest of the pattern as code.
   static final RegExp _emailRegExp = RegExp(
-    r'^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$',
+    r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
   );
 
   static final RegExp _phoneRegExp = RegExp(

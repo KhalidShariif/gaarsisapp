@@ -889,8 +889,11 @@ class AdminModel {
              v.phone as vendor_phone,
              v.address as pickup_address,
              d.id as driver_id,
-             d.name as driver_name,
-             d.phone as driver_phone,
+             -- The drivers table has no name/phone of its own: the person's
+             -- name is split across first_name/last_name and the phone lives
+             -- on the linked users row.
+             TRIM(CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, ''))) as driver_name,
+             du.phone as driver_phone,
              d.vehicle_type,
              d.plate_number,
              d.is_online as driver_is_online,
@@ -901,6 +904,7 @@ class AdminModel {
       JOIN users u ON c.user_id = u.id
       JOIN vendors v ON o.vendor_id = v.id
       LEFT JOIN drivers d ON o.driver_id = d.id
+      LEFT JOIN users du ON d.user_id = du.id
       WHERE o.status NOT IN ('completed', 'cancelled')
       ORDER BY o.created_at DESC
     `);

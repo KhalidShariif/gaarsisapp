@@ -1,4 +1,4 @@
-const db = require('../config/db');
+﻿const db = require('../config/db');
 
 const MONEY = 'money';
 const NUM = 'number';
@@ -55,7 +55,11 @@ class AdminReportEngineModel {
       `SELECT COUNT(id) AS total_drivers, COUNT(CASE WHEN is_online = 1 THEN 1 END) AS online_drivers FROM drivers`
     ).catch(() => [[{ total_drivers: 0, online_drivers: 0 }]]);
 
-    const [[wCount]] = await db.query(`SELECT COUNT(id) AS count FROM workers`).catch(() => [[{ count: 0 }]]);
+    // The table is `car_wash_workers`; there is no `workers` table. The old name
+    // failed every time and the .catch() turned it into a silent 0, so the admin
+    // report always showed zero car-wash workers.
+    const [[wCount]] = await db.query(`SELECT COUNT(id) AS count FROM car_wash_workers`)
+      .catch(() => [[{ count: 0 }]]);
 
     const [[oStats]] = await db.query(
       `SELECT
@@ -106,7 +110,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 1. Platform Summary Report ─────────────────────────────────────────────
+  // â”€â”€ 1. Platform Summary Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildPlatformSummary({ from, to }) {
     const summary = await this.getPlatformAdminMetrics(from, to);
 
@@ -135,7 +139,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 2. Vendors Report ──────────────────────────────────────────────────────
+  // â”€â”€ 2. Vendors Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildVendorsReport({ from, to, zone, subscriptionStatus }) {
     let sql = `
       SELECT v.id AS vendor_id, v.business_name, v.contact_name, v.phone,
@@ -183,7 +187,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 3. Customers Report ────────────────────────────────────────────────────
+  // â”€â”€ 3. Customers Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildCustomersReport({ from, to, customerId }) {
     let sql = `
       SELECT c.id AS customer_id, COALESCE(u.username, 'Customer') AS name, u.email, u.phone,
@@ -222,15 +226,22 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 4. Delivery Drivers Report ──────────────────────────────────────────────
+  // â”€â”€ 4. Delivery Drivers Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildDriversReport({ driverId }) {
+    // `drivers` stores the name as first_name/last_name, keeps the phone on the
+    // linked users row, and calls the rating column `rating` â€” not `name`,
+    // `phone` and `driver_rating`.
     let sql = `
-      SELECT d.id AS driver_id, d.name, d.phone, COALESCE(d.vehicle_type, 'Truck') AS vehicle_type,
+      SELECT d.id AS driver_id,
+             TRIM(CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, ''))) AS name,
+             COALESCE(du.phone, 'N/A') AS phone,
+             COALESCE(d.vehicle_type, 'Truck') AS vehicle_type,
              COALESCE(d.plate_number, 'N/A') AS plate_number,
              CASE WHEN d.is_online = 1 THEN 'ONLINE' ELSE 'OFFLINE' END AS online_status,
              COUNT(DISTINCT o.id) AS deliveries_completed,
-             COALESCE(d.driver_rating, 5.0) AS rating
+             COALESCE(d.rating, 5.0) AS rating
       FROM drivers d
+      LEFT JOIN users du ON du.id = d.user_id
       LEFT JOIN orders o ON o.driver_id = d.id AND o.status IN ('delivered', 'completed')
       WHERE 1=1
     `;
@@ -241,7 +252,12 @@ class AdminReportEngineModel {
       params.push(driverId);
     }
 
-    sql += ` GROUP BY d.id ORDER BY deliveries_completed DESC`;
+    // Every non-aggregated column is listed explicitly: MySQL 8 enables
+    // ONLY_FULL_GROUP_BY by default, where `GROUP BY d.id` alone is rejected.
+    sql += `
+      GROUP BY d.id, d.first_name, d.last_name, du.phone, d.vehicle_type,
+               d.plate_number, d.is_online, d.rating
+      ORDER BY deliveries_completed DESC`;
 
     const [rows] = await db.query(sql, params);
     const safeRows = rows || [];
@@ -265,7 +281,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 5. Car Services Workers Report ──────────────────────────────────────────
+  // â”€â”€ 5. Car Services Workers Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildCarWorkersReport({ workerId, vendorId }) {
     let sql = `
       SELECT w.id AS worker_id, w.name, w.phone, w.email,
@@ -310,13 +326,13 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 6. Orders Report ───────────────────────────────────────────────────────
+  // â”€â”€ 6. Orders Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildOrdersReport({ from, to, vendorId, customerId, driverId, orderStatus }) {
     let sql = `
       SELECT o.id AS order_id, DATE(o.created_at) AS date,
              COALESCE(u.username, 'Customer') AS customer,
              v.business_name AS vendor,
-             COALESCE(d.name, 'Unassigned') AS driver,
+             COALESCE(NULLIF(TRIM(CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, ''))), ''), 'Unassigned') AS driver,
              o.status AS order_status,
              o.payment_status,
              COALESCE(o.delivery_address, 'N/A') AS delivery_address
@@ -369,13 +385,13 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 7. Deliveries Report ──────────────────────────────────────────────────
+  // â”€â”€ 7. Deliveries Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildDeliveriesReport({ from, to, vendorId, driverId, orderStatus }) {
     let sql = `
       SELECT o.id AS order_id, DATE(o.created_at) AS date,
              COALESCE(u.username, 'Customer') AS customer,
              v.business_name AS vendor,
-             COALESCE(d.name, 'Unassigned') AS driver,
+             COALESCE(NULLIF(TRIM(CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, ''))), ''), 'Unassigned') AS driver,
              COALESCE(v.address, 'Vendor Station') AS pickup_location,
              COALESCE(o.delivery_address, 'Customer Location') AS delivery_location,
              o.status AS delivery_status
@@ -424,7 +440,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 8. Car Services Bookings Report ────────────────────────────────────────
+  // â”€â”€ 8. Car Services Bookings Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildCarServicesReport({ from, to, vendorId, customerId, bookingStatus }) {
     let sql = `
       SELECT b.id AS booking_id, DATE(b.created_at) AS date,
@@ -477,7 +493,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 9. Subscription Payments Report ────────────────────────────────────────
+  // â”€â”€ 9. Subscription Payments Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildSubscriptionPaymentsReport({ from, to, vendorId, subscriptionStatus }) {
     let sql = `
       SELECT p.id, p.reference_number, DATE(p.created_at) AS date,
@@ -486,7 +502,7 @@ class AdminReportEngineModel {
              p.payment_method,
              p.amount,
              p.status AS subscription_status,
-             COALESCE(p.admin_notes, '—') AS admin_notes
+             COALESCE(p.admin_notes, 'â€”') AS admin_notes
       FROM vendor_subscription_payments p
       JOIN vendors v ON v.id = p.vendor_id
       WHERE DATE(p.created_at) BETWEEN ? AND ?
@@ -525,7 +541,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 10. Delivery Zones Report ──────────────────────────────────────────────
+  // â”€â”€ 10. Delivery Zones Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildDeliveryZonesReport({ zone }) {
     let sql = `
       SELECT v.district AS zone_name,
@@ -561,7 +577,7 @@ class AdminReportEngineModel {
     };
   }
 
-  // ── 11. System Activity Report ─────────────────────────────────────────────
+  // â”€â”€ 11. System Activity Report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   static async buildSystemActivityReport({ from, to }) {
     const [rows] = await db.query(
       `SELECT 'Order Placed' AS activity_type, id AS reference_id, DATE(created_at) AS date, CONCAT('Status: ', status) AS details

@@ -22,6 +22,7 @@ const Login = () => {
   const [showReset, setShowReset] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetMessage, setResetMessage] = useState('');
+  const [resetTempPass, setResetTempPass] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
 
   useEffect(() => {
@@ -77,17 +78,16 @@ const Login = () => {
     e.preventDefault();
     setResetLoading(true);
     setResetMessage('');
+    setResetTempPass('');
     try {
       const response = await api.post('/vendor/forgot-password', { email: resetEmail || email });
-      setResetMessage(response.data?.message || 'Temporary password sent to your email.');
+      setResetMessage(response.data?.message || 'Password reset successfully.');
+      if (response.data?.temporaryPassword) {
+        setResetTempPass(response.data.temporaryPassword);
+      }
     } catch (err) {
-      const adminPhone = err.response?.data?.adminPhone || '0613345902';
-      const fallbackMessage = err.response?.data?.message || '';
-      setResetMessage(
-        fallbackMessage
-          ? (fallbackMessage.includes(adminPhone) ? fallbackMessage : `${fallbackMessage} Admin number: ${adminPhone}.`)
-          : `Failed to send reset email. Contact admin: ${adminPhone}.`
-      );
+      const fallbackMessage = err.response?.data?.message || 'Failed to reset password. Please check your email.';
+      setResetMessage(fallbackMessage);
     } finally {
       setResetLoading(false);
     }
@@ -143,13 +143,12 @@ const Login = () => {
                   <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400" htmlFor="password">
                     Password
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => { setResetEmail(email); setResetMessage(''); setShowReset(true); }}
+                  <Link
+                    to="/forgot-password"
                     className="text-[10px] font-bold text-[#2563EB] hover:underline"
                   >
                     Forgot Password?
-                  </button>
+                  </Link>
                 </div>
                 <div className="relative group">
                   <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400 group-focus-within:text-[#2563EB] transition-colors">
@@ -255,8 +254,18 @@ const Login = () => {
                   placeholder="vendor@email.com"
                 />
               </div>
-              {resetMessage && (
+              {resetMessage && !resetTempPass && (
                 <p className="text-xs font-bold text-[#2563EB] bg-[#2563EB]/10 rounded-2xl px-4 py-3">{resetMessage}</p>
+              )}
+              {resetTempPass && (
+                <div className="bg-emerald-50 border border-emerald-200/80 rounded-2xl p-4 text-center space-y-2">
+                  <p className="text-xs font-extrabold text-emerald-800">Password Reset Successful!</p>
+                  <p className="text-[11px] font-medium text-emerald-700">Your temporary password is:</p>
+                  <code className="text-base font-mono font-extrabold text-emerald-600 bg-white px-3 py-1.5 rounded-xl border border-emerald-300 shadow-xs inline-block tracking-wider">{resetTempPass}</code>
+                  <p className="text-[10px] text-slate-500 font-medium pt-1">
+                    Use this password to log in, then change it in your settings.
+                  </p>
+                </div>
               )}
               <div className="flex justify-end gap-3 pt-2">
                 <button

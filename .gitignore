@@ -62,6 +62,9 @@ backend/dump_*.js
 db_backups/
 *.apk
 *.aab
+*.zip
+DeliveryApp_Clean_Source/
+DeliveryApp_Clean_Source*/
 
 # User uploads and generated media
 backend/uploads/
