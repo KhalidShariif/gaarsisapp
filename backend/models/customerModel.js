@@ -1333,6 +1333,8 @@ class CustomerModel {
       JOIN vendors v ON o.vendor_id = v.id
       LEFT JOIN reviews r ON r.order_id = o.id AND r.customer_id = o.customer_id
       WHERE o.customer_id = ?
+        AND o.payment_status != 'failed'
+        AND o.status != 'failed'
       ORDER BY o.created_at DESC
     `, [customerId]);
     return rows;

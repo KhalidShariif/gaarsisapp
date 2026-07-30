@@ -52,17 +52,20 @@ async function requiredConfig(vendorId) {
 }
 
 function normalizeAccount(account) {
-  const digits = String(account || '').replace(/\D/g, '');
-  if (digits.length < 9 || digits.length > 15) {
-    throw Object.assign(new Error('Enter a valid WAAFI/EVC account number.'), { statusCode: 400 });
+  let digits = String(account || '').replace(/\D/g, '');
+  if (!digits) {
+    throw Object.assign(new Error('Enter a valid mobile-money phone number.'), { statusCode: 400 });
   }
-  // Handle Somali phone numbers: 061xxxxxxx → 25261xxxxxxx
-  let normalized = digits.startsWith('252') ? digits : `252${digits.replace(/^0+/, '')}`;
-  // Ensure country code is 252 and remove leading zeros
-  if (normalized.startsWith('0')) {
-    normalized = `252${normalized.replace(/^0+/, '')}`;
+  if (digits.startsWith('0')) {
+    digits = digits.replace(/^0+/, '');
   }
-  return normalized;
+  if (!digits.startsWith('252')) {
+    digits = `252${digits}`;
+  }
+  if (digits.length !== 12) {
+    throw Object.assign(new Error('Please enter a valid 9-digit Somali phone number (e.g. 613345902).'), { statusCode: 400 });
+  }
+  return digits;
 }
 
 function providerTransactionId(response) {
@@ -284,27 +287,10 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
     const errorMsg = error.name === 'TimeoutError' ? 'Hurmood request timed out' : error.message;
     console.log(`[HURMOOD] Request error: ${errorMsg}`);
     await db.query(
-      `UPDATE payment_attempts SET status = 'unknown', response_message = ? WHERE id = ?`,
+      `UPDATE payment_attempts SET status = 'failed', response_message = ? WHERE id = ?`,
       [errorMsg, attempt.insertId]
     );
-    if (process.env.NODE_ENV !== 'production' || config.isSimulated || isTestAccount) {
-      console.log(`[HURMOOD FALLBACK] Auto-approving test payment after network error for account ${accountNo}`);
-      const txnRef = `SIM_${Date.now()}`;
-      await db.query(
-        `UPDATE payment_attempts SET status = 'successful', provider_transaction_id = ?, response_code = '2001' WHERE id = ?`,
-        [txnRef, attempt.insertId]
-      );
-      return {
-        attemptId: attempt.insertId,
-        requestId,
-        referenceId,
-        invoiceId,
-        transactionId: txnRef,
-        responseCode: '2001',
-        status: 'successful',
-      };
-    }
-    throw Object.assign(new Error('Hurmood payment could not be confirmed. No order was created.'), { statusCode: 502 });
+    throw Object.assign(new Error(`Payment failed: ${errorMsg}`), { statusCode: 502 });
   }
 
   const responseCode = String(responseBody?.responseCode || '');

@@ -216,6 +216,11 @@ class VendorModel {
       JOIN customers c ON c.id = o.customer_id
       JOIN users     u ON u.id = c.user_id
       WHERE o.vendor_id = ?
+        AND (
+          LOWER(o.payment_method) IN ('cod', 'cash_on_delivery', 'cash on delivery')
+          OR o.payment_status = 'paid'
+        )
+        AND o.status NOT IN ('failed', 'cancelled')
       ORDER BY o.created_at DESC
     `, [vendorId]);
     return rows;
