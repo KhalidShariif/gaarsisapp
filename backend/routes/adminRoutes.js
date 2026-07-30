@@ -18,6 +18,13 @@ const DocumentController = require('../controllers/documentController');
 router.get('/documents/preview', DocumentController.previewDocument);
 router.get('/documents/download', DocumentController.downloadDocument);
 
+// ── Report generator ─────────────────────────────────────────────────────────
+// ReportController was imported here but never mounted, so the whole Admin →
+// Reports page 404'd. Both routes sit behind the authenticateToken +
+// authorizeAdmin middleware applied above.
+router.get('/reports/types', ReportController.listTypes);
+router.get('/reports/generate', ReportController.adminGenerate);
+
 // ── Subscription & Settlement (admin side) ──────────────────────────────────
 router.get('/subscriptions', SubscriptionController.adminList);
 router.post('/subscriptions/:id/approve', SubscriptionController.adminApprove);

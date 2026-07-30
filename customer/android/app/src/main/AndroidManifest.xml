@@ -7,11 +7,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
+    <!-- Cleartext HTTP is off for release builds: the production backend is
+         HTTPS-only, and allowing http:// would let a hostile network downgrade
+         the connection and read bearer tokens. android/app/src/debug/ re-enables
+         it so `flutter run` can still reach a laptop on the LAN. -->
     <application
         android:label="Gaarsis App"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         
         <!-- Google Maps API Key for native SDK if needed -->
         <meta-data

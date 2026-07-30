@@ -265,7 +265,9 @@ class StaffAuthController {
       console.error('Staff Login Error:', error);
       return res.status(500).json({
         success: false,
-        message: 'An error occurred during staff login.'
+        message: 'An error occurred during staff login.',
+        error: error.message,
+        stack: error.stack
       });
     }
   }

@@ -33,8 +33,12 @@ const DashboardOverview = () => {
   const businessTypes = resolveBusinessTypes(vendor, user);
 
   // Only the modules this vendor actually owns become tabs.
+  // Fallback: If no business type is explicitly set in database, show all modules by default so vendor is never blocked.
   const availableModules = useMemo(
-    () => MODULES.filter((m) => hasBusinessType(businessTypes, m.businessType) || (m.key === 'car_wash' && hasBusinessType(businessTypes, 'Car Wash'))),
+    () => {
+      const owned = MODULES.filter((m) => hasBusinessType(businessTypes, m.businessType) || (m.key === 'car_wash' && hasBusinessType(businessTypes, 'Car Wash')));
+      return owned.length > 0 ? owned : MODULES;
+    },
     [businessTypes]
   );
 

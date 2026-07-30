@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const { ensureVendorSchema } = require('../utils/vendorSchema');
 const { encryptCredential } = require('../utils/credentialVault');
 const { computeCommission } = require('../config/commission');
+const { addColumn } = require('../utils/schemaHelper');
 
 async function passwordMatches(password, hash) {
   if (!hash) return false;
@@ -1009,7 +1010,7 @@ class VendorModel {
 
   static async getPurchases(vendorId) {
     await VendorModel.ensureSupplierEmailSchema();
-    await db.query('ALTER TABLE purchases ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100) NULL AFTER purchase_date');
+    await addColumn('purchases', 'invoice_number', 'VARCHAR(100) NULL AFTER purchase_date');
     const [rows] = await db.query(`
       SELECT
         p.*,

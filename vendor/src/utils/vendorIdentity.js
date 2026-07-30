@@ -1,4 +1,8 @@
-const API_ORIGIN = 'http://localhost:5001';
+// Derived from the configured API base URL, never hardcoded: a literal
+// localhost here resolves to the user's own machine once the app is on Vercel.
+import { SOCKET_URL } from './api';
+
+const API_ORIGIN = SOCKET_URL;
 
 export const VENDOR_PROFILE_EVENT = 'vendor-profile-updated';
 

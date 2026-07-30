@@ -944,7 +944,7 @@ class AdminController {
 
   static async verifyVendor(req, res) {
     const { id } = req.params;
-    const { status } = req.body;
+    const status = req.body.status || req.body.verification_status;
     try {
       const normalized = String(status || '').trim().toLowerCase();
       if (!VENDOR_STATUSES.includes(normalized)) {
@@ -952,7 +952,7 @@ class AdminController {
       }
       const success = await AdminModel.verifyVendor(id, normalized);
       if (success) {
-        res.json({ message: 'Vendor verification updated.' });
+        res.json({ message: 'Vendor verification updated.', status: normalized, verification_status: normalized });
       } else {
         res.status(404).json({ message: 'Vendor not found.' });
       }

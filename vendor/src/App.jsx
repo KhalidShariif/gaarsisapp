@@ -9,6 +9,8 @@ import { isAuthenticated, getRole, roleHome } from './utils/auth';
 // ── Auth / public ──
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
+import ForgotPassword from './pages/auth/ForgotPassword';
+import ResetPassword from './pages/auth/ResetPassword';
 import NotFound from './pages/NotFound';
 import AccessDenied from './pages/AccessDenied';
 
@@ -83,7 +85,13 @@ function App() {
               <Routes>
                 {/* Public */}
                 <Route path="/login" element={<Login />} />
+                <Route path="/vendor/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
+                <Route path="/vendor/register" element={<Register />} />
+                <Route path="/forgot-password" element={<ForgotPassword />} />
+                <Route path="/vendor/forgot-password" element={<ForgotPassword />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/vendor/reset-password" element={<ResetPassword />} />
                 <Route path="/access-denied" element={<AccessDenied />} />
 
                 {/* Admin area — admin role only */}

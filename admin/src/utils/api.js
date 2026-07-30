@@ -8,7 +8,20 @@ const resolveDefaultApiUrl = () => {
   return 'http://' + window.location.hostname + ':5001/api';
 };
 
-export const API_URL = resolveDefaultApiUrl();
+// NOTE: this standalone admin app is superseded by the merged app in `vendor/`,
+// which serves the admin UI at /admin/*. Deploy `vendor/`, not this. The guard
+// below exists so that deploying this one by mistake fails loudly rather than
+// firing every request at a host:5001 that does not exist.
+const configuredApiUrl = String(import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+if (import.meta.env.PROD && !configuredApiUrl) {
+  console.error(
+    '[config] VITE_API_URL is not set. A production build cannot derive the API ' +
+    'URL from the page host — set it to e.g. https://your-backend.up.railway.app/api.'
+  );
+}
+
+export const API_URL = configuredApiUrl || resolveDefaultApiUrl();
 export const SOCKET_URL = API_URL.replace(/\/api\/?$/, '');
 
 export const getUploadUrl = (urlPath) => {
@@ -19,7 +32,7 @@ export const getUploadUrl = (urlPath) => {
 };
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || API_URL,
+  baseURL: API_URL,
   timeout: 20000,
 });
 

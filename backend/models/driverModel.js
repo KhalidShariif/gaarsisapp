@@ -1,6 +1,8 @@
 const db = require('../config/db');
 const { computeCommission } = require('../config/commission');
 
+const { addColumn } = require('../utils/schemaHelper');
+
 let presenceSchemaPromise = null;
 let deliveryOfferSchemaPromise = null;
 let deliveryProofSchemaPromise = null;
@@ -14,11 +16,11 @@ class DriverModel {
         if (columns.length === 0) {
           await db.query('ALTER TABLE drivers ADD COLUMN last_seen TIMESTAMP NULL DEFAULT NULL');
         }
-        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1`);
-        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS availability_status VARCHAR(40) NOT NULL DEFAULT 'available'`);
-        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS account_status VARCHAR(40) NOT NULL DEFAULT 'approved'`);
-        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS current_order_id INT NULL DEFAULT NULL`);
-        await db.query(`ALTER TABLE drivers ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP NULL DEFAULT NULL`);
+        await addColumn('drivers', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
+        await addColumn('drivers', 'availability_status', "VARCHAR(40) NOT NULL DEFAULT 'available'");
+        await addColumn('drivers', 'account_status', "VARCHAR(40) NOT NULL DEFAULT 'approved'");
+        await addColumn('drivers', 'current_order_id', 'INT NULL DEFAULT NULL');
+        await addColumn('drivers', 'last_seen_at', 'TIMESTAMP NULL DEFAULT NULL');
         await db.query(`UPDATE drivers SET last_seen_at = last_seen
                         WHERE last_seen_at IS NULL AND last_seen IS NOT NULL`);
         await db.query(`UPDATE drivers

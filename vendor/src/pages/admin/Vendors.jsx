@@ -4,7 +4,8 @@ import SecureDocumentLink from '../../components/shared/SecureDocumentLink';
 import {
   Store, MapPin, Star, ChevronRight, TrendingUp, ShieldCheck,
   Package, Plus, Download, Search, Trash2, Edit2, CheckCircle,
-  KeyRound, Copy, LoaderCircle, X, Lock, Upload, FileText
+  KeyRound, Copy, LoaderCircle, X, Lock, Upload, FileText,
+  XCircle, Ban, Clock
 } from 'lucide-react';
 import { filterMockData } from '../../utils/filterMockData';
 import { useToast, useConfirm, PageLoader, EmptyState, usePagination, Pagination } from '../../components/admin/ui';
@@ -19,8 +20,9 @@ const getStatusStyle = (status) => {
     case 'active':
       return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20';
     case 'rejected':
-    case 'suspended':
       return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20';
+    case 'suspended':
+      return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20';
     case 'pending':
     default:
       return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20';
@@ -250,7 +252,7 @@ const VendorsPage = () => {
 
   const handleVerifyVendor = async (id, status) => {
     try {
-      await api.patch(`/admin/vendors/${id}/verify`, { verification_status: status });
+      await api.patch(`/admin/vendors/${id}/verify`, { status, verification_status: status });
       toast?.success?.(`Vendor status updated to ${status}.`);
       fetchVendors();
       if (selectedVendor && selectedVendor.id === id) {
@@ -388,30 +390,52 @@ const VendorsPage = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${getStatusStyle(v.verification_status || v.status || 'pending')}`}>
-                        {v.verification_status || v.status || 'pending'}
-                      </span>
+                      <select
+                        value={v.verification_status || v.status || 'pending'}
+                        onChange={(e) => handleVerifyVendor(v.id, e.target.value)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase outline-none border cursor-pointer ${getStatusStyle(v.verification_status || v.status || 'pending')}`}
+                      >
+                        <option value="pending" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white">PENDING</option>
+                        <option value="verified" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white">VERIFIED</option>
+                        <option value="rejected" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white">REJECTED</option>
+                        <option value="suspended" className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white">SUSPENDED</option>
+                      </select>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => handleViewVendor(v.id)} className="p-2 text-slate-400 hover:text-primary transition-colors cursor-pointer" title="View Details">
+                        <button onClick={() => handleViewVendor(v.id)} className="p-1.5 text-slate-400 hover:text-primary transition-colors cursor-pointer" title="View Details">
                           <ChevronRight size={16} />
                         </button>
-                        {v.verification_status !== 'verified' && (
-                          <button onClick={() => handleVerifyVendor(v.id, 'verified')} className="p-2 text-slate-400 hover:text-emerald-500 transition-colors cursor-pointer" title="Verify / Approve Vendor">
-                            <CheckCircle size={16} />
+                        {(v.verification_status || v.status) !== 'pending' && (
+                          <button onClick={() => handleVerifyVendor(v.id, 'pending')} className="p-1.5 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer" title="Mark as Pending">
+                            <Clock size={15} />
+                          </button>
+                        )}
+                        {(v.verification_status || v.status) !== 'verified' && (
+                          <button onClick={() => handleVerifyVendor(v.id, 'verified')} className="p-1.5 text-slate-400 hover:text-emerald-500 transition-colors cursor-pointer" title="Verify / Approve Vendor">
+                            <CheckCircle size={15} />
+                          </button>
+                        )}
+                        {(v.verification_status || v.status) !== 'rejected' && (
+                          <button onClick={() => handleVerifyVendor(v.id, 'rejected')} className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer" title="Mark as Rejected">
+                            <XCircle size={15} />
+                          </button>
+                        )}
+                        {(v.verification_status || v.status) !== 'suspended' && (
+                          <button onClick={() => handleVerifyVendor(v.id, 'suspended')} className="p-1.5 text-slate-400 hover:text-purple-500 transition-colors cursor-pointer" title="Mark as Suspended">
+                            <Ban size={15} />
                           </button>
                         )}
                         <button
                           onClick={() => handleResetPassword(v)}
                           disabled={resettingVendorId !== null}
-                          className="p-2 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer disabled:opacity-40"
+                          className="p-1.5 text-slate-400 hover:text-amber-500 transition-colors cursor-pointer disabled:opacity-40"
                           title="Reset Password"
                         >
-                          {String(resettingVendorId) === String(v.id) ? <LoaderCircle size={16} className="animate-spin" /> : <KeyRound size={16} />}
+                          {String(resettingVendorId) === String(v.id) ? <LoaderCircle size={15} className="animate-spin" /> : <KeyRound size={15} />}
                         </button>
-                        <button onClick={() => handleDeleteVendor(v)} className="p-2 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer" title="Delete Vendor">
-                          <Trash2 size={16} />
+                        <button onClick={() => handleDeleteVendor(v)} className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer" title="Delete Vendor">
+                          <Trash2 size={15} />
                         </button>
                       </div>
                     </td>
@@ -862,10 +886,53 @@ const VendorsPage = () => {
                   <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Username</span>{selectedVendor.username || 'N/A'}</p>
                   <p><span className="text-slate-400 block text-[10px] uppercase font-bold">Phone Number</span>{selectedVendor.phone || 'N/A'}</p>
                   <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Verification Status</span>
-                    <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${getStatusStyle(selectedVendor.verification_status || selectedVendor.status || 'pending')}`}>
-                      {selectedVendor.verification_status || selectedVendor.status || 'pending'}
-                    </span>
+                    <span className="text-slate-400 block text-[10px] uppercase font-bold mb-2">Change Verification Status</span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(selectedVendor.id, 'pending')}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                          (selectedVendor.verification_status || selectedVendor.status) === 'pending'
+                            ? 'bg-amber-500 text-white shadow-sm ring-2 ring-amber-400/50'
+                            : 'bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400'
+                        }`}
+                      >
+                        <Clock size={13} /> Pending
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(selectedVendor.id, 'verified')}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                          (selectedVendor.verification_status || selectedVendor.status) === 'verified'
+                            ? 'bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-400/50'
+                            : 'bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400'
+                        }`}
+                      >
+                        <CheckCircle size={13} /> Verified
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(selectedVendor.id, 'rejected')}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                          (selectedVendor.verification_status || selectedVendor.status) === 'rejected'
+                            ? 'bg-rose-600 text-white shadow-sm ring-2 ring-rose-400/50'
+                            : 'bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-400'
+                        }`}
+                      >
+                        <XCircle size={13} /> Rejected
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyVendor(selectedVendor.id, 'suspended')}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+                          (selectedVendor.verification_status || selectedVendor.status) === 'suspended'
+                            ? 'bg-purple-600 text-white shadow-sm ring-2 ring-purple-400/50'
+                            : 'bg-purple-500/10 text-purple-600 hover:bg-purple-500/20 dark:text-purple-400'
+                        }`}
+                      >
+                        <Ban size={13} /> Suspended
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <span className="text-slate-400 block text-[10px] uppercase font-bold mb-1">Business Modules</span>

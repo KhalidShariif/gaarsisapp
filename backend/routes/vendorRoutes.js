@@ -36,10 +36,28 @@ const uploadDocuments = secureUpload({
   maxBytes: 10 * 1024 * 1024,
 });
 
+const passwordResetAttempts = new Map();
+const passwordResetRateLimiter = (req, res, next) => {
+  const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  const email = String(req.body?.email || '').toLowerCase();
+  const key = `${ip}:${email}`;
+  const now = Date.now();
+  const attempts = (passwordResetAttempts.get(key) || []).filter((time) => now - time < 15 * 60 * 1000);
+  if (attempts.length >= 5) {
+    return res.status(429).json({ success: false, message: 'Too many password reset requests. Please try again in 15 minutes.' });
+  }
+  attempts.push(now);
+  passwordResetAttempts.set(key, attempts);
+  next();
+};
+
 // Public routes
 router.get('/categories', VendorController.getCategories);
 router.post('/login', VendorController.login);
-router.post('/forgot-password', VendorController.forgotPassword);
+router.post('/forgot-password', passwordResetRateLimiter, VendorController.forgotPassword);
+router.get('/verify-reset-token', VendorController.verifyResetToken);
+router.get('/reset-password/verify', VendorController.verifyResetToken);
+router.post('/reset-password', passwordResetRateLimiter, VendorController.resetPassword);
 router.post(
   '/register',
   uploadDocuments.fields([
@@ -90,6 +108,9 @@ router.put('/offers/:id', VendorController.updateOffer);
 router.delete('/offers/:id', VendorController.deleteOffer);
 router.post('/purchase', VendorController.createPurchase);
 router.get('/profile', VendorController.getProfile);
+// The Settings page saves to /profile with no id — the vendor comes from the
+// token. /profile/:vendorId stays for older clients that still send it.
+router.put('/profile', VendorController.updateProfile);
 router.put('/profile/:vendorId', VendorController.updateProfile);
 router.get('/settings', VendorController.getSettings);
 router.put('/settings', VendorController.updateSettings);

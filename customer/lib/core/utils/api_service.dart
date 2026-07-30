@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -8,7 +8,7 @@ import 'package:http_parser/http_parser.dart';
 import '../constants/api_constants.dart';
 
 class ApiService {
-  static String _activeBaseUrl = ApiConstants.baseUrl;
+  static String _activeBaseUrl = _defaultBaseUrl;
   static Future<String>? _baseUrlResolution;
   static String? _lastConnectionError;
 
@@ -16,15 +16,41 @@ class ApiService {
     return _activeBaseUrl;
   }
 
+  /// Debug-only logging.
+  ///
+  /// A release build must not write request payloads, response bodies or
+  /// `Authorization` headers to logcat — on Android any process holding
+  /// READ_LOGS, and any crash reporter, can read them back.
+  static void _log(String message) {
+    if (kDebugMode) {
+      // ignore: avoid_print
+      print(message);
+    }
+  }
+
+  /// The URL used before any probing has happened, so screens that read
+  /// [baseUrl] to build an image URL never see an empty string.
+  static String get _defaultBaseUrl {
+    final envUrl = ApiConstants.baseUrl.trim();
+    if (envUrl.isNotEmpty) return envUrl;
+    if (kReleaseMode) return ApiConstants.productionUrl;
+    return ApiConstants.developmentBaseUrls.first;
+  }
+
   static String get connectionErrorMessage =>
       _lastConnectionError ??
-      'Cannot connect to the delivery server. Check Wi-Fi and try again.';
+      'Cannot connect to the delivery server. Check your internet connection and try again.';
 
+  /// Candidate base URLs in preference order.
+  ///
+  /// A release build resolves to exactly one URL. Probing a list of LAN
+  /// addresses from a customer's phone is both slow and unsafe, so that only
+  /// happens in debug builds.
   static List<String> get _candidateBaseUrls {
     final seen = <String>{};
     final List<String> urls = [];
 
-    // 1. If API_BASE_URL is provided, prioritize it
+    // 1. --dart-define=API_BASE_URL always wins.
     final envUrl = ApiConstants.baseUrl.trim();
     if (envUrl.isNotEmpty) {
       urls.add(envUrl);
@@ -32,10 +58,9 @@ class ApiService {
 
     if (kReleaseMode) {
       urls.add(ApiConstants.productionUrl);
-      urls.addAll(ApiConstants.fallbackBaseUrls);
     } else {
       urls.addAll(_runtimeBaseUrls);
-      urls.addAll(ApiConstants.fallbackBaseUrls);
+      urls.addAll(ApiConstants.developmentBaseUrls);
     }
 
     return urls
@@ -44,19 +69,11 @@ class ApiService {
         .toList(growable: false);
   }
 
+  /// Debug-only: addresses derived from where the app is actually running.
   static List<String> get _runtimeBaseUrls {
     if (!kIsWeb) {
       if (defaultTargetPlatform == TargetPlatform.android) {
-        return kDebugMode
-            ? const [
-                'http://192.168.100.2:5001/api', // Current active IP (hotspot/ethernet)
-                'https://enrollment-class-clark-quantity.trycloudflare.com/api', // ✅ Active Cloudflare tunnel
-                'http://10.212.216.76:5001/api', // Previous Ethernet IP
-                'http://172.20.10.6:5001/api', // Previous Wi-Fi IP
-                'http://localhost:5001/api', // USB reverse port forwarding
-                'http://10.0.2.2:5001/api', // Android Emulator loopback
-              ]
-            : const [];
+        return const ['http://10.0.2.2:5001/api'];
       }
       return const ['http://localhost:5001/api', 'http://127.0.0.1:5001/api'];
     }
@@ -85,6 +102,15 @@ class ApiService {
   }
 
   static Future<String> _findReachableBaseUrl() async {
+    if (kReleaseMode &&
+        ApiConstants.baseUrl.trim().isEmpty &&
+        !ApiConstants.isProductionUrlConfigured) {
+      _lastConnectionError =
+          'This build has no backend configured. Rebuild with '
+          '--dart-define=API_BASE_URL=https://<your-backend>/api';
+      throw StateError(_lastConnectionError!);
+    }
+
     final candidates = _candidateBaseUrls;
     if (candidates.isEmpty) {
       throw StateError('No candidate backend URLs configured.');
@@ -96,11 +122,11 @@ class ApiService {
     Future<void> probe(String candidate) async {
       try {
         final healthUrl = _healthUri(candidate);
-        print('DEBUG: Checking connection to $healthUrl...');
+        _log('DEBUG: Checking connection to $healthUrl...');
         final response = await http
             .get(healthUrl)
             .timeout(const Duration(seconds: 3));
-        print('DEBUG: Health check $candidate -> ${response.statusCode}');
+        _log('DEBUG: Health check $candidate -> ${response.statusCode}');
         if (response.statusCode == 200 && !completer.isCompleted) {
           _lastConnectionError = null;
           completer.complete(candidate);
@@ -138,10 +164,16 @@ class ApiService {
       _lastConnectionError = null;
       return true;
     } catch (e) {
-      print('DEBUG: Connection check failed: $e');
-      final triedUrls = _candidateBaseUrls.join(', ');
-      _lastConnectionError =
-          'Cannot reach the delivery server. Tried: $triedUrls. Make sure your phone is on the same Wi-Fi as the backend PC.';
+      _log('Connection check failed: $e');
+      if (kReleaseMode) {
+        // Never surface internal hostnames to end users.
+        _lastConnectionError ??=
+            'Cannot reach the delivery server. Check your internet connection and try again.';
+      } else {
+        _lastConnectionError =
+            'Cannot reach the delivery server. Tried: ${_candidateBaseUrls.join(', ')}. '
+            'Make sure your phone is on the same Wi-Fi as the backend PC.';
+      }
       return false;
     }
   }
@@ -165,7 +197,7 @@ class ApiService {
       final resolvedBaseUrl = await _resolveBaseUrl(forceRefresh: forceRefresh);
       final url = Uri.parse('$resolvedBaseUrl$endpoint');
       final headers = await _getHeaders();
-      print('DEBUG: [$method] $url');
+      _log('DEBUG: [$method] $url');
       return send(url, headers);
     }
 
@@ -173,9 +205,9 @@ class ApiService {
       return await attempt(forceRefresh: false);
     } catch (e) {
       _baseUrlResolution = null;
-      print('DEBUG: [$method] failed ($e)');
+      _log('DEBUG: [$method] failed ($e)');
       if (!allowRetry) rethrow;
-      print('DEBUG: [$method] re-probing backend URL...');
+      _log('DEBUG: [$method] re-probing backend URL...');
       return attempt(forceRefresh: true);
     }
   }
@@ -189,13 +221,13 @@ class ApiService {
       'POST',
       endpoint,
       (url, headers) async {
-        print('DEBUG: Payload: ${jsonEncode(body)}');
+        _log('DEBUG: Payload: ${jsonEncode(body)}');
         final response = await http
             .post(url, headers: headers, body: jsonEncode(body))
             .timeout(timeout);
-        print('DEBUG: [RESPONSE] ${response.statusCode} from $endpoint');
+        _log('DEBUG: [RESPONSE] ${response.statusCode} from $endpoint');
         if (response.statusCode != 200 && response.statusCode != 201) {
-          print('DEBUG: [ERROR BODY] ${response.body}');
+          _log('DEBUG: [ERROR BODY] ${response.body}');
         }
         return response;
       },
@@ -208,7 +240,7 @@ class ApiService {
       final response = await http
           .get(url, headers: headers)
           .timeout(const Duration(seconds: 10));
-      print('DEBUG: Status: ${response.statusCode}');
+      _log('DEBUG: Status: ${response.statusCode}');
       return response;
     });
   }
@@ -218,11 +250,11 @@ class ApiService {
     Map<String, dynamic> body,
   ) async {
     return _sendWithBackendRetry('PATCH', endpoint, (url, headers) async {
-      print('DEBUG: Body: ${jsonEncode(body)}');
+      _log('DEBUG: Body: ${jsonEncode(body)}');
       final response = await http
           .patch(url, headers: headers, body: jsonEncode(body))
           .timeout(const Duration(seconds: 10));
-      print('DEBUG: Status: ${response.statusCode}');
+      _log('DEBUG: Status: ${response.statusCode}');
       return response;
     });
   }
@@ -232,11 +264,11 @@ class ApiService {
     Map<String, dynamic> body,
   ) async {
     return _sendWithBackendRetry('PUT', endpoint, (url, headers) async {
-      print('DEBUG: Body: ${jsonEncode(body)}');
+      _log('DEBUG: Body: ${jsonEncode(body)}');
       final response = await http
           .put(url, headers: headers, body: jsonEncode(body))
           .timeout(const Duration(seconds: 10));
-      print('DEBUG: Status: ${response.statusCode}');
+      _log('DEBUG: Status: ${response.statusCode}');
       return response;
     });
   }
@@ -246,7 +278,7 @@ class ApiService {
       final response = await http
           .delete(url, headers: headers)
           .timeout(const Duration(seconds: 10));
-      print('DEBUG: Status: ${response.statusCode}');
+      _log('DEBUG: Status: ${response.statusCode}');
       return response;
     });
   }
@@ -286,14 +318,14 @@ class ApiService {
       ),
     );
 
-    print(
+    _log(
       'DEBUG: [MULTIPART UPLOAD] $url  mime=$mimeType  size=${bytes.length}',
     );
     try {
       final streamedResponse = await request.send();
       return await http.Response.fromStream(streamedResponse);
     } catch (e) {
-      print('DEBUG: Error in MULTIPART UPLOAD: $e');
+      _log('DEBUG: Error in MULTIPART UPLOAD: $e');
       rethrow;
     }
   }
