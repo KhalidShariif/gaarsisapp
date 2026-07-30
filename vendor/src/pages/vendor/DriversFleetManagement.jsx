@@ -1254,7 +1254,7 @@ const PersonnelManagement = () => {
             <Truck size={16} className="text-primary" />
             <span className="text-xs font-bold text-primary">Drivers</span>
           </div>
-          {isCarWashVendor && (
+          {hasCarWash && (
             <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-cyan-50 border border-cyan-200">
               <Droplets size={16} className="text-cyan-600" />
               <span className="text-xs font-bold text-cyan-600">Car Services</span>
