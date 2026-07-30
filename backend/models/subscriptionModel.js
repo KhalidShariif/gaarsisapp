@@ -28,31 +28,31 @@ class SubscriptionModel {
       planMap[p.plan_code] = p;
     });
 
-    // Calculate vendor's module count from vendors.business_type string or vendor_business_types
-    const [[vendorRow]] = await db.query(`SELECT business_type FROM vendors WHERE id = ?`, [vendorId]);
-    const bTypeStr = vendorRow?.business_type || '';
+    // Query vendor_business_types as the primary authoritative source
+    const [typesRows] = await db.query(
+      `SELECT bt.name FROM vendor_business_types vbt
+       JOIN business_types bt ON vbt.business_type_id = bt.id
+       WHERE vbt.vendor_id = ?`,
+      [vendorId]
+    );
 
-    let moduleNames = [];
-    if (bTypeStr) {
-      if (bTypeStr.startsWith('[')) {
-        try {
-          moduleNames = JSON.parse(bTypeStr);
-        } catch {
-          moduleNames = [bTypeStr];
-        }
-      } else {
-        moduleNames = bTypeStr.split(',').map(s => s.trim()).filter(Boolean);
-      }
-    }
+    let moduleNames = typesRows.map(r => r.name);
 
+    // Fall back to vendors.business_type if vendor_business_types is empty
     if (moduleNames.length === 0) {
-      const [typesRows] = await db.query(
-        `SELECT bt.name FROM vendor_business_types vbt
-         JOIN business_types bt ON vbt.business_type_id = bt.id
-         WHERE vbt.vendor_id = ?`,
-        [vendorId]
-      );
-      moduleNames = typesRows.map(r => r.name);
+      const [[vendorRow]] = await db.query(`SELECT business_type FROM vendors WHERE id = ?`, [vendorId]);
+      const bTypeStr = vendorRow?.business_type || '';
+      if (bTypeStr) {
+        if (bTypeStr.startsWith('[')) {
+          try {
+            moduleNames = JSON.parse(bTypeStr);
+          } catch {
+            moduleNames = [bTypeStr];
+          }
+        } else {
+          moduleNames = bTypeStr.split(',').map(s => s.trim()).filter(Boolean);
+        }
+      }
     }
 
     // Default fallback if no module is found

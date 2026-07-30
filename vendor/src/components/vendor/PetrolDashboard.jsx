@@ -11,8 +11,8 @@ import {
   DashboardError, ModuleHeader, useModuleStats, money, num, dayLabel, BLUE, GREEN, AMBER,
 } from './dashboardUi';
 
-const PetrolDashboard = () => {
-  const { data, loading, error, reload } = useModuleStats(api, 'petrol');
+const PetrolDashboard = ({ moduleCode = 'petrol_diesel' }) => {
+  const { data, loading, error, reload } = useModuleStats(api, moduleCode || 'petrol_diesel');
 
   if (loading) return <DashboardLoading label="Loading Petrol Station dashboard…" />;
   if (error) return <DashboardError message={error} onRetry={reload} />;

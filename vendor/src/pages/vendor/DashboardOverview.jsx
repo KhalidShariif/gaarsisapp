@@ -14,43 +14,34 @@ import GasDepotDashboard from '../../components/vendor/GasDepotDashboard';
 import PetrolDashboard from '../../components/vendor/PetrolDashboard';
 import SparePartsDashboard from '../../components/vendor/SparePartsDashboard';
 
+import { useVendorModules } from '../../hooks/useVendorModules';
+
 // Every business module is a fully independent dashboard. This page only decides
 // which tabs the vendor owns and renders exactly ONE dashboard at a time.
-const MODULES = [
-  { key: 'car_wash', label: 'Car Services', businessType: 'Car Services', icon: Droplets, Component: CarWashDashboard },
-  { key: 'gas', label: 'Gas Depot', businessType: 'Gas Depot', icon: Flame, Component: GasDepotDashboard },
-  { key: 'petrol', label: 'Petrol Station', businessType: 'Petrol Station', icon: Fuel, Component: PetrolDashboard },
-  { key: 'spare_parts', label: 'Spare Parts', businessType: 'Spare Parts Shop', icon: Settings, Component: SparePartsDashboard },
+const ALL_MODULE_TABS = [
+  { code: 'car_services', label: 'Car Services', icon: Droplets, Component: CarWashDashboard },
+  { code: 'gas_cylinder', label: 'Gas Depot', icon: Flame, Component: GasDepotDashboard },
+  { code: 'petrol_diesel', label: 'Petrol Station', icon: Fuel, Component: PetrolDashboard },
+  { code: 'spare_parts', label: 'Spare Parts', icon: Settings, Component: SparePartsDashboard },
 ];
-
-const ACTIVE_TAB_KEY = 'vendor_dashboard_module';
 
 const DashboardOverview = () => {
   const navigate = useNavigate();
   const { vendor, loading: profileLoading } = useVendorProfile();
+  const { hasModule, loading: modulesLoading, vendorId } = useVendorModules();
   const [user] = useState(() => JSON.parse(localStorage.getItem('vendor_user') || 'null'));
 
-  const businessTypes = resolveBusinessTypes(vendor, user);
-
   // Only the modules this vendor actually owns become tabs.
-  // Fallback: If no business type is explicitly set in database, show all modules by default so vendor is never blocked.
   const availableModules = useMemo(
-    () => {
-      const owned = MODULES.filter((m) => hasBusinessType(businessTypes, m.businessType) || (m.key === 'car_wash' && hasBusinessType(businessTypes, 'Car Wash')));
-      return owned.length > 0 ? owned : MODULES;
-    },
-    [businessTypes]
+    () => ALL_MODULE_TABS.filter((m) => hasModule(m.code)),
+    [hasModule]
   );
 
-  const [activeKey, setActiveKey] = useState(() => localStorage.getItem(ACTIVE_TAB_KEY) || '');
+  const storageKey = vendorId ? `vendor_selected_module_${vendorId}` : 'vendor_dashboard_module';
 
-  // Keep the dashboard current when a new order or booking arrives. Each module
-  // dashboard fetches its own stats on mount, so bumping this nonce (used as the
-  // React key) remounts the active one and pulls fresh figures. Falls back to a
-  // periodic refresh when the socket is unavailable, and only while the tab is
-  // visible so a backgrounded tab isn't polling needlessly.
-  // NOTE: declared with the other hooks, above the early returns below — hooks
-  // must never be called conditionally.
+  const [activeKey, setActiveKey] = useState(() => localStorage.getItem(storageKey) || '');
+
+  // Keep the dashboard current when a new order or booking arrives.
   const [refreshNonce, setRefreshNonce] = useState(0);
   useEffect(() => {
     const bump = () => setRefreshNonce((n) => n + 1);
@@ -77,17 +68,17 @@ const DashboardOverview = () => {
   // Keep the selection valid: fall back to the first owned module.
   useEffect(() => {
     if (availableModules.length === 0) return;
-    const isValid = availableModules.some((m) => m.key === activeKey);
+    const isValid = availableModules.some((m) => m.code === activeKey);
     if (!isValid) {
-      const next = availableModules[0].key;
+      const next = availableModules[0].code;
       setActiveKey(next);
-      localStorage.setItem(ACTIVE_TAB_KEY, next);
+      localStorage.setItem(storageKey, next);
     }
-  }, [availableModules, activeKey]);
+  }, [availableModules, activeKey, storageKey]);
 
-  const selectTab = (key) => {
-    setActiveKey(key);
-    localStorage.setItem(ACTIVE_TAB_KEY, key);
+  const selectTab = (code) => {
+    setActiveKey(code);
+    localStorage.setItem(storageKey, code);
   };
 
   if (!user || !user.id) {
@@ -107,7 +98,7 @@ const DashboardOverview = () => {
     );
   }
 
-  if (profileLoading && availableModules.length === 0) {
+  if ((profileLoading || modulesLoading) && availableModules.length === 0) {
     return (
       <div className="flex items-center justify-center py-24 text-on-surface-variant font-bold uppercase tracking-widest">
         Loading dashboard…
@@ -130,7 +121,7 @@ const DashboardOverview = () => {
     );
   }
 
-  const active = availableModules.find((m) => m.key === activeKey) || availableModules[0];
+  const active = availableModules.find((m) => m.code === activeKey) || availableModules[0];
   const ActiveDashboard = active.Component;
 
   return (
@@ -162,13 +153,13 @@ const DashboardOverview = () => {
       >
         {availableModules.map((m) => {
           const Icon = m.icon;
-          const isActive = m.key === active.key;
+          const isActive = m.code === active.code;
           return (
             <button
-              key={m.key}
+              key={m.code}
               role="tab"
               aria-selected={isActive}
-              onClick={() => selectTab(m.key)}
+              onClick={() => selectTab(m.code)}
               className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-xl px-4 sm:px-5 py-2.5 text-sm font-bold
                 transition-all duration-200 whitespace-nowrap
                 ${isActive
@@ -184,8 +175,8 @@ const DashboardOverview = () => {
       </div>
 
       {/* Exactly one dashboard renders — never stacked, never mixed. */}
-      <div key={active.key} className="animate-in fade-in duration-300">
-        <ActiveDashboard key={`${active.key}-${refreshNonce}`} />
+      <div key={active.code} className="animate-in fade-in duration-300">
+        <ActiveDashboard key={`${active.code}-${refreshNonce}`} moduleCode={active.code} />
       </div>
     </div>
   );

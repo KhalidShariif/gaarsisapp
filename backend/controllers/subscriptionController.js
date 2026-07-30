@@ -20,7 +20,36 @@ class SubscriptionController {
     try {
       const vendorId = await VendorController.resolveVendorId(req);
       const data = await SubscriptionModel.getVendorModules(vendorId);
-      res.json({ success: true, data });
+
+      const MODULE_NAME_TO_CODE = {
+        'Car Services': 'car_services',
+        'Car Wash': 'car_services',
+        'Petrol Station': 'petrol_diesel',
+        'Gas Depot': 'gas_cylinder',
+        'Gas Cylinder': 'gas_cylinder',
+        'Spare Parts Shop': 'spare_parts',
+        'Spare Parts': 'spare_parts',
+      };
+
+      const CODE_TO_NAME = {
+        car_services: 'Car Services',
+        petrol_diesel: 'Petrol Station',
+        gas_cylinder: 'Gas Depot',
+        spare_parts: 'Spare Parts',
+      };
+
+      const modules = (data.modules || [])
+        .filter((m) => m.is_active && m.is_enabled)
+        .map((m) => {
+          const code = MODULE_NAME_TO_CODE[m.name] || m.code || 'car_services';
+          return {
+            code,
+            name: CODE_TO_NAME[code] || m.name,
+            status: 'active',
+          };
+        });
+
+      res.json({ success: true, modules, data });
     } catch (err) {
       console.error('[GET VENDOR MODULES ERROR]', err);
       res.status(err.statusCode || 500).json({

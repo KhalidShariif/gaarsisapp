@@ -12,8 +12,8 @@ import {
   DashboardError, ModuleHeader, useModuleStats, money, num, dayLabel, BLUE, GREEN, INDIGO,
 } from './dashboardUi';
 
-const SparePartsDashboard = () => {
-  const { data, loading, error, reload } = useModuleStats(api, 'spare_parts');
+const SparePartsDashboard = ({ moduleCode = 'spare_parts' }) => {
+  const { data, loading, error, reload } = useModuleStats(api, moduleCode || 'spare_parts');
 
   if (loading) return <DashboardLoading label="Loading Spare Parts dashboard…" />;
   if (error) return <DashboardError message={error} onRetry={reload} />;

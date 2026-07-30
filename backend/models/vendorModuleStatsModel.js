@@ -6,7 +6,13 @@ const db = require('../config/db');
 //   petrol       → categories.id 1 (Petrol/Diesel)
 //   gas          → categories.id 2 (Gas Cylinder)
 //   spare_parts  → categories.id 3 (Spare Parts)
-const MODULE_CATEGORY = { petrol: 1, gas: 2, spare_parts: 3 };
+const MODULE_CATEGORY = { 
+  petrol: 1, 
+  petrol_diesel: 1, 
+  gas: 2, 
+  gas_cylinder: 2, 
+  spare_parts: 3 
+};
 
 // `inventory` has no reorder_level column, so low stock uses a fixed threshold
 // (matches the default the vendor dashboard already used).

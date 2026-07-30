@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, Briefcase, CalendarDays, CheckCircle2, Droplets,
   Inbox, Loader2, Mail, Pencil, Phone, Plus, Power,
@@ -7,6 +8,7 @@ import {
 import api from '../../utils/api';
 import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
 import { useVendorProfile } from '../../hooks/useVendorProfile';
+import { useVendorModules } from '../../hooks/useVendorModules';
 /* ─── Constants ─────────────────────────────────────────────────────────────── */
 const WORKER_STATUS_META = {
   active:   { label: 'Active',   cls: 'bg-emerald-100 text-emerald-700 border border-emerald-200' },
@@ -1189,15 +1191,35 @@ const TABS = [
 
 const PersonnelManagement = () => {
   const user = JSON.parse(localStorage.getItem('vendor_user') || 'null');
-  const { vendor } = useVendorProfile();
-  const [activeTab, setActiveTab] = useState('drivers');
+  const [searchParams] = useSearchParams();
+  const typeParam = searchParams.get('type');
+
+  const { hasModule, hasAnyDeliveryModule } = useVendorModules();
+  const hasCarWash = hasModule('car_services');
+
+  const visibleTabs = useMemo(() => {
+    const list = [];
+    if (hasAnyDeliveryModule) list.push(TABS[0]);
+    if (hasCarWash) list.push(TABS[1]);
+    return list.length > 0 ? list : TABS;
+  }, [hasAnyDeliveryModule, hasCarWash]);
+
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeParam === 'workers' && hasCarWash) return 'workers';
+    if (typeParam === 'drivers' && hasAnyDeliveryModule) return 'drivers';
+    return visibleTabs[0]?.id || 'drivers';
+  });
+
+  useEffect(() => {
+    if (typeParam === 'workers' && hasCarWash) {
+      setActiveTab('workers');
+    } else if (typeParam === 'drivers' && hasAnyDeliveryModule) {
+      setActiveTab('drivers');
+    }
+  }, [typeParam, hasCarWash, hasAnyDeliveryModule]);
+
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
-
-  const businessTypes = resolveBusinessTypes(vendor, user);
-  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
-
-  const visibleTabs = isCarWashVendor ? TABS : [TABS[0]];
 
   const notify = useCallback((message, ok = true) => {
     setToast({ message, ok });

@@ -140,8 +140,18 @@ function validateAndPersist(file, { destination, prefix, allowed, maxBytes }) {
 
   // 4. The declared extension must agree with the detected content. Blocks the
   //    `evil.pngx` / `shell.pdf` style mismatches the old regex let through.
-  const extAliases = { jpg: ['.jpg', '.jpeg'], png: ['.png'], pdf: ['.pdf'], webp: ['.webp'] };
-  if (declaredExt && !extAliases[detected.type].includes(declaredExt)) {
+  // 4. The declared extension must agree with the detected content. Blocks
+  //    executable/script extensions masquerading as images or PDFs.
+  //    For images, permit any standard image extension (.jpg, .jpeg, .png, .webp)
+  //    since safeFilename automatically saves the file with the correct detected.ext.
+  const imageExts = ['.jpg', '.jpeg', '.png', '.webp'];
+  const extAliases = {
+    jpg: imageExts,
+    png: imageExts,
+    webp: imageExts,
+    pdf: ['.pdf']
+  };
+  if (declaredExt && !extAliases[detected.type]?.includes(declaredExt)) {
     throw new UploadValidationError(
       `"${originalName}" claims to be "${declaredExt}" but its contents are ${detected.type.toUpperCase()}.`
     );

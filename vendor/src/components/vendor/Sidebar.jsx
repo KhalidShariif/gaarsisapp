@@ -28,26 +28,32 @@ import { useVendorProfile } from '../../hooks/useVendorProfile';
 import { getVendorDisplayName } from '../../utils/vendorIdentity';
 import { hasBusinessType, resolveBusinessTypes } from '../../utils/businessType';
 
+import { useVendorModules } from '../../hooks/useVendorModules';
+
 const Sidebar = ({ isMobile = false, onClose }) => {
   const navigate = useNavigate();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const { vendor } = useVendorProfile();
   const vendorName = getVendorDisplayName(vendor);
-  const businessTypes = resolveBusinessTypes(vendor, JSON.parse(localStorage.getItem('vendor_user') || 'null'));
-  const isCarWashVendor = hasBusinessType(businessTypes, 'Car Services') || hasBusinessType(businessTypes, 'Car Wash');
-  const isCarWashOnly =
-    isCarWashVendor &&
-    businessTypes.every((type) => ['car services', 'car wash'].includes(String(type || '').trim().toLowerCase()));
+
+  const { hasModule, hasAnyDeliveryModule, loading: modulesLoading } = useVendorModules();
+
+  const hasCarServices = hasModule('car_services');
+
   const navItems = [
     { name: 'Dashboard', path: '/vendor', icon: LayoutDashboard, end: true },
-    ...(isCarWashVendor
+    
+    // Car Services Specific Menus
+    ...(hasCarServices
       ? [
           { name: 'Car Services', path: '/vendor/car_wash_services', icon: Droplets },
-          { name: 'Delivery Personnel', path: '/vendor/drivers_fleet_management', icon: Users },
           { name: 'Car Services Bookings', path: '/vendor/car_wash_bookings', icon: ClipboardList },
+          { name: 'Car Services Workers', path: '/vendor/drivers_fleet_management?type=workers', icon: Users },
         ]
       : []),
-    ...(!isCarWashVendor || !isCarWashOnly
+
+    // Delivery-Commerce Specific Menus
+    ...(hasAnyDeliveryModule
       ? [
           { name: 'Products', path: '/vendor/products_management', icon: Package },
           { name: 'Purchases', path: '/vendor/purchases_history', icon: ShoppingCart },
@@ -55,37 +61,21 @@ const Sidebar = ({ isMobile = false, onClose }) => {
           { name: 'Orders', path: '/vendor/orders_list', icon: ClipboardList },
           { name: 'Deliveries', path: '/vendor/delivery_tracking', icon: Truck },
           { name: 'Suppliers', path: '/vendor/suppliers_directory', icon: Handshake },
+          { name: 'Delivery Drivers', path: '/vendor/drivers_fleet_management?type=drivers', icon: Users },
         ]
       : []),
-    // Non-Car-Services vendors manage delivery drivers here. (Car Services vendors reach
-    // the same Personnel page via the "Delivery Personnel" item above.)
-    ...(!isCarWashVendor
-      ? [{ name: 'Drivers', path: '/vendor/drivers_fleet_management', icon: Users }]
-      : []),
+
+    // System Menus
     { name: 'Reports', path: '/vendor/reports_analytics', icon: BarChart3 },
     { name: 'Settlement', path: '/vendor/settlements', icon: Wallet },
     { name: 'Reviews', path: '/vendor/customer_reviews', icon: MessageSquare },
-    ...(!isCarWashVendor || !isCarWashOnly
-      ? [
-          { name: 'Zones', path: '/vendor/delivery_zones', icon: MapPin },
-          { name: 'Offers', path: '/vendor/offers_promotions', icon: Tag },
-        ]
+    ...(hasAnyDeliveryModule
+      ? [{ name: 'Zones', path: '/vendor/delivery_zones', icon: MapPin }]
       : []),
     { name: 'Settings', path: '/vendor/settings', icon: Settings },
   ];
-  const carWashOnlyNavNames = new Set([
-    'Dashboard',
-    'Car Services',
-    'Delivery Personnel',
-    'Car Services Bookings',
-    'Reports',
-    'Settlement',
-    'Reviews',
-    'Settings',
-  ]);
-  const visibleNavItems = isCarWashOnly
-    ? navItems.filter((item) => carWashOnlyNavNames.has(item.name))
-    : navItems;
+
+  const visibleNavItems = navItems;
 
   const handleLogout = async () => {
     try {
@@ -110,40 +100,48 @@ const Sidebar = ({ isMobile = false, onClose }) => {
 
       {/* Navigation */}
       <nav className="flex-1 px-4 py-4 overflow-y-auto w-full no-scrollbar">
-        <ul className="space-y-1">
-          {visibleNavItems.map((item) => (
-            <li key={item.name}>
-              <NavLink
-                to={item.path}
-                end={item.end}
-                onClick={onClose}
-                className={({ isActive }) =>
-                  `flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-200 group ${
-                    isActive
-                      ? 'bg-primary/5 text-primary font-bold'
-                      : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <div className="flex items-center gap-3">
-                      <item.icon
-                        size={18}
-                        className={isActive ? 'text-primary' : 'text-on-surface-variant group-hover:text-on-surface'}
-                      />
-                      <span className="text-sm tracking-wide">{item.name}</span>
-                    </div>
-                    {/* Active Indicator (Right Dot) */}
-                    {isActive && (
-                      <div className="h-1.5 w-1.5 rounded-full bg-primary" />
-                    )}
-                  </>
-                )}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
+        {modulesLoading ? (
+          <div className="space-y-2 animate-pulse">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="h-10 bg-surface-container-low rounded-xl w-full" />
+            ))}
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {visibleNavItems.map((item) => (
+              <li key={item.name}>
+                <NavLink
+                  to={item.path}
+                  end={item.end}
+                  onClick={onClose}
+                  className={({ isActive }) =>
+                    `flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-200 group ${
+                      isActive
+                        ? 'bg-primary/5 text-primary font-bold'
+                        : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <div className="flex items-center gap-3">
+                        <item.icon
+                          size={18}
+                          className={isActive ? 'text-primary' : 'text-on-surface-variant group-hover:text-on-surface'}
+                        />
+                        <span className="text-sm tracking-wide">{item.name}</span>
+                      </div>
+                      {/* Active Indicator (Right Dot) */}
+                      {isActive && (
+                        <div className="h-1.5 w-1.5 rounded-full bg-primary" />
+                      )}
+                    </>
+                  )}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        )}
       </nav>
 
       {/* Profile/Bottom Action */}

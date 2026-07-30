@@ -21,6 +21,8 @@ const fail = (res, err) => {
   res.status(status).json(body);
 };
 
+const SubscriptionModel = require('../models/subscriptionModel');
+
 class CarWashController {
   // ─── Per-module vendor stats (gas / petrol / spare_parts) ───────────────────
   // Lives here alongside the car-wash dashboard so all business-module dashboard
@@ -28,7 +30,39 @@ class CarWashController {
   static async getModuleStats(req, res) {
     try {
       const vendorId = await resolveVendor(req);
-      const moduleKey = String(req.query.module || '').trim();
+      const rawModule = String(req.query.module || '').trim().toLowerCase();
+      
+      const normMap = {
+        car_wash: 'car_services',
+        car_services: 'car_services',
+        petrol: 'petrol_diesel',
+        petrol_diesel: 'petrol_diesel',
+        gas: 'gas_cylinder',
+        gas_cylinder: 'gas_cylinder',
+        spare_parts: 'spare_parts',
+      };
+      const moduleKey = normMap[rawModule] || rawModule;
+
+      const subData = await SubscriptionModel.getVendorModules(vendorId);
+      const activeNames = subData.module_names || [];
+      const nameToCode = {
+        'Car Services': 'car_services',
+        'Car Wash': 'car_services',
+        'Petrol Station': 'petrol_diesel',
+        'Gas Depot': 'gas_cylinder',
+        'Gas Cylinder': 'gas_cylinder',
+        'Spare Parts Shop': 'spare_parts',
+        'Spare Parts': 'spare_parts',
+      };
+      const activeCodes = activeNames.map((n) => nameToCode[n] || n);
+
+      if (moduleKey && !activeCodes.includes(moduleKey)) {
+        return res.status(403).json({
+          success: false,
+          message: 'This module is not active for your vendor account.',
+        });
+      }
+
       const data = await VendorModuleStatsModel.getModuleStats(vendorId, moduleKey);
       res.json({ success: true, data });
     } catch (err) { fail(res, err); }
@@ -38,6 +72,27 @@ class CarWashController {
   static async getDashboard(req, res) {
     try {
       const vendorId = await resolveVendor(req);
+      
+      const subData = await SubscriptionModel.getVendorModules(vendorId);
+      const activeNames = subData.module_names || [];
+      const nameToCode = {
+        'Car Services': 'car_services',
+        'Car Wash': 'car_services',
+        'Petrol Station': 'petrol_diesel',
+        'Gas Depot': 'gas_cylinder',
+        'Gas Cylinder': 'gas_cylinder',
+        'Spare Parts Shop': 'spare_parts',
+        'Spare Parts': 'spare_parts',
+      };
+      const activeCodes = activeNames.map((n) => nameToCode[n] || n);
+
+      if (!activeCodes.includes('car_services')) {
+        return res.status(403).json({
+          success: false,
+          message: 'This module is not active for your vendor account.',
+        });
+      }
+
       const [stats, charts, recent] = await Promise.all([
         CarWashModel.getDashboardStats(vendorId),
         CarWashModel.getCharts(vendorId),

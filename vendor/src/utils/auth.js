@@ -95,9 +95,17 @@ export const clearSession = () => {
     'vendor_user',
     'vendor_must_change_password',
     'vendor_settings_tab',
+    'vendor_dashboard_module',
     'admin_token',
     'admin_user',
     'worker_user',
     'worker_must_change_password',
   ].forEach((key) => localStorage.removeItem(key));
+
+  // Remove any vendor-specific selected module keys
+  Object.keys(localStorage).forEach((key) => {
+    if (key.startsWith('vendor_selected_module_') || key.startsWith('vendor_profile_')) {
+      localStorage.removeItem(key);
+    }
+  });
 };

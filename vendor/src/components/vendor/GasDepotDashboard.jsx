@@ -12,8 +12,8 @@ import {
   DashboardError, ModuleHeader, useModuleStats, money, num, dayLabel, BLUE, GREEN, AMBER,
 } from './dashboardUi';
 
-const GasDepotDashboard = () => {
-  const { data, loading, error, reload } = useModuleStats(api, 'gas');
+const GasDepotDashboard = ({ moduleCode = 'gas_cylinder' }) => {
+  const { data, loading, error, reload } = useModuleStats(api, moduleCode || 'gas_cylinder');
 
   if (loading) return <DashboardLoading label="Loading Gas Depot dashboard…" />;
   if (error) return <DashboardError message={error} onRetry={reload} />;
