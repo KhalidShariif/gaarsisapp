@@ -501,12 +501,12 @@ class _SignUpScreenState extends State<SignUpScreen> {
               ),
               const SizedBox(height: AppSpacing.xl),
               Text(
-                'Join SwiftFuel',
+                'Join Gaarsiis App',
                 style: TextStyle(color: cs.onSurface, fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: -0.5),
               ),
               const SizedBox(height: 8),
               Text(
-                'Sign up to get fuel delivered to your location instantly.',
+                'Sign up to get services delivered to your location instantly.',
                 style: TextStyle(color: cs.onSurface.withAlpha(153), fontSize: 16),
               ),
               const SizedBox(height: AppSpacing.xxl),
@@ -514,7 +514,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
               CustomTextField(
                 controller: _nameController,
                 label: 'Full Name',
-                hintText: 'John Doe', 
+                hintText: 'Enter name', 
                 icon: Icons.person_outline,
                 errorText: _nameTouched ? _nameError : null,
                 isValid: _nameTouched ? _isNameValid : null,
