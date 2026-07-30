@@ -468,6 +468,7 @@ class AdminModel {
           (SELECT GROUP_CONCAT(bt.name SEPARATOR ',') FROM vendor_business_types vbt JOIN business_types bt ON vbt.business_type_id = bt.id WHERE vbt.vendor_id = v.id) as business_types_raw
         FROM vendors v
         LEFT JOIN users u ON v.user_id = u.id
+        WHERE COALESCE(v.status, '') != 'deleted' AND COALESCE(u.status, '') != 'deleted'
         ORDER BY v.created_at DESC
       `);
       console.log(`DEBUG getAllVendors: Fetched ${rows.length} vendors`);
@@ -656,16 +657,12 @@ class AdminModel {
         await connection.rollback();
         return false;
       }
-      const [activeOrders] = await connection.query(
-        `SELECT id FROM orders WHERE vendor_id = ?
-         AND LOWER(status) NOT IN ('delivered','cancelled','rejected') LIMIT 1`,
+      // Cancel any remaining open/active orders for this vendor so customer orders don't hang
+      await connection.query(
+        `UPDATE orders SET status = 'cancelled' WHERE vendor_id = ? AND LOWER(status) NOT IN ('delivered','cancelled','rejected','completed')`,
         [id]
       );
-      if (activeOrders.length > 0) {
-        const error = new Error('Vendor has active orders and cannot be deleted.');
-        error.statusCode = 409;
-        throw error;
-      }
+      // Soft delete vendor and user account
       await connection.query(
         `UPDATE vendors SET status = 'deleted', is_online = 0, verification_status = 'rejected' WHERE id = ?`,
         [id]
