@@ -710,7 +710,7 @@ const SettingsPage = () => {
       setVendors([]);
       setSelectedVendorId('');
       setVendorsError(err.response?.data?.message || 'Failed to load vendors.');
-    } fontally {
+    } finally {
       setVendorsLoading(false);
     }
   }, []);

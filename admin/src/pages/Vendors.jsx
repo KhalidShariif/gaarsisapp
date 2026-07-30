@@ -220,9 +220,7 @@ const VendorsPage = () => {
       if (formData.government_patent_document) payload.append('government_patent_document', formData.government_patent_document);
       if (formData.logo_document) payload.append('logo_document', formData.logo_document);
 
-      const response = await api.post('/admin/vendors', payload, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      const response = await api.post('/admin/vendors', payload);
 
       setShowModal(false);
       const initPass = response.data?.initialPassword || formData.password;
