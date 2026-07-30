@@ -31,6 +31,18 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 // and the login rate limiter below would throttle all users as one client.
 app.set('trust proxy', 1);
 
+// ─── Payment Provider Environment Diagnostic (Safe Startup Log) ──────────────
+const { getWaafiApiUrl } = require('./config/waafi');
+console.log('=== PAYMENT ENVIRONMENT STARTUP CHECK ===');
+console.log(`Environment: ${process.env.NODE_ENV || process.env.PAYMENT_ENVIRONMENT || 'development'}`);
+console.log(`WAAFI API URL: ${getWaafiApiUrl()}`);
+console.log(`WAAFI_API_URL configured: ${Boolean(process.env.HURMOOD_API_URL || process.env.WAAFI_API_URL)}`);
+console.log(`WAAFI_MERCHANT_UID configured: ${Boolean(process.env.HURMOOD_MERCHANT_UID || process.env.WAAFI_MERCHANT_UID)}`);
+console.log(`WAAFI_API_USER_ID configured: ${Boolean(process.env.HURMOOD_API_USER_ID || process.env.WAAFI_API_USER_ID)}`);
+console.log(`WAAFI_API_KEY configured: ${Boolean(process.env.HURMOOD_API_KEY || process.env.WAAFI_API_KEY)}`);
+console.log(`WAAFI_CALLBACK_URL configured: ${Boolean(process.env.WAAFI_CALLBACK_URL)}`);
+console.log('==========================================');
+
 // ─── CORS ────────────────────────────────────────────────────────────────────
 // Browser clients are allow-listed by exact origin. Native mobile clients send
 // no Origin header at all and are unaffected by CORS — the Flutter apps are

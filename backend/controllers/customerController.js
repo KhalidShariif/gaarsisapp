@@ -480,6 +480,15 @@ class CustomerController {
       , effective_delivery_fee
     } = req.body;
 
+    const moduleCode = String(req.body.module_code || req.body.module || 'spare_parts').trim().toLowerCase().replace(/[- ]/g, '_');
+
+    console.log(`[CHECKOUT API] POST /api/customer/checkout initiated:`);
+    console.log(`  • Checkout Type / Module: ${moduleCode}`);
+    console.log(`  • Vendor ID: ${vendor_id}`);
+    console.log(`  • Payment Method: ${payment_method}`);
+    console.log(`  • Checkout Request ID: ${checkout_request_id || 'N/A'}`);
+    console.log(`  • Items Count: ${Array.isArray(items) ? items.length : 0}`);
+
     // --- INPUT GUARDS ---
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'Order must contain at least one item.' });

@@ -249,7 +249,35 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
     },
   };
 
-  console.log(`[HURMOOD] Initiating payment: vendor=${config.merchantVendorId}, merchant=${maskSensitiveValue(config.merchantUid)}, attemptId=${attempt.insertId}, referenceId=${referenceId}, account=${maskSensitiveValue(accountNo)}, amount=${roundedAmount} ${normalizedCurrency}`);
+  const sanitizedPayload = {
+    schemaVersion: '1.0',
+    requestId,
+    timestamp: payload.timestamp,
+    channelName: payload.channelName,
+    serviceName: payload.serviceName,
+    serviceParams: {
+      merchantUid: maskSensitiveValue(config.merchantUid),
+      apiUserId: maskSensitiveValue(config.apiUserId),
+      apiKey: '[REDACTED]',
+      paymentMethod: payload.serviceParams.paymentMethod,
+      payerInfo: { accountNo: maskSensitiveValue(accountNo) },
+      transactionInfo: payload.serviceParams.transactionInfo,
+    },
+  };
+
+  console.log(`[HURMOOD DIAGNOSTIC] Initiating WAAFI Payment Request:`);
+  console.log(`  • Endpoint: ${config.url}`);
+  console.log(`  • Method: POST`);
+  console.log(`  • Vendor ID: ${config.merchantVendorId}`);
+  console.log(`  • Customer ID: ${customerId}`);
+  console.log(`  • Amount: ${roundedAmount} ${normalizedCurrency}`);
+  console.log(`  • Account (normalized): ${maskSensitiveValue(accountNo)}`);
+  console.log(`  • Attempt ID: ${attempt.insertId}`);
+  console.log(`  • Reference ID: ${referenceId}`);
+  console.log(`  • Invoice ID: ${invoiceId}`);
+  console.log(`  • Service Name: ${payload.serviceName}`);
+  console.log(`  • Channel Name: ${payload.channelName}`);
+  console.log(`  • Sanitized Payload: ${JSON.stringify(sanitizedPayload)}`);
 
   const isTestAccount = accountNo.startsWith('25261000') || accountNo.startsWith('25261111') || process.env.WAAFI_SIMULATION_MODE === 'true';
   if (config.isSimulated || isTestAccount) {
@@ -271,6 +299,7 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
   }
 
   let responseBody;
+  let httpStatus = 200;
   try {
     const response = await fetch(config.url, {
       method: 'POST',
@@ -278,6 +307,7 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(getWaafiTimeoutMs()),
     });
+    httpStatus = response.status;
     const text = await response.text();
     try { responseBody = JSON.parse(text); } catch (_) { responseBody = { responseCode: String(response.status), responseMsg: text.slice(0, 200) }; }
     if (!response.ok && !responseBody?.responseCode) {
@@ -303,8 +333,24 @@ async function purchase({ customerId, vendorId, payerAccount, amount, currency =
   const transactionId = providerTransactionId(responseBody);
   const successful = responseCode === SUCCESS_CODE;
   
-  console.log(`[HURMOOD] Response: code=${responseCode}, transactionId=${transactionId}, successful=${successful}`);
+  console.log(`[HURMOOD DIAGNOSTIC] Provider Response Received:`);
+  console.log(`  • HTTP Status: ${httpStatus}`);
+  console.log(`  • Response Code: ${responseCode}`);
+  console.log(`  • Response Message: "${responseBody?.responseMsg || responseBody?.responseMessage || 'N/A'}"`);
+  console.log(`  • Transaction ID: ${transactionId || 'null'}`);
+  console.log(`  • Success Status: ${successful}`);
   
+  if (responseCode === '5010' || responseCode === '5038') {
+    console.error(`[HURMOOD UNAUTHORIZED ERROR] Provider rejected request:`);
+    console.error(`  • Response Code: ${responseCode}`);
+    console.error(`  • Response Message: ${responseBody?.responseMsg}`);
+    console.error(`  • Endpoint: ${config.url}`);
+    console.error(`  • Environment: ${process.env.NODE_ENV || 'development'}`);
+    console.error(`  • Merchant UID: ${maskSensitiveValue(config.merchantUid)}`);
+    console.error(`  • API User ID: ${maskSensitiveValue(config.apiUserId)}`);
+    console.error(`  • Service Name: ${payload.serviceName}`);
+  }
+
   await db.query(
     `UPDATE payment_attempts SET response_code = ?, response_message = ?, provider_transaction_id = ?,
      status = ?, raw_response = ? WHERE id = ?`,
