@@ -112,6 +112,8 @@ function App() {
                     <Route path="settings" element={<AdminSettings />} />
                     <Route path="module-requests" element={<AdminModuleRequests />} />
                   </Route>
+                </Route>
+
                 {/* Vendor area — vendor role only */}
                 <Route element={<ProtectedRoute role="vendor" />}>
                   <Route path="/vendor" element={<VendorLayout />}>
