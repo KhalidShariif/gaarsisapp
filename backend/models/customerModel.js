@@ -455,7 +455,8 @@ class CustomerModel {
   }
 
   static async getVendors() {
-    const [rows] = await db.query('SELECT * FROM vendors');
+    const { getCustomerVisibleVendorCondition } = require('../utils/vendorVisibility');
+    const [rows] = await db.query(`SELECT * FROM vendors v WHERE ${getCustomerVisibleVendorCondition('v')}`);
     return rows.map(attachVendorStatus);
   }
 
@@ -1769,6 +1770,10 @@ class CustomerModel {
       JOIN categories c ON p.category_id = c.id
       LEFT JOIN inventory i ON p.id = i.product_id
       WHERE p.is_active = 1
+        AND IFNULL(v.is_deleted, 0) = 0
+        AND IFNULL(v.is_active, 1) = 1
+        AND LOWER(IFNULL(v.status, 'active')) != 'deleted'
+        AND LOWER(IFNULL(v.verification_status, 'verified')) = 'verified'
         AND LOWER(CONCAT_WS(' ', p.name, COALESCE(c.name, ''), COALESCE(p.description, ''), COALESCE(p.unit, '')))
           REGEXP 'spare|part|parts|machine|engine|battery|brake|tyre|tire|spark'
         AND LOWER(CONCAT_WS(' ', p.name, COALESCE(c.name, ''), COALESCE(p.description, ''), COALESCE(p.unit, '')))
@@ -1858,6 +1863,10 @@ class CustomerModel {
       JOIN categories c ON p.category_id = c.id
       LEFT JOIN inventory i ON p.id = i.product_id
       WHERE p.is_active = 1
+        AND IFNULL(v.is_deleted, 0) = 0
+        AND IFNULL(v.is_active, 1) = 1
+        AND LOWER(IFNULL(v.status, 'active')) != 'deleted'
+        AND LOWER(IFNULL(v.verification_status, 'verified')) = 'verified'
         AND (
           LOWER(c.name) = LOWER(?)
           OR LOWER(p.name) LIKE LOWER(?)

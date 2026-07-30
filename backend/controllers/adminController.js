@@ -705,12 +705,30 @@ class AdminController {
 
   static async deleteVendor(req, res) {
     try {
-      const deleted = await AdminModel.deleteVendor(req.params.id);
+      const adminId = req.user?.id || null;
+      const deleted = await AdminModel.deleteVendor(req.params.id, adminId);
       if (!deleted) return res.status(404).json({ message: 'Vendor not found.' });
-      res.json({ message: 'Vendor safely deactivated.' });
+      res.json({ success: true, message: 'Vendor deleted successfully.' });
     } catch (error) {
       console.error('Delete Vendor Error:', error);
-      res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : 'Failed to delete vendor.' });
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || 'Failed to delete vendor.'
+      });
+    }
+  }
+
+  static async restoreVendor(req, res) {
+    try {
+      const restored = await AdminModel.restoreVendor(req.params.id);
+      if (!restored) return res.status(404).json({ message: 'Vendor not found.' });
+      res.json({ success: true, message: 'Vendor restored successfully. Vendor remains suspended until verified.' });
+    } catch (error) {
+      console.error('Restore Vendor Error:', error);
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || 'Failed to restore vendor.'
+      });
     }
   }
 

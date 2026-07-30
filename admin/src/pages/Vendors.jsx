@@ -289,8 +289,10 @@ const VendorsPage = () => {
 
   const handleDeleteVendor = async (vendor) => {
     const ok = await confirm({
-      title: 'Delete Vendor',
-      message: `Are you sure you want to delete "${vendor.business_name || vendor.name}"? This action cannot be undone.`,
+      title: 'Delete this vendor?',
+      message: 'This vendor will be hidden from customers and will no longer be able to log in. Historical orders and payments will remain available.',
+      confirmLabel: 'Delete Vendor',
+      danger: true,
     });
     if (!ok) return;
 

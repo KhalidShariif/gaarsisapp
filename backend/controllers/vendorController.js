@@ -1288,6 +1288,13 @@ class VendorController {
         return res.status(401).json({ message: 'Invalid credentials' });
       }
 
+      const isDeleted = Boolean(vendor.is_deleted) || String(vendor.status || '').toLowerCase() === 'deleted';
+      if (isDeleted) {
+        return res.status(403).json({
+          message: 'Your vendor account is no longer active.'
+        });
+      }
+
       const verificationStatus = String(vendor.verification_status || 'pending').toLowerCase();
       if (verificationStatus !== 'verified') {
         const statusMessages = {

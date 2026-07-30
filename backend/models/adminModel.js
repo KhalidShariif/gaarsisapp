@@ -648,7 +648,8 @@ class AdminModel {
     return vendorResult.affectedRows > 0;
   }
 
-  static async deleteVendor(id) {
+  static async deleteVendor(id, adminId = null) {
+    await ensureVendorSchema();
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
@@ -657,22 +658,90 @@ class AdminModel {
         await connection.rollback();
         return false;
       }
-      // Cancel any remaining open/active orders for this vendor so customer orders don't hang
-      await connection.query(
-        `UPDATE orders SET status = 'cancelled' WHERE vendor_id = ? AND LOWER(status) NOT IN ('delivered','cancelled','rejected','completed')`,
+
+      // Check active orders
+      const [activeOrders] = await connection.query(
+        `SELECT id FROM orders WHERE vendor_id = ?
+         AND LOWER(status) IN ('pending', 'accepted', 'preparing', 'pending_driver_assignment', 'driver_assigned', 'on_the_way', 'arrived') LIMIT 1`,
         [id]
       );
-      // Soft delete vendor and user account
+
+      // Check active car wash bookings (if car_wash_bookings table exists)
+      let activeBookings = [];
+      try {
+        [activeBookings] = await connection.query(
+          `SELECT id FROM car_wash_bookings WHERE vendor_id = ?
+           AND LOWER(status) IN ('pending', 'confirmed', 'assigned', 'accepted', 'started', 'ready') LIMIT 1`,
+          [id]
+        );
+      } catch (_) {
+        // Table might not exist yet
+      }
+
+      if (activeOrders.length > 0 || activeBookings.length > 0) {
+        const error = new Error('Vendor cannot be deleted while active orders or bookings exist.');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      // Perform soft delete
       await connection.query(
-        `UPDATE vendors SET status = 'deleted', is_online = 0, verification_status = 'rejected' WHERE id = ?`,
-        [id]
+        `UPDATE vendors
+         SET is_deleted = 1, status = 'deleted', deleted_at = NOW(), deleted_by = ?,
+             is_active = 0, is_online = 0, verification_status = 'rejected'
+         WHERE id = ?`,
+        [adminId || null, id]
       );
+
       if (vendors[0].user_id) {
         await connection.query(
           `UPDATE users SET status = 'deleted', deleted_at = NOW(), is_online = 0 WHERE id = ?`,
           [vendors[0].user_id]
         );
       }
+
+      // Deactivate vendor products & services
+      await connection.query(`UPDATE products SET is_active = 0 WHERE vendor_id = ?`, [id]);
+      try {
+        await connection.query(`UPDATE car_wash_services SET is_active = 0 WHERE vendor_id = ?`, [id]);
+      } catch (_) { /* ignore if table absent */ }
+
+      await connection.commit();
+      return true;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  static async restoreVendor(id) {
+    await ensureVendorSchema();
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [vendors] = await connection.query('SELECT user_id FROM vendors WHERE id = ? FOR UPDATE', [id]);
+      if (vendors.length === 0) {
+        await connection.rollback();
+        return false;
+      }
+
+      await connection.query(
+        `UPDATE vendors
+         SET is_deleted = 0, deleted_at = NULL, deleted_by = NULL,
+             status = 'suspended', verification_status = 'pending', is_active = 0
+         WHERE id = ?`,
+        [id]
+      );
+
+      if (vendors[0].user_id) {
+        await connection.query(
+          `UPDATE users SET status = 'active', deleted_at = NULL WHERE id = ?`,
+          [vendors[0].user_id]
+        );
+      }
+
       await connection.commit();
       return true;
     } catch (error) {

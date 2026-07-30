@@ -532,7 +532,11 @@ class CustomerController {
         .map((item) => Number.parseInt(item.product_id, 10))
         .filter((id) => Number.isInteger(id) && id > 0);
 
-      let [vendorRows] = await db.query('SELECT latitude, longitude FROM vendors WHERE id = ?', [resolvedVendorId]);
+      const { isVendorVisibleToCustomer } = require('../utils/vendorVisibility');
+      let [vendorRows] = await db.query(
+        'SELECT id, latitude, longitude, is_deleted, is_active, status, verification_status FROM vendors WHERE id = ?',
+        [resolvedVendorId]
+      );
       if (vendorRows.length === 0) {
         const [productVendorRows] = productIdsForVendorLookup.length > 0
           ? await db.query(
@@ -545,16 +549,19 @@ class CustomerController {
 
         if (productVendorRows.length === 1) {
           resolvedVendorId = Number(productVendorRows[0].vendor_id);
-          [vendorRows] = await db.query('SELECT latitude, longitude FROM vendors WHERE id = ?', [resolvedVendorId]);
+          [vendorRows] = await db.query(
+            'SELECT id, latitude, longitude, is_deleted, is_active, status, verification_status FROM vendors WHERE id = ?',
+            [resolvedVendorId]
+          );
         }
       }
 
-      if (vendorRows.length === 0) {
-        console.warn(`[ORDER VALIDATION] Vendor id=${vendor_id} not found; product_ids=${productIdsForVendorLookup.join(',')}`);
+      if (vendorRows.length === 0 || !isVendorVisibleToCustomer(vendorRows[0])) {
+        console.warn(`[ORDER VALIDATION] Vendor id=${resolvedVendorId} is deleted or inactive`);
         return res.status(409).json({
           success: false,
-          code: 'STALE_ORDER_DATA',
-          message: 'This product or vendor is no longer available. Please clear your cart and choose Has again.',
+          code: 'VENDOR_NOT_AVAILABLE',
+          message: 'This vendor is no longer available.',
         });
       }
       const vendorLat = Number(vendorRows[0].latitude);
@@ -997,6 +1004,7 @@ class CustomerController {
       console.error('Customer Create Order Error:', error);
       res.status(error.statusCode || 500).json({
         success: false,
+        code: error.code || undefined,
         message: error.statusCode ? error.message : 'Failed to place order',
         response_code: error.responseCode || null,
       });
@@ -1147,6 +1155,49 @@ class CustomerController {
         success: false,
         message: 'Failed to fetch vendor products',
       });
+    }
+  }
+
+  static async getVendorById(req, res) {
+    const { vendorId } = req.params;
+    try {
+      const { getCustomerVisibleVendorCondition } = require('../utils/vendorVisibility');
+      const [rows] = await db.query(
+        `SELECT * FROM vendors v WHERE v.id = ? AND ${getCustomerVisibleVendorCondition('v')}`,
+        [vendorId]
+      );
+      if (!rows || rows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Vendor not found.' });
+      }
+      res.json({ success: true, data: rows[0] });
+    } catch (error) {
+      console.error('Customer Get Vendor By ID Error:', error);
+      res.status(500).json({ success: false, message: 'Failed to fetch vendor.' });
+    }
+  }
+
+  static async getProductsByVendor(req, res) {
+    const { vendorId } = req.params;
+    try {
+      const { getCustomerVisibleVendorCondition } = require('../utils/vendorVisibility');
+      const [vendorRows] = await db.query(
+        `SELECT id FROM vendors v WHERE v.id = ? AND ${getCustomerVisibleVendorCondition('v')}`,
+        [vendorId]
+      );
+      if (!vendorRows || vendorRows.length === 0) {
+        return res.status(404).json({ success: false, message: 'Vendor not found.' });
+      }
+      const [products] = await db.query(
+        `SELECT p.*, c.name as category_name
+         FROM products p
+         JOIN categories c ON p.category_id = c.id
+         WHERE p.vendor_id = ? AND p.is_active = 1`,
+        [vendorId]
+      );
+      res.json({ success: true, data: products });
+    } catch (error) {
+      console.error('Customer Get Products By Vendor Error:', error);
+      res.status(500).json({ success: false, message: 'Failed to fetch vendor products.' });
     }
   }
 

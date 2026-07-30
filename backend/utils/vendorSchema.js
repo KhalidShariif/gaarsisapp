@@ -21,6 +21,10 @@ async function ensureVendorSchema() {
       await addColumn('vendors', 'waafi_api_user_id', 'VARCHAR(120) DEFAULT NULL');
       await addColumn('vendors', 'waafi_api_key', 'TEXT DEFAULT NULL');
       await addColumn('vendors', 'waafi_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await addColumn('vendors', 'is_deleted', 'TINYINT(1) NOT NULL DEFAULT 0');
+      await addColumn('vendors', 'deleted_at', 'DATETIME DEFAULT NULL');
+      await addColumn('vendors', 'deleted_by', 'BIGINT DEFAULT NULL');
+      await addColumn('vendors', 'is_active', 'TINYINT(1) NOT NULL DEFAULT 1');
       // AES-GCM ciphertext is longer than the original API key, so legacy
       // VARCHAR(255) installations must be widened before encrypted writes.
       await modifyColumn('vendors', 'waafi_api_key', 'TEXT DEFAULT NULL');

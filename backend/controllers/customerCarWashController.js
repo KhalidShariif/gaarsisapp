@@ -187,6 +187,7 @@ class CustomerCarWashController {
               ON s.vendor_id = v.id AND s.status = 'active' AND s.is_available = 1
          LEFT JOIN vendor_reviews r ON r.vendor_id = v.id
          WHERE v.verification_status = 'verified' AND v.status = 'active'
+           AND IFNULL(v.is_deleted, 0) = 0 AND IFNULL(v.is_active, 1) = 1
          GROUP BY v.id
          ORDER BY v.is_open DESC, rating DESC`,
         [CAR_WASH_BUSINESS_TYPE]
@@ -229,11 +230,12 @@ class CustomerCarWashController {
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
          JOIN business_types bt ON bt.id = vbt.business_type_id AND (bt.name = ? OR bt.name = 'Car Wash')
-         WHERE v.id = ? AND v.verification_status = 'verified' AND v.status = 'active'`,
+         WHERE v.id = ? AND v.verification_status = 'verified' AND v.status = 'active'
+           AND IFNULL(v.is_deleted, 0) = 0 AND IFNULL(v.is_active, 1) = 1`,
         [CAR_WASH_BUSINESS_TYPE, vendorId]
       );
       if (!vendor) {
-        throw Object.assign(new Error('Car wash vendor not available.'), { statusCode: 404 });
+        throw Object.assign(new Error('Vendor not found.'), { statusCode: 404 });
       }
 
       // Only active + available items are exposed to customers.
@@ -343,15 +345,22 @@ class CustomerCarWashController {
       // ── Pre-transaction reads (no conn held so pool can't deadlock) ──────
       // 1. Verify vendor
       console.log('[DEBUG createBooking] 1. Querying vendor...');
+      const { isVendorVisibleToCustomer } = require('../utils/vendorVisibility');
       const [[vendor]] = await db.query(
-        `SELECT v.id, v.business_name, v.name, v.is_open, v.user_id
+        `SELECT v.id, v.business_name, v.name, v.is_open, v.user_id, v.is_deleted, v.is_active, v.status, v.verification_status
          FROM vendors v
          JOIN vendor_business_types vbt ON vbt.vendor_id = v.id
-         JOIN business_types bt ON bt.id = vbt.business_type_id AND bt.name = ?
-         WHERE v.id = ? AND v.verification_status = 'verified' AND v.status = 'active'`,
+         JOIN business_types bt ON bt.id = vbt.business_type_id AND (bt.name = ? OR bt.name = 'Car Wash')
+         WHERE v.id = ?`,
         [CAR_WASH_BUSINESS_TYPE, vendor_id]
       );
-      if (!vendor) return res.status(400).json({ success: false, message: 'This car wash vendor is not available.' });
+      if (!vendor || !isVendorVisibleToCustomer(vendor)) {
+        return res.status(409).json({
+          success: false,
+          code: 'VENDOR_NOT_AVAILABLE',
+          message: 'This vendor is no longer available.',
+        });
+      }
       if (!vendor.is_open) return res.status(400).json({ success: false, message: 'This vendor is currently closed and cannot take bookings.' });
 
       // 2. Verify service

@@ -38,6 +38,7 @@ router.get('/location', CustomerController.getCustomerLocation);
 router.post('/location', CustomerController.createOrUpdateLocation);
 router.put('/location', CustomerController.createOrUpdateLocation);
 router.get('/vendors', CustomerController.getVendors);
+router.get('/vendors/:vendorId', CustomerController.getVendorById);
 router.get('/categories', CustomerController.getCategories);
 router.get('/offers/feed', CustomerController.getOfferFeed);
 router.get('/offers', CustomerController.getOffers);

@@ -15,6 +15,19 @@ const authenticateToken = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, jwtSecret);
+    if (decoded && decoded.role === 'vendor') {
+      const db = require('../config/db');
+      const vendorId = decoded.vendor_id || decoded.id;
+      if (vendorId) {
+        const [vRows] = await db.query('SELECT is_deleted, status FROM vendors WHERE id = ?', [vendorId]);
+        if (vRows.length > 0) {
+          const isDeleted = Boolean(vRows[0].is_deleted) || String(vRows[0].status || '').toLowerCase() === 'deleted';
+          if (isDeleted) {
+            return res.status(403).json({ message: 'Your vendor account is no longer active.' });
+          }
+        }
+      }
+    }
     req.user = decoded;
     next();
   } catch (error) {

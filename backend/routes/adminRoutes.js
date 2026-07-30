@@ -79,6 +79,7 @@ router.get('/vendors/:id/waafi-settings', AdminController.getVendorWaafiSettings
 router.put('/vendors/:id/waafi-settings', AdminController.updateVendorWaafiSettings);
 router.put('/vendors/:id', AdminController.updateVendor);
 router.delete('/vendors/:id', AdminController.deleteVendor);
+router.post('/vendors/:id/restore', AdminController.restoreVendor);
 router.post('/vendors/:id/reset-password', AdminController.resetVendorPassword);
 
 router.get('/drivers', AdminController.getDrivers);
